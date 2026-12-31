@@ -27,6 +27,15 @@ const SECRET_SCAN_OVERLAP_BYTES = 64 * 1024;
 // before the window edge, so snippets and pattern lookarounds never see a
 // value cut by the window boundary.
 const SECRET_SCAN_SNIPPET_MARGIN = 512;
+// Every window reads a little before its logical start so patterns with
+// left-boundary lookbehind (`\b`, `(?<!...)`) see the same preceding byte as a
+// full-file scan; matches starting before windowStart remain ignored.
+const SECRET_SCAN_LEFT_CONTEXT_BYTES = 512;
+// Continuation scans (offset after a maxBytes/limit cut) inspect up to one
+// lookbehind window before offset so secrets crossing the previous cut are
+// still found; matches ending at or before offset are suppressed so earlier
+// matches are never repeated.
+const SECRET_SCAN_CONTINUATION_LOOKBEHIND_BYTES = 64 * 1024;
 const BINARY_SNIFF_BYTES = 8192;
 const SNIPPET_LIMIT = 200;
 const TITLE_LIMIT = 200;
@@ -43,13 +52,14 @@ export const secretScanTool: ToolDescriptor = {
   description:
     'Scan any regular local file (text, JSON/YAML/INI/config, scripts, logs, binary printable strings or dumps) for credential-like secrets with masked, offset-and-line evidence. Use it for authorized local secret checks when you need classified patterns (private keys, cloud keys, tokens, generic secret assignments) without dumping raw values; use generic_strings_extract for raw printable strings and generic-string extraction. Read-only, local and offline; every match is an unverified observation backed by a redacted snippet, and raw secret values are never emitted.',
   returns:
-    'findings[] are observation findings with kind "secret.match": data = { patternId, category, label, keyName? (generic assignments), maskedValue, offset (absolute byte offset), length (byte length), line/column (1-based, text files only), binary }; evidence[0] is kind "location" for text (source, offset, length, location { line, column }, masked bounded snippet <= 200 chars, note, extra { patternId, category, keyName? }) or kind "string" for binary/raw matches (source, offset, length, printable bounded snippet <= 200 chars, note, extra). output.data = { scannedBytes (bytes scanned inside the requested range), returned, truncated, offset, maxResults, maxBytes, minLength, binary }; output.summary = count of masked matches. When output.data.truncated is true, run limitations explain whether maxBytes/limit range capping, maxResults capping or adjacent unterminated PEM header merging truncated the output and report the absolute byte offset for continuing with offset.',
+    'findings[] are observation findings with kind "secret.match": data = { patternId, category, label, keyName? (generic assignments), maskedValue, offset (absolute byte offset), length (byte length), line/column (1-based, text files only), binary }; evidence[0] is kind "location" for text (source, offset, length, location { line, column }, masked bounded snippet <= 200 chars, note, extra { patternId, category, keyName? }) or kind "string" for binary/raw matches (source, offset, length, printable bounded snippet <= 200 chars, note, extra). output.data = { scannedBytes (bytes scanned inside the requested range), returned, truncated, offset, maxResults, maxBytes, minLength, binary }; output.summary = count of masked matches. When output.data.truncated is true, run limitations explain whether maxBytes/limit range capping, maxResults capping or adjacent unterminated PEM header merging truncated the output and report the absolute byte offset for continuing with offset; a continuation scan looks back up to 64 KiB before offset so a secret crossing the previous cut is found with its true absolute offset, while matches ending at or before offset are not repeated.',
   readOnly: true,
   limitations: [
     'Local read-only offline scan only: reads bytes from the target file, never connects to hosts, never writes files, never executes commands or target content and never modifies the target.',
     'Secret detection is deterministic static pattern matching only (shared curated patterns plus extended quoted/unquoted sensitive-key assignments such as API_TOKEN=...): matches are not validated or used, false positives and false negatives are possible, and findings remain unverified observations.',
     'Scans raw bytes decoded as latin1 (byte offset equals character offset); UTF-16LE/UTF-32, compressed, encrypted or custom-encoded content is not decoded, so only ASCII/UTF-8 byte sequences in plain files or printable binary runs are detected.',
-    'Files are scanned in bounded 64 KiB chunks with 64 KiB overlap (a <= 128 KiB window); a single match or PEM block longer than the scan window may be missed or only partially matched, and output is marked truncated when adjacent unterminated PEM headers are merged.',
+    'Files are scanned in bounded 64 KiB chunks with 64 KiB overlap (a <= 128 KiB window, plus 512 bytes of left context per window) and continuation scans look back up to 64 KiB before offset; a single match or PEM block longer than the scan/lookbehind window may be missed or only partially matched, and output is marked truncated when adjacent unterminated PEM headers are merged.',
+    'Continuation scans (using offset after a maxBytes/limit truncation) detect secrets crossing the previous cut and suppress matches ending at or before offset so earlier matches are not repeated; matches entirely before offset are not emitted.',
     'Findings are capped at maxResults (default and maximum 1000); scanned bytes are capped by maxBytes (default 16777216, maximum 67108864) and optional offset/limit; capped or truncated output sets data.truncated true and adds a run limitation.',
     'All output is masked and bounded: raw secret values never appear in findings, evidence, data, limitations or errors; values of length >= 10 show first 4 characters + … (U+2026) + last 2 characters, shorter values become <redacted>, private-key blocks collapse to the BEGIN header + <redacted>, and snippets are passed through redactSecretsInText()/redactSecretsInJsonValue()/boundSnippetsInJsonValue() and bounded to <= 200 characters.',
   ],
@@ -61,7 +71,8 @@ export const secretScanTool: ToolDescriptor = {
         type: 'integer',
         minimum: 0,
         default: DEFAULT_OFFSET,
-        description: 'Start byte offset in the file.',
+        description:
+          'Start byte offset in the file. Continuation scans look back up to 64 KiB before offset so secrets crossing the boundary are found, and do not repeat matches ending at or before offset.',
       },
       limit: {
         type: 'integer',
@@ -452,6 +463,7 @@ export async function executeSecretScan(context: ToolContext): Promise<ToolOutpu
     const limitEnd = limit !== undefined ? Math.min(fileSize, rangeStart + limit) : fileSize;
     const rangeEnd = Math.min(maxBytesEnd, limitEnd);
     const rangeLength = Math.max(0, rangeEnd - rangeStart);
+    const scanStart = Math.max(0, rangeStart - SECRET_SCAN_CONTINUATION_LOOKBEHIND_BYTES);
 
     let binary: boolean;
     try {
@@ -497,40 +509,48 @@ export async function executeSecretScan(context: ToolContext): Promise<ToolOutpu
 
     if (rangeLength > 0) {
       for (
-        let chunkStart = rangeStart;
+        let chunkStart = scanStart;
         chunkStart < rangeEnd;
         chunkStart += SECRET_SCAN_CHUNK_SIZE
       ) {
         const chunkEnd = Math.min(rangeEnd, chunkStart + SECRET_SCAN_CHUNK_SIZE);
         const isFinal = chunkEnd >= rangeEnd;
-        const windowStart = Math.max(rangeStart, chunkStart - SECRET_SCAN_OVERLAP_BYTES);
+        const windowStart = Math.max(scanStart, chunkStart - SECRET_SCAN_OVERLAP_BYTES);
+        const contextStart = Math.max(0, windowStart - SECRET_SCAN_LEFT_CONTEXT_BYTES);
         const windowEnd = chunkEnd;
         let windowText: string;
         try {
-          windowText = (await readRange(handle, windowStart, windowEnd)).toString('latin1');
+          windowText = (await readRange(handle, contextStart, windowEnd)).toString('latin1');
         } catch (error) {
           throw fileReadError(context, error, 'read');
         }
-        const actualWindowEnd = windowStart + windowText.length;
+        const actualWindowEnd = contextStart + windowText.length;
         const scan = scanSecretsInText(windowText, { extendedAssignments: true });
         if (scan.mergedPrivateKeyHeaders > 0) mergedPrivateKeyHeaders = true;
 
         for (const match of scan.matches) {
           if (match.length < minLength) continue;
-          const absoluteOffset = windowStart + match.offset;
+          const absoluteOffset = contextStart + match.offset;
           const absoluteEnd = absoluteOffset + match.length;
-          if (absoluteOffset < rangeStart || absoluteEnd > actualWindowEnd) continue;
+          // Ignore matches starting in the left-context guard (they were
+          // handled by an earlier window or belong before the scan range).
+          if (absoluteOffset < windowStart) continue;
+          if (absoluteOffset < scanStart || absoluteEnd > actualWindowEnd) continue;
+          // Continuation lookbehind may find secrets that start before the
+          // requested offset; only emit matches overlapping the requested
+          // range (ending after offset) so earlier matches are not repeated.
+          if (absoluteEnd <= rangeStart) continue;
           if (!isFinal && absoluteEnd > actualWindowEnd - SECRET_SCAN_SNIPPET_MARGIN) continue;
           const key = `${match.patternId}:${String(absoluteOffset)}`;
           if (seen.has(key) || pending.has(key)) continue;
           seen.add(key);
-          pending.set(key, toCandidate(match, absoluteOffset, windowText, windowStart, binary));
+          pending.set(key, toCandidate(match, absoluteOffset, windowText, contextStart, binary));
         }
 
-        scannedEnd = chunkEnd;
+        scannedEnd = Math.max(scannedEnd, Math.min(chunkEnd, rangeEnd));
         const cutoff = isFinal
           ? Number.POSITIVE_INFINITY
-          : Math.max(rangeStart, chunkEnd - SECRET_SCAN_OVERLAP_BYTES);
+          : Math.max(scanStart, chunkEnd - SECRET_SCAN_OVERLAP_BYTES);
         const hitCap = flush(cutoff, isFinal);
         if (hitCap) break;
         if (isFinal) break;
@@ -542,20 +562,21 @@ export async function executeSecretScan(context: ToolContext): Promise<ToolOutpu
     const truncated = truncatedByRange || capped || mergedPrivateKeyHeaders;
     if (truncatedByRange) {
       const lastByte = rangeEnd > rangeStart ? rangeEnd - 1 : rangeStart;
+      const continuationNote = `Continuation scans look back up to ${SECRET_SCAN_CONTINUATION_LOOKBEHIND_BYTES} bytes before offset so secrets crossing the cut are found without repeating matches ending at or before offset.`;
       if (limit !== undefined && limitEnd <= maxBytesEnd) {
         outputLimitations.push(
-          `Scan stopped at limit=${limit} byte(s) from offset ${offset} (absolute byte offset 0x${lastByte.toString(16)}); remaining file bytes were not scanned. Use offset=${rangeEnd} to continue or omit limit.`,
+          `Scan stopped at limit=${limit} byte(s) from offset ${offset} (absolute byte offset 0x${lastByte.toString(16)}); remaining file bytes were not scanned. Use offset=${rangeEnd} to continue or omit limit. ${continuationNote}`,
         );
       } else {
         outputLimitations.push(
-          `Scan reached maxBytes=${maxBytes} at absolute byte offset 0x${lastByte.toString(16)}; remaining file bytes were not scanned. Use offset=${rangeEnd} with a higher maxBytes to continue.`,
+          `Scan reached maxBytes=${maxBytes} at absolute byte offset 0x${lastByte.toString(16)}; remaining file bytes were not scanned. Use offset=${rangeEnd} with a higher maxBytes to continue. ${continuationNote}`,
         );
       }
     }
     if (capped) {
       const lastScannedByte = lastEmittedEnd > 0 ? lastEmittedEnd - 1 : 0;
       outputLimitations.push(
-        `Secret findings were capped at maxResults=${maxResults}; additional secret matches may exist after byte offset 0x${lastScannedByte.toString(16)}. Use offset=${lastEmittedEnd} to continue.`,
+        `Secret findings were capped at maxResults=${maxResults}; additional secret matches may exist after byte offset 0x${lastScannedByte.toString(16)}. Use offset=${lastEmittedEnd} to continue (matches ending at or before offset are not repeated).`,
       );
     }
     if (mergedPrivateKeyHeaders) {

@@ -437,8 +437,8 @@ export const genericStringsAdapter: TargetAdapter = {
       await fs.access(input.path, fsConstants.R_OK);
       return { ok: true };
     } catch {
-      const rawLabel = redactSecretsInText(input.raw);
-      const pathLabel = redactSecretsInText(input.path);
+      const rawLabel = redactSecretsInText(input.raw, { extendedAssignments: true });
+      const pathLabel = redactSecretsInText(input.path, { extendedAssignments: true });
       return {
         ok: false,
         error: new WardError({

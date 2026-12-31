@@ -20,6 +20,7 @@ import { FACT_KINDS, getBuiltinRulePacks } from '../src/rules/index.js';
 
 const distCli = fileURLToPath(new URL('../dist/cli/main.js', import.meta.url));
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const FIXED_NOW = '2028-01-01T00:00:00.000Z';
 
 function readDoc(relativePath: string): string {
   return readFileSync(path.join(repoRoot, relativePath), 'utf8');
@@ -405,6 +406,226 @@ describe('generic_secret_scan', () => {
     expect(serializeResult(merged)).not.toContain('QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=');
   });
 
+  it('finds a secret crossing a limit or maxBytes cut on continuation without missing or duplicating matches', async () => {
+    const crossingKey = 'AKIAZ7Q2W8N4R6T1Y3UP';
+    const content = 'x'.repeat(1000) + ' ' + crossingKey;
+    expect(content.indexOf(crossingKey)).toBe(1001);
+    const targetPath = writeTarget('continuation-limit.txt', content);
+    const cut = 1011;
+
+    const byLimit = await runScan(targetPath, { limit: cut });
+    expect(byLimit.findings).toEqual([]);
+    expect(byLimit.data).toMatchObject({ truncated: true, returned: 0 });
+    const limitLimitation = byLimit.limitations.join('\n');
+    expect(limitLimitation).toContain('limit=' + String(cut));
+    const limitOffset = /Use offset=(\d+)/.exec(limitLimitation);
+    expect(limitOffset?.[1]).toBe(String(cut));
+    expect(limitLimitation).toContain('look back up to 65536 bytes before offset');
+    const limitFollowUp = await runScan(targetPath, { offset: Number(limitOffset![1]) });
+    expect(limitFollowUp.data).toMatchObject({ truncated: false, returned: 1, offset: cut });
+    expect(limitFollowUp.findings).toHaveLength(1);
+    expect(limitFollowUp.findings[0]!.data).toMatchObject({
+      patternId: 'aws-access-key',
+      maskedValue: 'AKIA\u2026UP',
+      offset: 1001,
+      length: crossingKey.length,
+      line: 1,
+      column: 1002,
+    });
+    expectNoRawSecrets(limitFollowUp);
+
+    const byMaxBytes = await runScan(targetPath, { maxBytes: cut });
+    expect(byMaxBytes.findings).toEqual([]);
+    expect(byMaxBytes.data).toMatchObject({ truncated: true, returned: 0 });
+    const maxBytesLimitation = byMaxBytes.limitations.join('\n');
+    expect(maxBytesLimitation).toContain('maxBytes=' + String(cut));
+    const maxBytesOffset = /Use offset=(\d+)/.exec(maxBytesLimitation);
+    expect(maxBytesOffset?.[1]).toBe(String(cut));
+    const maxBytesFollowUp = await runScan(targetPath, { offset: Number(maxBytesOffset![1]) });
+    expect(maxBytesFollowUp.findings).toHaveLength(1);
+    expect(maxBytesFollowUp.findings[0]!.data).toMatchObject({
+      patternId: 'aws-access-key',
+      maskedValue: 'AKIA\u2026UP',
+      offset: 1001,
+      length: crossingKey.length,
+    });
+    expectNoRawSecrets(maxBytesFollowUp);
+  });
+
+  it('does not repeat earlier matches when continuing past a cut', async () => {
+    const earlyKey = 'AKIAZ7Q2W8N4R6T1Y3UQ';
+    const crossingKey = 'AKIAZ7Q2W8N4R6T1Y3UP';
+    const content = earlyKey + ' ' + 'x'.repeat(1000) + ' ' + crossingKey;
+    const crossingOffset = content.indexOf(crossingKey);
+    const cut = crossingOffset + 10;
+    const targetPath = writeTarget('continuation-no-duplicate.txt', content);
+
+    const first = await runScan(targetPath, { limit: cut });
+    expect(first.findings).toHaveLength(1);
+    expect(first.findings[0]!.data).toMatchObject({
+      patternId: 'aws-access-key',
+      maskedValue: 'AKIA\u2026UQ',
+      offset: 0,
+    });
+    expect(first.data?.['truncated']).toBe(true);
+    const offsetMatch = /Use offset=(\d+)/.exec(first.limitations.join('\n'));
+    expect(offsetMatch?.[1]).toBe(String(cut));
+
+    const continuation = await runScan(targetPath, { offset: Number(offsetMatch![1]) });
+    expect(continuation.findings).toHaveLength(1);
+    expect(continuation.findings[0]!.data).toMatchObject({
+      patternId: 'aws-access-key',
+      maskedValue: 'AKIA\u2026UP',
+      offset: crossingOffset,
+    });
+    expect(continuation.data?.['offset']).toBe(cut);
+    expectNoRawSecrets(continuation, [earlyKey, crossingKey]);
+
+    const maxBytesFirst = await runScan(targetPath, { maxBytes: cut });
+    expect(maxBytesFirst.findings).toHaveLength(1);
+    expect(maxBytesFirst.findings[0]!.data).toMatchObject({ maskedValue: 'AKIA\u2026UQ' });
+    const maxBytesOffset = /Use offset=(\d+)/.exec(maxBytesFirst.limitations.join('\n'));
+    const maxBytesContinuation = await runScan(targetPath, {
+      offset: Number(maxBytesOffset![1]),
+    });
+    expect(maxBytesContinuation.findings).toHaveLength(1);
+    expect(maxBytesContinuation.findings[0]!.data).toMatchObject({
+      maskedValue: 'AKIA\u2026UP',
+      offset: crossingOffset,
+    });
+  });
+
+  it('masks all sensitive-key assignments in snippets/output while preserving placeholders', async () => {
+    const content = [
+      'API_TOKEN=SuperSecret12345; DB_PASSWORD=abcdefghijkl',
+      'API_KEY=AnotherSecret67890 DB_PASSWORD="supersecretpassword"',
+      'AUTH_TOKEN=ShortSecret999 DB_PASSWORD=abc',
+      'ACCESS_TOKEN=SessionCheck12345 DB_PASSWORD=${DB_PASSWORD} API_KEY=$(cat)',
+      '',
+    ].join('\n');
+    const targetPath = writeTarget('snippet-redaction.txt', content);
+    const result = await runScan(targetPath);
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(result.findings).toHaveLength(4);
+    const serialized = serializeResult(result);
+    for (const raw of [
+      'SuperSecret12345',
+      'abcdefghijkl',
+      'AnotherSecret67890',
+      'supersecretpassword',
+      'ShortSecret999',
+      'SessionCheck12345',
+    ]) {
+      expect(serialized, raw).not.toContain(raw);
+    }
+    expect(serialized).not.toMatch(/DB_PASSWORD=abc\b/);
+    expect(serialized).toContain('DB_PASSWORD=abcd\u2026kl');
+    expect(serialized).toContain('DB_PASSWORD=\\"supe\u2026rd\\"');
+    expect(serialized).toContain('DB_PASSWORD=<redacted>');
+    expect(serialized).toContain('DB_PASSWORD=${DB_PASSWORD}');
+    expect(serialized).toContain('API_KEY=$(cat)');
+    for (const finding of result.findings) {
+      const snippet = finding.evidence[0]!.snippet ?? '';
+      expect(snippet.length).toBeLessThanOrEqual(200);
+      expect(snippet).not.toContain('abcdefghijkl');
+      expect(snippet).not.toContain('supersecretpassword');
+      expect(snippet).not.toMatch(/DB_PASSWORD=abc\b/);
+    }
+    expect(deserializeResult(serialized)).toEqual(result);
+  });
+
+  it('uses extended sensitive-assignment redaction for meta and validation/execute errors', async () => {
+    const secretName = 'API_TOKEN=SuperSecret12345';
+    const readablePath = writeTarget(secretName, 'api_key: "' + GENERIC_VALUE + '"\n');
+    const expectedPath = path.join(workDir, 'API_TOKEN=Supe\u202645');
+    const result = await runScan(readablePath);
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(result.meta.target.path).toBe(expectedPath);
+    expect(result.findings.length).toBeGreaterThan(0);
+    for (const finding of result.findings) {
+      expect(finding.meta.target.path).toBe(expectedPath);
+      expect(finding.evidence[0]!.source).toBe(expectedPath);
+    }
+    expectNoRawSecrets(result, ['SuperSecret12345', secretName]);
+    expect(serializeResult(result)).not.toContain('SuperSecret12345');
+
+    const missingSecretPath = path.join(workDir, 'missing', secretName);
+    const missingError = await expectWardError(runScan(missingSecretPath));
+    expect(missingError.code).toBe('TARGET_NOT_FOUND');
+    expect(JSON.stringify(errorPayload(missingError))).not.toContain('SuperSecret12345');
+    expect(JSON.stringify(errorPayload(missingError))).toContain('API_TOKEN=Supe\u202645');
+
+    const validation = await genericStringsAdapter.validateTarget({
+      path: missingSecretPath,
+      kind: 'generic-file',
+      raw: missingSecretPath,
+    });
+    expect(validation.ok).toBe(false);
+    if (!validation.ok) {
+      const validationError = validation.error;
+      expect(validationError.code).toBe('TARGET_REJECTED');
+      expect(JSON.stringify(errorPayload(validationError))).not.toContain('SuperSecret12345');
+      expect(JSON.stringify(errorPayload(validationError))).toContain('API_TOKEN=Supe\u202645');
+    }
+
+    let executeError: unknown;
+    try {
+      await genericStringsAdapter.execute('generic_secret_scan', {
+        target: {
+          path: missingSecretPath,
+          kind: 'generic-file',
+          adapter: 'generic-strings',
+        },
+        args: {},
+        timestamp: FIXED_NOW,
+      });
+    } catch (error) {
+      executeError = error;
+    }
+    expect(executeError).toBeInstanceOf(WardError);
+    const execWardError = executeError as WardError;
+    expect(execWardError.code).toBe('TARGET_REJECTED');
+    expect(execWardError.hint).toBeTruthy();
+    expect(JSON.stringify(errorPayload(execWardError))).not.toContain('SuperSecret12345');
+    expect(JSON.stringify(errorPayload(execWardError))).toContain('API_TOKEN=Supe\u202645');
+
+    const lockedPath = writeTarget(secretName, 'api_key: "' + GENERIC_VALUE + '"\n');
+    chmodSync(lockedPath, 0o000);
+    try {
+      const lockedError = await expectWardError(runScan(lockedPath));
+      expect(lockedError.code).toBe('TARGET_REJECTED');
+      expect(JSON.stringify(errorPayload(lockedError))).not.toContain('SuperSecret12345');
+      expect(JSON.stringify(errorPayload(lockedError))).toContain('API_TOKEN=Supe\u202645');
+    } finally {
+      chmodSync(lockedPath, 0o644);
+    }
+  });
+
+  it('keeps left context at window starts so boundary word matches do not false-positive', async () => {
+    const content = Buffer.alloc(200 * 1024, 0x61);
+    // 'api_key' starts exactly at 131072 (a 64 KiB window start) preceded by x.
+    Buffer.from('xapi_key: "' + GENERIC_VALUE + '"', 'latin1').copy(content, 131071);
+    const realKey = 'AKIAZ7Q2W8N4R6T1Y3UP';
+    Buffer.from(' ' + realKey + ' ', 'latin1').copy(content, 196699);
+    const targetPath = writeTarget('window-context.bin', content);
+    const result = await runScan(targetPath);
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(result.data).toMatchObject({ truncated: false, returned: 1, binary: false });
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]!.data).toMatchObject({
+      patternId: 'aws-access-key',
+      maskedValue: 'AKIA\u2026UP',
+      offset: 196700,
+      length: realKey.length,
+    });
+    expect(
+      result.findings.some((finding) => (finding.data as JsonObject)['offset'] === 131072),
+    ).toBe(false);
+  });
+
   it('honours offset, limit and maxBytes with truncation limitations and continuation offsets', async () => {
     const content =
       'first ' + AWS_KEY + '\n' + 'z'.repeat(200) + '\n' + 'second ' + GITHUB_TOKEN + '\n';
@@ -685,13 +906,17 @@ describe('generic_secret_scan', () => {
   });
 });
 
-function serializeError(error: WardError): string {
-  return JSON.stringify({
+function errorPayload(error: WardError): Record<string, unknown> {
+  return {
     code: error.code,
     message: error.message,
     hint: error.hint,
     details: error.details,
-  });
+  };
+}
+
+function serializeError(error: WardError): string {
+  return JSON.stringify(errorPayload(error));
 }
 
 describe('Phase 5 item #26 docs and catalog consistency', () => {
@@ -758,7 +983,16 @@ describe('Phase 5 item #26 docs and catalog consistency', () => {
     }
     expect(contract).toContain('preserves trailing commas');
     expect(contract).toContain('extendedAssignments');
+    expect(contract).toContain('look back up to 64 KiB before `offset`');
+    expect(contract).toContain('512 bytes of left context');
+    expect(contract).toContain('every non-placeholder sensitive-key assignment');
+    expect(contract).toContain('matches ending at or before `offset` are suppressed');
+    expect(design).toContain('512 bytes of left context');
+    expect(design).toContain('continuation lookbehind');
     expect(workflows).toContain('## I. Generic file secret scan');
+    expect(workflows).toContain('续扫 lookbehind');
     expect(skillContract).toContain('### 4.3 Phase 5 本地 generic secret scan evidence 约定');
+    expect(skillContract).toContain('续扫 lookbehind');
+    expect(skillContract).toContain('redaction 模式对敏感键赋值一律掩码');
   });
 });

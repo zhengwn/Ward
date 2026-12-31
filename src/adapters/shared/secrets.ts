@@ -379,9 +379,11 @@ const EXTENDED_BOOLEAN_VALUE_REGEX = /^(?:true|false|none|null|undefined)$/i;
 // Extended sensitive-key assignment detector used only when a caller opts in
 // (generic_secret_scan). It recognizes quoted AND unquoted assignments for
 // normalized sensitive key names (e.g. API_TOKEN=..., "aws_secret_key": ...)
-// that the default curated patterns intentionally leave alone.
+// that the default curated patterns intentionally leave alone. Value length
+// is enforced by the caller: detection requires >= 8 chars and skips benign
+// values, while redaction masks every non-placeholder assignment value.
 const EXTENDED_ASSIGNMENT_REGEX =
-  /(?<![A-Za-z0-9_.-])([A-Za-z_][A-Za-z0-9_.-]*)([ \t]*[:=][ \t]*)(?:"((?:(?!\$\{)[^"\\\r\n]|\\.){6,})"|'((?:(?!\$\{)[^'\\\r\n]|\\.){6,})'|`((?:(?!\$\{)[^`\\\r\n]|\\.){6,})`|([^\s"'`,;&|<>]{6,}))/g;
+  /(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_.-]*)([ \t]*[:=][ \t]*)(?:"((?:(?!\$\{)[^"\\\r\n]|\\.)*)"|'((?:(?!\$\{)[^'\\\r\n]|\\.)*)'|`((?:(?!\$\{)[^`\\\r\n]|\\.)*)`|([^\s"'`,;&|<>]+))/g;
 
 function isExtendedSensitiveKey(key: string): boolean {
   const normalized = key
@@ -397,20 +399,26 @@ function isExtendedSensitiveKey(key: string): boolean {
   return false;
 }
 
-function isExtendedAssignmentValue(rawValue: string): boolean {
+function isExtendedAssignmentValue(rawValue: string, redactMode: boolean): boolean {
   const value = rawValue.trim();
+  if (value.length === 0) return false;
+  if (isPlaceholderValue(value) || isAlreadyMaskedValue(value)) return false;
+  if (EXTENDED_ENV_REFERENCE_REGEX.test(value)) return false;
+  if (redactMode) return true;
   if (value.length < 8) return false;
   if (EXTENDED_NUMERIC_VALUE_REGEX.test(value)) return false;
   if (EXTENDED_BOOLEAN_VALUE_REGEX.test(value)) return false;
-  if (isPlaceholderValue(value) || isAlreadyMaskedValue(value)) return false;
   if (isBenignIdentifierLikeValue(value)) return false;
-  if (EXTENDED_ENV_REFERENCE_REGEX.test(value)) return false;
   // Function calls/expressions in source/config code are not literal secrets.
   if (/[()[\]{}]/.test(value)) return false;
   return true;
 }
 
-function collectExtendedAssignmentSpans(text: string, accepted: InternalSpan[]): void {
+function collectExtendedAssignmentSpans(
+  text: string,
+  accepted: InternalSpan[],
+  redactMode: boolean,
+): void {
   const patternIndex = SECRET_PATTERNS.length + 1;
   const regex = new RegExp(
     EXTENDED_ASSIGNMENT_REGEX.source,
@@ -435,7 +443,7 @@ function collectExtendedAssignmentSpans(text: string, accepted: InternalSpan[]):
     if (valueGroup === 0) continue;
     const rawValue = found[valueGroup];
     if (rawValue === undefined) continue;
-    if (!isExtendedAssignmentValue(rawValue)) continue;
+    if (!isExtendedAssignmentValue(rawValue, redactMode)) continue;
     const valueRange = found.indices?.[valueGroup];
     if (valueRange === undefined) continue;
     const start = found.index;
@@ -509,7 +517,11 @@ interface SecretSpanCollection {
   mergedPrivateKeyHeaders: number;
 }
 
-function collectSecretSpans(text: string, extendedAssignments = false): SecretSpanCollection {
+function collectSecretSpans(
+  text: string,
+  extendedAssignments = false,
+  redactSensitiveAssignments = false,
+): SecretSpanCollection {
   if (text.length === 0) return { spans: [], mergedPrivateKeyHeaders: 0 };
   const accepted: InternalSpan[] = [];
   let mergedPrivateKeyHeaders = 0;
@@ -578,7 +590,9 @@ function collectSecretSpans(text: string, extendedAssignments = false): SecretSp
     }
   }
   collectStorageSpans(text, accepted);
-  if (extendedAssignments) collectExtendedAssignmentSpans(text, accepted);
+  if (extendedAssignments) {
+    collectExtendedAssignmentSpans(text, accepted, redactSensitiveAssignments);
+  }
   return { spans: accepted, mergedPrivateKeyHeaders };
 }
 
@@ -597,7 +611,13 @@ export interface SecretScanOptions {
 
 /** Options for redaction helpers. */
 export interface SecretRedactionOptions {
-  /** Also mask extended sensitive-key assignments (see SecretScanOptions). */
+  /**
+   * Also mask extended sensitive-key assignments. Unlike detection, redaction
+   * masks every non-placeholder value (including short or lowercase values
+   * that detection intentionally skips), so snippets/labels/errors cannot leak
+   * adjacent `DB_PASSWORD=...`-style assignments. Placeholders, env
+   * references and already-masked values are preserved. Default false.
+   */
   extendedAssignments?: boolean;
 }
 
@@ -621,7 +641,7 @@ export interface SecretScanResult {
  * are merged, and maxMatches bounds the returned matches.
  */
 export function scanSecretsInText(text: string, options: SecretScanOptions = {}): SecretScanResult {
-  const collection = collectSecretSpans(text, options.extendedAssignments === true);
+  const collection = collectSecretSpans(text, options.extendedAssignments === true, false);
   const maxMatches = options.maxMatches ?? Number.POSITIVE_INFINITY;
   const capped = collection.spans.length > maxMatches;
   const selected = capped ? collection.spans.slice(0, Math.max(0, maxMatches)) : collection.spans;
@@ -744,7 +764,8 @@ export function redactUrlCredentials(text: string): string {
  * for any pattern.
  */
 export function redactSecretsInText(text: string, options: SecretRedactionOptions = {}): string {
-  const { spans } = collectSecretSpans(text, options.extendedAssignments === true);
+  const extended = options.extendedAssignments === true;
+  const { spans } = collectSecretSpans(text, extended, extended);
   let output = '';
   if (spans.length > 0) {
     let cursor = 0;
