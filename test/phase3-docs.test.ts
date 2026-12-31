@@ -303,16 +303,16 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
     expectIncludes('README', readme, [
       'Phase 3 (Option B, shipped)',
       'Shipped (Phase 3 Option B)',
-      'Built-in rule packs total 67 rules',
+      'Built-in rule packs total 120 rules',
     ]);
     expectIncludes('docs/design.md', design, [
       'Phase 3 Option B (shipped)',
-      'Built-in rule packs total 67 rules',
+      'Built-in rule packs total 120 rules',
     ]);
     expectIncludes('skills/ward/SKILL.md', skill, [
       'Phase 3 Option B',
       '均已实现',
-      '内置共 67 条规则',
+      '内置共 120 条规则',
     ]);
     expectIncludes('workflows', workflows, [
       '### D.2 Web frontend / Electron（Phase 3 Option B，已实现）',
@@ -372,7 +372,9 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
     expect(factValues.filter((kind) => kind.startsWith('electron.')).length).toBe(8);
     expect(factValues.filter((kind) => kind.startsWith('server-config.')).length).toBe(7);
     expect(factValues.length - 23).toBe(5);
-    expect(design).toContain('21 constants (5 website + 8 frontend + 8 electron)');
+    expect(design).toContain(
+      '28 constants (5 website + 8 frontend + 8 electron + 7 server-config)',
+    );
     for (const pack of packs) {
       for (const rule of pack.rules) {
         expect(factValues, 'rule appliesTo should be a known fact kind').toContain(rule.appliesTo);
