@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { builtinAdapters } from '../src/adapters/index.js';
-import { serverConfigAdapter } from '../src/adapters/server-config/index.js';
 import {
   analyzeFile as analyzeNginx,
   format as nginxFormat,
@@ -160,7 +159,7 @@ const SSHD_HARDENED = [
   'MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com',
 ].join('\n');
 
-const registry = createRegistry({ adapters: [...builtinAdapters, serverConfigAdapter] });
+const registry = createRegistry({ adapters: [...builtinAdapters] });
 const tempDirs: string[] = [];
 
 function makeTempDir(): string {

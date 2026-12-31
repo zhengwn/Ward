@@ -122,7 +122,7 @@ Website evidence 形如：
 
 ### 4.2 Phase 4 本地 server-config evidence 约定（复用既有 kinds，无新增 kind）
 
-镜像 `docs/evidence-contract.md` §15（Phase 4 Option C，本地离线 `server-config` adapter）：
+镜像 `docs/evidence-contract.md` §15（Phase 4 Option C，本地只读、离线 `server-config` adapter）：
 
 - **target 与 `source`**：`server-config` kind 的 `source` 为 `"path"`（单个普通文件或目录）。目录 target 的 `TargetRef` 为绝对路径、`kind: "server-config"`、`adapter: "server-config"`，省略 `sizeBytes`/`sha256`；单文件 target 是普通 file target，包含 `sizeBytes`/`sha256`。每条 observation 至少有 `location` evidence：`source` 为相对 target root 的正斜杠路径（目录）或文件 basename（单文件），secret-like label 经 `redactSecretsInText()` 脱敏；`location { line, column }` 为 1-based（`column >= 1`），指向 directive/instruction/key/block 起始；`snippet` 为对应行文本，经脱敏/掩码后再截断到 ≤200 字符（截断值以 `...` 结尾）；`note` 为简短脱敏检查说明（≤200）。`data.file` 使用同一脱敏 label。
 - **不 dump 正文**：不包含完整文件内容；TLS evidence 的 `snippet` 只可含 PEM header 行或脱敏占位，**绝不包含证书或私钥正文**；私钥材料绝不出现在任何字段。

@@ -7,7 +7,6 @@ import {
   analyzeFile as analyzeDockerfileFile,
   format as dockerfileFormat,
 } from '../src/adapters/server-config/dockerfile.js';
-import { serverConfigAdapter } from '../src/adapters/server-config/index.js';
 import {
   analyzeFile as analyzeSystemdFile,
   format as systemdFormat,
@@ -27,7 +26,7 @@ const FIXED_NOW = '2028-01-01T00:00:00.000Z';
 const SYSTEMD_KIND = FACT_KINDS.SERVER_CONFIG_SYSTEMD;
 const DOCKERFILE_KIND = FACT_KINDS.SERVER_CONFIG_DOCKERFILE;
 
-const registry = createRegistry({ adapters: [...builtinAdapters, serverConfigAdapter] });
+const registry = createRegistry({ adapters: [...builtinAdapters] });
 
 function runWith(request: RunRequest): Promise<ToolRunResult> {
   return runTool(request, { registry, now: () => FIXED_NOW, version: WARD_VERSION });

@@ -7,7 +7,7 @@ import {
   analyzeFile as analyzeCompose,
   format as composeFormat,
 } from '../src/adapters/server-config/compose.js';
-import { serverConfigAdapter, serverConfigAuditTool } from '../src/adapters/server-config/index.js';
+import { serverConfigAuditTool } from '../src/adapters/server-config/index.js';
 import {
   analyzeFile as analyzeKubernetes,
   format as kubernetesFormat,
@@ -25,7 +25,7 @@ import { WARD_VERSION } from '../src/core/version.js';
 
 const FIXED_NOW = '2028-01-01T00:00:00.000Z';
 
-const registry = createRegistry({ adapters: [...builtinAdapters, serverConfigAdapter] });
+const registry = createRegistry({ adapters: [...builtinAdapters] });
 
 function runWith(request: RunRequest): Promise<ToolRunResult> {
   return runTool(request, { registry, now: () => FIXED_NOW, version: WARD_VERSION });
