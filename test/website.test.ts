@@ -2,6 +2,13 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { websiteAdapter } from '../src/adapters/website/index.js';
 import { hostInScope } from '../src/adapters/website/scope.js';
+import {
+  MAX_DN_LENGTH,
+  MAX_SAN_ENTRIES,
+  MAX_SAN_ENTRY_LENGTH,
+  formatDn,
+  parseSubjectAltNames,
+} from '../src/adapters/website/tls-audit.js';
 import { checkSchemaCompiles } from '../src/core/args.js';
 import { listTargets, listTools } from '../src/core/catalog.js';
 import { WardError } from '../src/core/errors.js';
@@ -511,6 +518,49 @@ describe('website_audit HTTP baseline', () => {
     ).toBe(true);
   });
 
+  it('includes a bounded body excerpt in the root snippet only for directory listings', async () => {
+    const listing = await httpFixture((_req, res) => {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/html');
+      res.end(`Index of / ${'x'.repeat(400)}`);
+    });
+    const listingResult = await runAudit(`${listing.origin}/`, {
+      scope: ['127.0.0.1'],
+      rules: 'none',
+      maxRequests: 1,
+      timeoutMs: 5000,
+      rateLimitPerSecond: 10,
+    });
+    const listingRoot = findingById(listingResult, 'website_audit:obs:http-root');
+    const listingData = listingRoot.data as unknown as HttpResponseFactData;
+    expect(listingData.directoryListing).toBe(true);
+    const listingSnippet = listingRoot.evidence[0]!.snippet!;
+    expect(listingSnippet.length).toBeLessThanOrEqual(1024);
+    const bodyMarker = '\nbody: ';
+    const bodyIndex = listingSnippet.indexOf(bodyMarker);
+    expect(bodyIndex).toBeGreaterThanOrEqual(0);
+    const bodyExcerpt = listingSnippet.slice(bodyIndex + bodyMarker.length);
+    expect(bodyExcerpt.length).toBeLessThanOrEqual(200);
+    expect(bodyExcerpt).toBe(`Index of / ${'x'.repeat(189)}`);
+
+    const nonListing = await httpFixture((_req, res) => {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/html');
+      res.end(`plain page without a listing marker ${'y'.repeat(400)}`);
+    });
+    const nonListingResult = await runAudit(`${nonListing.origin}/`, {
+      scope: ['127.0.0.1'],
+      rules: 'none',
+      maxRequests: 1,
+      timeoutMs: 5000,
+      rateLimitPerSecond: 10,
+    });
+    const nonListingRoot = findingById(nonListingResult, 'website_audit:obs:http-root');
+    const nonListingData = nonListingRoot.data as unknown as HttpResponseFactData;
+    expect(nonListingData.directoryListing).toBe(false);
+    expect(nonListingRoot.evidence[0]!.snippet).not.toContain(bodyMarker);
+  });
+
   it('returns INVALID_ARGUMENT for an unknown rule selection', async () => {
     const server = await httpFixture(simpleOkHandler);
     const error = await expectWardError(
@@ -622,6 +672,142 @@ describe('scope enforcement and redirects', () => {
         (limitation) => /blocked redirect/i.test(limitation) && /not http\(s\)/i.test(limitation),
       ),
     ).toBe(true);
+  });
+
+  it('blocks an in-scope redirect whose Location carries credentials and redacts the output', async () => {
+    const second = await httpFixture(simpleOkHandler);
+    const first = await httpFixture((req, res) => {
+      if (req.url === '/') {
+        res.statusCode = 302;
+        res.setHeader('Location', `http://alice:secretpass@127.0.0.1:${second.port}/verdict`);
+        res.end();
+        return;
+      }
+      res.statusCode = 404;
+      res.setHeader('Content-Type', 'text/plain');
+      res.end('not found');
+    });
+    const targetUrl = `${first.origin}/`;
+    const result = await runAudit(targetUrl, {
+      scope: ['127.0.0.1'],
+      rules: 'none',
+      maxRequests: 10,
+      timeoutMs: 5000,
+      rateLimitPerSecond: 10,
+    });
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(second.requests).toHaveLength(0);
+    expect(second.requests.some((request) => request.headers['authorization'] !== undefined)).toBe(
+      false,
+    );
+    const serialized = serializeResult(result);
+    expect(serialized).not.toContain('secretpass');
+    expect(serialized).not.toContain('alice');
+    const root = findingById(result, 'website_audit:obs:http-root');
+    const rootData = root.data as unknown as HttpResponseFactData;
+    expect(rootData.status).toBe(302);
+    expect(rootData.finalUrl).toBe(targetUrl);
+    expect(rootData.redirectChain).toEqual([]);
+    expect(root.evidence[0]!.source).toBe(targetUrl);
+    expect(result.data?.['truncated']).toBe(true);
+    const blocked = result.limitations.find(
+      (limitation) => /blocked redirect/i.test(limitation) && /credentials/i.test(limitation),
+    );
+    expect(blocked).toBeDefined();
+    expect(blocked).toContain(`${second.origin}/verdict`);
+    expect(blocked).not.toContain('secretpass');
+  });
+
+  it('blocks a cross-scope redirect whose Location carries credentials and redacts the output', async () => {
+    const second = await httpFixture(simpleOkHandler);
+    const first = await httpFixture((req, res) => {
+      if (req.url === '/') {
+        res.statusCode = 302;
+        res.setHeader('Location', `http://alice:secretpass@localhost:${second.port}/verdict`);
+        res.end();
+        return;
+      }
+      res.statusCode = 404;
+      res.setHeader('Content-Type', 'text/plain');
+      res.end('not found');
+    });
+    const result = await runAudit(`${first.origin}/`, {
+      scope: ['127.0.0.1'],
+      rules: 'none',
+      maxRequests: 10,
+      timeoutMs: 5000,
+      rateLimitPerSecond: 10,
+    });
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(second.requests).toHaveLength(0);
+    const serialized = serializeResult(result);
+    expect(serialized).not.toContain('secretpass');
+    expect(serialized).not.toContain('alice');
+    expect(result.data?.['truncated']).toBe(true);
+    const blocked = result.limitations.find(
+      (limitation) => /blocked redirect/i.test(limitation) && /credentials/i.test(limitation),
+    );
+    expect(blocked).toBeDefined();
+    expect(blocked).toContain(`http://localhost:${second.port}/verdict`);
+  });
+
+  it('blocks a non-http(s) redirect whose Location carries credentials and redacts the output', async () => {
+    const server = await httpFixture((req, res) => {
+      if (req.url === '/') {
+        res.statusCode = 302;
+        res.setHeader('Location', 'ftp://ftpuser:ftppass@127.0.0.1/file');
+        res.end();
+        return;
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+    const result = await runAudit(`${server.origin}/`, {
+      scope: ['127.0.0.1'],
+      rules: 'none',
+      maxRequests: 10,
+      timeoutMs: 5000,
+      rateLimitPerSecond: 10,
+    });
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(server.requests[0]!.url).toBe('/');
+    expect(server.requests.some((request) => request.url === '/file')).toBe(false);
+    for (const request of server.requests) {
+      expect(request.headers['authorization']).toBeUndefined();
+    }
+    const serialized = serializeResult(result);
+    expect(serialized).not.toContain('ftpuser');
+    expect(serialized).not.toContain('ftppass');
+    expect(result.data?.['truncated']).toBe(true);
+    const blocked = result.limitations.find(
+      (limitation) => /blocked redirect/i.test(limitation) && /credentials/i.test(limitation),
+    );
+    expect(blocked).toBeDefined();
+    expect(blocked).toContain('ftp://127.0.0.1/file');
+  });
+
+  it('rejects IPv6 literal targets and scopes fail-closed before any request', async () => {
+    const server = await httpFixture(simpleOkHandler);
+    const error = await expectWardError(
+      runAudit(`http://[::1]:${server.port}/`, {
+        scope: ['127.0.0.1'],
+        rules: 'none',
+        rateLimitPerSecond: 10,
+      }),
+    );
+    expect(error.code).toBe('TARGET_REJECTED');
+    expect(error.details).toEqual({ host: '[::1]', scope: ['127.0.0.1'] });
+    expect(server.requests).toHaveLength(0);
+
+    const scopeError = await expectWardError(
+      runAudit(`${server.origin}/`, {
+        scope: ['[::1]'],
+        rules: 'none',
+        rateLimitPerSecond: 10,
+      }),
+    );
+    expect(scopeError.code).toBe('INVALID_ARGUMENT');
+    expect(server.requests).toHaveLength(0);
   });
 
   it('follows in-scope redirects and records the redirect chain', async () => {
@@ -1049,6 +1235,33 @@ describe('website_tls_audit TLS baseline', () => {
       port: httpServer.port,
       cause: expect.any(String),
     });
+  });
+});
+
+describe('website_tls_audit certificate output bounds', () => {
+  it('bounds formatted DNs and SAN entries and reports truncation', () => {
+    const longDn = formatDn({ CN: 'a'.repeat(600) });
+    expect(longDn.length).toBe(MAX_DN_LENGTH);
+    expect(longDn.endsWith('...')).toBe(true);
+    expect(formatDn({ CN: 'localhost' })).toBe('CN=localhost');
+
+    const manySan = Array.from(
+      { length: MAX_SAN_ENTRIES + 16 },
+      (_value, index) => `DNS:host${index}.example.com`,
+    ).join(', ');
+    const manySummary = parseSubjectAltNames(manySan);
+    expect(manySummary.truncated).toBe(true);
+    expect(manySummary.entries).toHaveLength(MAX_SAN_ENTRIES);
+
+    const longEntry = parseSubjectAltNames(`DNS:${'b'.repeat(400)}`);
+    expect(longEntry.truncated).toBe(true);
+    expect(longEntry.entries).toHaveLength(1);
+    expect(longEntry.entries[0]!.length).toBe(MAX_SAN_ENTRY_LENGTH);
+    expect(longEntry.entries[0]!.endsWith('...')).toBe(true);
+
+    const normal = parseSubjectAltNames('IP Address:127.0.0.1, DNS:localhost');
+    expect(normal.truncated).toBe(false);
+    expect(normal.entries).toEqual(['IP Address:127.0.0.1', 'DNS:localhost']);
   });
 });
 

@@ -136,6 +136,16 @@ describe('ward MCP stdio server', () => {
     expect(mcpTool.annotations?.destructiveHint).toBe(false);
     expect(mcpTool.annotations?.idempotentHint).toBe(true);
     expect(mcpTool.annotations?.openWorldHint).toBe(false);
+
+    for (const networkToolName of ['website_audit', 'website_tls_audit']) {
+      const networkTool = listed.tools.find((tool) => tool.name === networkToolName);
+      if (networkTool === undefined)
+        throw new Error(`${networkToolName} missing from MCP tool list`);
+      expect(networkTool.annotations?.readOnlyHint).toBe(true);
+      expect(networkTool.annotations?.destructiveHint).toBe(false);
+      expect(networkTool.annotations?.idempotentHint).toBe(true);
+      expect(networkTool.annotations?.openWorldHint).toBe(true);
+    }
   });
 
   it('extracts strings with byte-offset evidence and canonical shared output', async () => {

@@ -24,12 +24,15 @@ import {
   RateLimiter,
   boundText,
   errorMessage,
+  hasUrlCredentials,
   normalizeWhitespace,
   parseHttpTargetUrl,
   readIntegerArg,
   readNumberArg,
   readRulesSelectionArg,
   readScopeArg,
+  sanitizeLocationForOutput,
+  sanitizeUrlForOutput,
 } from './common.js';
 import { assertHostInScope, hostInScope } from './scope.js';
 
@@ -89,7 +92,7 @@ function isTlsVerificationError(cause: unknown): boolean {
 }
 
 function requestFailure(url: URL, timeoutMs: number, cause: unknown, timedOut: boolean): WardError {
-  const urlText = url.toString();
+  const urlText = sanitizeUrlForOutput(url);
   const causeText = errorMessage(cause);
   if (timedOut) {
     return new WardError({
@@ -119,6 +122,17 @@ async function sendGet(
   headers: Record<string, string>,
   timeoutMs: number,
 ): Promise<RawHttpResponse> {
+  // Defense in depth: Node's http.request(URL) turns userinfo into an
+  // Authorization: Basic header, so refuse credential-bearing URLs outright.
+  if (hasUrlCredentials(url)) {
+    const safeUrl = sanitizeUrlForOutput(url);
+    throw new WardError({
+      code: 'TOOL_EXECUTION_FAILED',
+      message: `Refusing to send an HTTP request to "${safeUrl}": embedded credentials are never sent`,
+      hint: 'Remove the username/password from the URL. Ward never sends credentials or Authorization headers.',
+      details: { url: safeUrl, reason: 'embedded-credentials' },
+    });
+  }
   return new Promise((resolve, reject) => {
     let settled = false;
     let requestRef: ClientRequest | undefined;
@@ -258,11 +272,17 @@ async function sendGet(
   });
 }
 
-function headerValue(headers: IncomingHttpHeaders, name: string): string | null {
+function rawHeaderValue(headers: IncomingHttpHeaders, name: string): string | null {
   const raw = headers[name.toLowerCase()];
   if (raw === undefined) return null;
   const joined = Array.isArray(raw) ? raw.join(', ') : raw;
-  return boundText(joined.trim(), MAX_HEADER_VALUE_LENGTH);
+  return joined.trim();
+}
+
+function headerValue(headers: IncomingHttpHeaders, name: string): string | null {
+  const raw = rawHeaderValue(headers, name);
+  if (raw === null) return null;
+  return boundText(raw, MAX_HEADER_VALUE_LENGTH);
 }
 
 function sortedHeaderNames(headers: IncomingHttpHeaders): string[] {
@@ -378,15 +398,26 @@ export async function executeWebsiteAudit(context: ToolContext): Promise<ToolOut
   let redirectsFollowed = 0;
 
   while (response.status >= 300 && response.status <= 399) {
-    const location = headerValue(response.headers, 'location');
+    const location = rawHeaderValue(response.headers, 'location');
     if (location === null) break;
+    const safeCurrentUrl = sanitizeUrlForOutput(currentUrl);
 
     let nextUrl: URL;
     try {
       nextUrl = new URL(location, currentUrl);
     } catch {
+      const safeLocation = boundText(sanitizeUrlForOutput(location), 200);
       runLimitations.push(
-        `Blocked redirect from "${currentUrl.toString()}": Location header "${boundText(location, 200)}" is not a valid URL; redirect was not followed.`,
+        `Blocked redirect from "${safeCurrentUrl}": Location header "${safeLocation}" is not a valid URL; redirect was not followed.`,
+      );
+      truncated = true;
+      break;
+    }
+    const safeNextUrl = sanitizeUrlForOutput(nextUrl);
+
+    if (hasUrlCredentials(nextUrl)) {
+      runLimitations.push(
+        `Blocked redirect from "${safeCurrentUrl}" to "${safeNextUrl}": the Location URL contains embedded credentials (userinfo); credentials are never sent and the redirect was not followed.`,
       );
       truncated = true;
       break;
@@ -394,7 +425,7 @@ export async function executeWebsiteAudit(context: ToolContext): Promise<ToolOut
 
     if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') {
       runLimitations.push(
-        `Blocked redirect from "${currentUrl.toString()}" to "${nextUrl.toString()}": scheme "${nextUrl.protocol}" is not http(s); redirect was not followed.`,
+        `Blocked redirect from "${safeCurrentUrl}" to "${safeNextUrl}": scheme "${nextUrl.protocol}" is not http(s); redirect was not followed.`,
       );
       truncated = true;
       break;
@@ -402,7 +433,7 @@ export async function executeWebsiteAudit(context: ToolContext): Promise<ToolOut
 
     if (!hostInScope(nextUrl.hostname, scope)) {
       runLimitations.push(
-        `Blocked redirect to "${nextUrl.toString()}": host "${nextUrl.hostname}" is outside the declared scope; redirect was not followed.`,
+        `Blocked redirect to "${safeNextUrl}": host "${nextUrl.hostname}" is outside the declared scope; redirect was not followed.`,
       );
       truncated = true;
       break;
@@ -410,7 +441,7 @@ export async function executeWebsiteAudit(context: ToolContext): Promise<ToolOut
 
     if (redirectsFollowed >= MAX_REDIRECTS) {
       runLimitations.push(
-        `Blocked redirect to "${nextUrl.toString()}": maximum of ${MAX_REDIRECTS} redirect hops exceeded; redirect was not followed.`,
+        `Blocked redirect to "${safeNextUrl}": maximum of ${MAX_REDIRECTS} redirect hops exceeded; redirect was not followed.`,
       );
       truncated = true;
       break;
@@ -418,23 +449,23 @@ export async function executeWebsiteAudit(context: ToolContext): Promise<ToolOut
 
     if (requestsMade >= maxRequests) {
       runLimitations.push(
-        `Request cap (maxRequests=${maxRequests}) reached; redirect to "${nextUrl.toString()}" was not followed.`,
+        `Request cap (maxRequests=${maxRequests}) reached; redirect to "${safeNextUrl}" was not followed.`,
       );
       truncated = true;
       break;
     }
 
     redirectChain.push({
-      url: currentUrl.toString(),
+      url: safeCurrentUrl,
       status: response.status,
-      location,
+      location: boundText(sanitizeLocationForOutput(location, currentUrl), MAX_HEADER_VALUE_LENGTH),
     });
     redirectsFollowed += 1;
     currentUrl = nextUrl;
     response = await sendCounted(currentUrl, BASE_HEADERS);
   }
 
-  const finalUrl = currentUrl.toString();
+  const finalUrl = sanitizeUrlForOutput(currentUrl);
   const finalHeaders = response.headers;
   const headerNames = sortedHeaderNames(finalHeaders);
   const headers: Record<string, string | null> = {};
