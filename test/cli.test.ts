@@ -180,7 +180,14 @@ describe('ward CLI', () => {
 
     const filteredJson = runCli('tools', 'generic-file', '--json');
     expect(filteredJson.status).toBe(0);
-    expect(filteredJson.stdout).toBe(json.stdout);
+    expect(filteredJson.stderr).toBe('');
+    const filteredParsed = expectSingleLineJson(filteredJson.stdout) as {
+      tools: ToolCatalogEntry[];
+    };
+    expect(filteredParsed.tools).toHaveLength(1);
+    expect(filteredParsed.tools[0]?.adapterId).toBe('generic-strings');
+    expect(filteredParsed.tools[0]?.tool.name).toBe('generic_strings_extract');
+    expect(filteredParsed.tools[0]).toEqual(parsed.tools[0]);
 
     const unknownJson = runCli('tools', 'nope', '--json');
     expect(unknownJson.status).toBe(2);

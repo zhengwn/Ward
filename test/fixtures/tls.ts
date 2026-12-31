@@ -1,0 +1,62 @@
+/**
+ * Test-only self-signed TLS certificate and private key for Ward's local
+ * 127.0.0.1 HTTPS fixture servers. Not a secret and never used outside tests.
+ *
+ * Generated with:
+ *   openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem \
+ *     -days 7300 -subj '/CN=localhost' \
+ *     -addext 'subjectAltName=IP:127.0.0.1,DNS:localhost'
+ *
+ * Subject/Issuer: CN=localhost
+ * SAN: IP Address:127.0.0.1, DNS:localhost
+ * Validity: 2026-12-31 to 2046-12-26 (valid at the fixed 2028 test clock).
+ */
+
+export const TEST_TLS_CERT_PEM = `-----BEGIN CERTIFICATE-----
+MIICyTCCAbGgAwIBAgIJANWTlCOvUzPGMA0GCSqGSIb3DQEBCwUAMBQxEjAQBgNV
+BAMMCWxvY2FsaG9zdDAeFw0yNjEyMzEwMzE0MDlaFw00NjEyMjYwMzE0MDlaMBQx
+EjAQBgNVBAMMCWxvY2FsaG9zdDCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoC
+ggEBAMa/gqGDUzdIrl/EAFxCHOm7hRsbevCOCQZu4W+Oad1r7aKoXvl51n5jxtq+
+7ZFRCIk2yTvU6lRxlDlJT8TcJBFCFLzTChrTL1EuQ1YEtToJGZBo0a5aStURvwbQ
+Lcq+t2udjRzdRL2h8NsvhU3qzj/50v31qLbgQvF69qDqDwLipQ3RDulT+8psDZ2O
+nMIBbui1sXDzv8zf56SId8xypEKn0uxzG6ZGUdvlwWwqSTicS73r4MV6jT1Sctwi
+tg4eNiDzh+ehk/sPSHrYd5s8Pu814yL2Ede4+VHuk1wgXw/orc4KMX0tutpR5qgp
+gGLJQhy/53qU3FvxA6wWiust+i8CAwEAAaMeMBwwGgYDVR0RBBMwEYcEfwAAAYIJ
+bG9jYWxob3N0MA0GCSqGSIb3DQEBCwUAA4IBAQCyG1tBEipCJ4+OFLHAPIWGZaFj
+l/4yy35e1oSFxn6KbR1tHVw3eCL4a637QyNvKd64bhWMRkvZb3wiTRjB09WCLInR
+RaK3dCNACZvYnZ+TNnFiZNsK8LdSkdS9mY0g7ujXcfYuYUAQDyTeANRJpKneO3h6
+Npb71NbLB7Rshc7Iq7i4ZoXR9dAw9fsf0AyztM0hH6v2X5BLJoiqLWXGEU3OT5ak
+6lXgH4BMTu6rhELbBR5zGL9aejz4bjM7oNQuPIvIDOjyJIXPoPpGs5tKld74FrCd
++KnX4S/1OmqAuSBN1th+1ghwsifkcusw4aWGsrY3upJjqu0v7A9KjtQQp5Ie
+-----END CERTIFICATE-----
+`;
+
+export const TEST_TLS_KEY_PEM = `-----BEGIN PRIVATE KEY-----
+MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDGv4Khg1M3SK5f
+xABcQhzpu4UbG3rwjgkGbuFvjmnda+2iqF75edZ+Y8bavu2RUQiJNsk71OpUcZQ5
+SU/E3CQRQhS80woa0y9RLkNWBLU6CRmQaNGuWkrVEb8G0C3KvrdrnY0c3US9ofDb
+L4VN6s4/+dL99ai24ELxevag6g8C4qUN0Q7pU/vKbA2djpzCAW7otbFw87/M3+ek
+iHfMcqRCp9LscxumRlHb5cFsKkk4nEu96+DFeo09UnLcIrYOHjYg84fnoZP7D0h6
+2HebPD7vNeMi9hHXuPlR7pNcIF8P6K3OCjF9LbraUeaoKYBiyUIcv+d6lNxb8QOs
+ForrLfovAgMBAAECggEBAILtRDvsDFTd/2k88FPWhb9/9baeysVPfCiNwNrBgYIJ
+CHnf2vkTxzZpumT94/iX3jyuJ7DPmTLZw6BdaDwyHVx1IL4ndH+pYYFkLZ2r6kr6
+FaopMwBdoPBuCV6Oo6vtKV2uY3iBVzhpRwbNbk6fARHqHJGKVINshw0XSQNGTW9C
+/+/q555UBXLOar+2fcwJfqBhF1v2NyBPtVEb1HnZZMdJRZG65Q/qfsokgRV+krDO
+fbV1/+EpW7ayl7BXzFo6+Bx1elecm/gMMA8t4SfVHEuaHnq0OLDhwwQH2LCQF4aC
+XNCYJHsuNpouccIt8WClHLpzZO/V0OeHy45VtkEyMlECgYEA4zGKv5H9NC4lZA1c
+GAfuay20ptyhb7QcEPpMq1aIrqQGRwcQ3OIep6+ZPTIXA7B2W7GChHNXYe/DLes4
+1MxgrKWXw0G9WGC5Xsz4WmbR/mcCp7aJW+tduGvZfQgMqLNKYJtblSkU7Z9puRkq
+IsOGZZ7BmIrwUtldwyyFBDuyelkCgYEA3/Ko8jiJY/VEzBKtbkeyJOhTb2OEavFn
+sz+VFWck2tHSPdCLVrkaz6ByYDjeH4ta5GWkdAzfN2AYBy2r8Nb2rcragmC/EwXD
+BfklhLhUektV/0Asb+A7zahYB0tcmtOyqXgfzo/7Z2Lm69Y21AP9qQgO5zCde4CR
+HF/NRQPt98cCgYEA1OaKJPdDlfBgbZ/vWz2jeKB+F5fNWIYpfudvjWgr8awXjdvb
+O4JSQ8VUDnqwAm8MmuR/cGs9ybMK7i7tNMzJE0CiNQGX1Aff7iyZ1u1ff808Obne
+glrPmpDGYFp4smZBHsK3UdILoJmwUxp319fuS7A3ryEUEC9NpCZGCC+BExECgYAI
+ExzKVwWFKCPJ4+aC8mzW7dWMT59Hp9qgWOuMMQLgLO6SsgFEKDpyQAu/sm033/Nw
+BsYuNQSbX4ieQaRQc7/DNmw4hTp+ehe1EG2s4mSRYEQChxLTGdeuK6K46Ju3LWjk
+uWMUNJbQ/HztBfVGIbq0rIi1B0i2WkVhK4cgNOsQowKBgC5qox8Ma3FZwJ5YuEij
+i56HpnOC1TSNkVjNCVzRcPIEPi1i0lRVbpcEc6Z+1UNhnD6cqPW4cVvRMd6TyS+Y
+uL5T+vP3wKMfammBBajFBHy9CSPRQ4nG8x1nch8Pe8OUA9qBsSXpxdOtqV4myygr
+NPnCVtjiTmYsPUzqrtNUpAF+
+-----END PRIVATE KEY-----
+`;
