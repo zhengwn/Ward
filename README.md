@@ -24,14 +24,17 @@ Ward is source-available under the [MIT + No Capture License (MITNC-1.1)](LICENS
 
 **Phase 2 (Option A, shipped):** the owner-approved Phase 2 scope is the website audit minimum closed loop plus the reusable rule layer — additive contract extensions (`severity`, `remediation`, `rule`, `http`/`tls` evidence, target sources `file`/`directory`/`url`), the independent rule engine in `src/rules/`, and the `website` adapter (URL target kind; tools `website_audit`, `website_tls_audit`; rule pack `website` with 25 rules) plus the website audit workflow in `skills/ward/`. See [docs/phase2-analysis.md](docs/phase2-analysis.md) for the Phase 2 analysis and roadmap.
 
-**Phase 3 (Option B, shipped):** local Web frontend and Electron audit — shared local guardrails (`src/adapters/shared/`: directory walker, secret detection/masking, text and argument helpers), the `frontend` adapter (target kinds `web-frontend` directory and `javascript-bundle` file; tools `frontend_audit`, `frontend_secret_scan`; rule pack `frontend` with 17 rules), the `electron` adapter (target kinds `electron-app` directory and `asar-archive` file; tool `electron_audit`; rule pack `electron` with 25 rules), and the frontend/Electron workflows in `skills/ward/`. Phase 3 is local-only and offline: no network requests, no JavaScript execution, no archive extraction to disk, no new dependencies and no external tools. Phase 4/later Option C (server-config baseline) and deferred mobile/native toolchains are not implemented yet.
+**Phase 3 (Option B, shipped):** local Web frontend and Electron audit — shared local guardrails (`src/adapters/shared/`: directory walker, secret detection/masking, text and argument helpers), the `frontend` adapter (target kinds `web-frontend` directory and `javascript-bundle` file; tools `frontend_audit`, `frontend_secret_scan`; rule pack `frontend` with 17 rules), the `electron` adapter (target kinds `electron-app` directory and `asar-archive` file; tool `electron_audit`; rule pack `electron` with 25 rules), and the frontend/Electron workflows in `skills/ward/`. Phase 3 is local-only and offline: no network requests, no JavaScript execution, no archive extraction to disk, no new dependencies and no external tools. Deferred mobile/native toolchains are not implemented yet.
 
-## Status (Phase 1 + Phase 2 Option A + Phase 3 Option B)
+**Phase 4 (Option C, shipped):** local server-configuration baseline audit — the `server-config` adapter (target kind `server-config` with `source: "path"`: a single regular file or a directory; tool `server_config_audit`; rule pack `server-config` with 53 rules), seven format analyzers (`nginx`, `sshd`, `systemd`, `dockerfile`, `compose`, `kubernetes`, `tls`), deterministic format classification, shared local guardrails and mandatory secret masking, and the server-config audit workflow in `skills/ward/` (§H). Built-in rule packs total 120 rules across 4 packs (`website` 25 + `frontend` 17 + `electron` 25 + `server-config` 53); built-in tools total 7 across 7 target kinds, with 28 `FACT_KINDS` constants (`website` 5 + `frontend` 8 + `electron` 8 + `server-config` 7). Phase 4 adds one runtime dependency, [`yaml`](https://eemeli.org/yaml/) `^2.9.1` (ISC license), used only for local, parse-only Docker Compose and Kubernetes YAML parsing: pure JavaScript, safe default schema, no custom tags or code execution, bounded alias expansion; YAML parse errors increment `data.parseErrors` and add a run limitation instead of aborting. `server_config_audit` is local, read-only and offline: it reads local files only, never connects to hosts, never probes ports, never runs live configuration checks, never writes files, never executes configuration content and never modifies the target. See [docs/evidence-contract.md](docs/evidence-contract.md) §15 for the normative conventions.
+
+## Status (Phase 1 + Phase 2 Option A + Phase 3 Option B + Phase 4 Option C)
 
 - **Shipped (Phase 1):** core framework (types, errors, evidence serialization/validation, registry, runner, catalog), the zero-dependency `generic-strings` adapter (`generic-file`), a CLI (`ward`, `dist/cli/main.js`), an MCP stdio server (`dist/mcp/server.js`), the public evidence contract + JSON Schema (`schema/ward-result.schema.json`) and the agent skill skeleton (`skills/ward/`).
 - **Shipped (Phase 2 Option A):** additive contract extensions (`severity`, `remediation`, `rule`; evidence kinds `http` and `tls`), target sources (`file`/`directory`/`url`) with `TargetKind.source`, the independent pure rule layer in `src/rules/` (`evaluateRules`, rule-pack/fact types, `FACT_KINDS`), the `website` adapter (target kind `website` with `source: "url"`; tools `website_audit` and `website_tls_audit`), the built-in rule pack `website` (version `1.0.0`, 25 rules) and the website audit workflow in `skills/ward/`.
-- **Shipped (Phase 3 Option B):** local directory and single-file guardrails (`src/adapters/shared/`: directory walker with skip lists/symlink no-follow/caps, secret detection + masking, text and argument helpers), the `frontend` adapter (target kinds `web-frontend` with `source: "directory"` and `javascript-bundle` with `source: "file"`; tools `frontend_audit` and `frontend_secret_scan`), the `electron` adapter (target kinds `electron-app` with `source: "directory"` and `asar-archive` with `source: "file"`; tool `electron_audit`), the pure-TS bounded ASAR reader, the built-in rule packs `frontend` (version `1.0.0`, 17 rules) and `electron` (version `1.0.0`, 25 rules), and the frontend/Electron workflows in `skills/ward/`. Built-in rule packs total 67 rules (`website` 25 + `frontend` 17 + `electron` 25). The contract stays at `schemaVersion: 1`; local tools reuse the existing evidence kinds (`file`/`string`/`json`/`location`) and mask secrets before emitting any fact, evidence, data or limitation. Both new adapters use `detect: () => 0`, so pass `--kind web-frontend | javascript-bundle | electron-app | asar-archive` explicitly. All Phase 3 frontend/Electron tools are local, read-only and offline: no network requests, no JavaScript execution, no app launch, ASAR archives are parsed in memory and never extracted to disk, and no external tools or new npm dependencies are required.
-- **Not yet implemented:** Phase 4/later Option C server-config baseline, deferred Go/native-binary/APK/.NET adapters (see [docs/design.md](docs/design.md) §6 and [docs/phase2-analysis.md](docs/phase2-analysis.md)), any GUI, and external-tool integrations (no Ghidra / jadx / ilspycmd support yet).
+- **Shipped (Phase 3 Option B):** local directory and single-file guardrails (`src/adapters/shared/`: directory walker with skip lists/symlink no-follow/caps, secret detection + masking, text and argument helpers), the `frontend` adapter (target kinds `web-frontend` with `source: "directory"` and `javascript-bundle` with `source: "file"`; tools `frontend_audit` and `frontend_secret_scan`), the `electron` adapter (target kinds `electron-app` with `source: "directory"` and `asar-archive` with `source: "file"`; tool `electron_audit`), the pure-TS bounded ASAR reader, the built-in rule packs `frontend` (version `1.0.0`, 17 rules) and `electron` (version `1.0.0`, 25 rules), and the frontend/Electron workflows in `skills/ward/`. The contract stays at `schemaVersion: 1`; local tools reuse the existing evidence kinds (`file`/`string`/`json`/`location`) and mask secrets before emitting any fact, evidence, data or limitation. Both new adapters use `detect: () => 0`, so pass `--kind web-frontend | javascript-bundle | electron-app | asar-archive` explicitly. All Phase 3 frontend/Electron tools are local, read-only and offline: no network requests, no JavaScript execution, no app launch, ASAR archives are parsed in memory and never extracted to disk, and no external tools or new npm dependencies are required.
+- **Shipped (Phase 4 Option C):** local, read-only, offline server-configuration baseline — the `server-config` adapter and its target kind `server-config` (`source: "path"`: regular file or directory; `detect: () => 0`, so pass `--kind server-config` explicitly), the single tool `server_config_audit`, seven deterministic format analyzers (`nginx`, `sshd`, `systemd`, `dockerfile`, `compose`, `kubernetes`, `tls`), and the built-in rule pack `server-config` (version `1.0.0`, 53 rules). Built-in rule packs total 120 rules (`website` 25 + `frontend` 17 + `electron` 25 + `server-config` 53); there are 7 built-in tools, 7 target kinds and 28 `FACT_KINDS` constants. `server_config_audit` arguments are `rules` (omit/`"default"` = all built-in packs, `"none"` = observations only, pack id / rule id / array; unknown → `INVALID_ARGUMENT` with available ids hint), `maxFiles` (1000, 1..5000), `maxFileSizeBytes` (2097152, 1024..16777216) and `maxTotalBytes` (16777216, 1024..67108864); for a single-file target the effective read cap is `min(maxFileSizeBytes, maxTotalBytes)`. Supported formats are nginx, sshd_config, systemd unit, Dockerfile, Docker Compose YAML, Kubernetes YAML manifests and PEM TLS certificate/private key. The tool emits deterministic observations `server_config_audit:obs:<format>-<n>` with `location` evidence (redacted relative path or basename, 1-based line/column, bounded snippet <= 200 characters), `keyName` + masked-value secrets (Kubernetes `Secret` `stringData` reports sorted key names only), optional rule-backed conclusions, and `output.data = { targetKind, filesScanned, filesSkipped, bytesRead, truncated, filesByFormat, observations, parseErrors, rulePacks, rulesEvaluated, rulesMatched }`, capped at 2000 observations per run. Directory targets reuse the shared walker guardrails (`isCandidateFile` predicate, skip dirs, symlink no-follow, binary/oversize skips, caps); single-file targets use `readTextFileCapped()` (partial read sets `truncated: true`; binary files raise `TARGET_REJECTED` with hint `Pass a text configuration file (binary files are not supported).`, unsupported formats raise `TARGET_REJECTED` with hint `Pass a supported server-config format: nginx, sshd_config, systemd unit, Dockerfile, docker-compose, Kubernetes YAML, or PEM TLS certificate/private key.`, and non-regular paths use hint `Pass a file or directory path.`). Format classification is deterministic by priority (TLS extension, sshd name, nginx name, systemd extension, Dockerfile name, compose/Kubernetes YAML filename/content, then sshd/nginx/systemd/Dockerfile/PEM content heuristics); unrecognized directory candidates are skipped with a limitation and counted in `filesSkipped`. Static limits (nginx includes/context override and `add_header` inheritance, sshd `Match`/`Include`, systemd drop-ins, Dockerfile base images/multi-stage/build environment, compose `env_file`/`extends`/`includes`, Kubernetes admission/defaulting/controllers/`kind: List`, TLS chains/revocation/network checks, run-timestamp expiry, 1-certificate/1-key mismatch, standalone key strength and encrypted keys) are always listed in limitations. Phase 4 is local, read-only and offline: no host connections, no port scans, no live checks, no configuration tests, no file writes, no command execution and no configuration content execution; YAML parsing uses the local ISC-licensed `yaml` package only. The evidence contract stays at `schemaVersion: 1` with no new evidence kinds or finding/result fields (reusing `location`/`file`/`string`/`json`); see [docs/evidence-contract.md](docs/evidence-contract.md) §15.
+- **Not yet implemented:** deferred Go/native-binary/APK/.NET adapters (see [docs/design.md](docs/design.md) §6 and [docs/phase2-analysis.md](docs/phase2-analysis.md)), any GUI, and external-tool integrations (no Ghidra / jadx / ilspycmd support yet).
 - **No npm publish.** Build from source and run `node dist/...` directly.
 
 ## Requirements
@@ -39,6 +42,7 @@ Ward is source-available under the [MIT + No Capture License (MITNC-1.1)](LICENS
 - **Node.js >= 22.19** (ESM, NodeNext resolution)
 - **npm** (clean install from `package-lock.json`)
 - Platform: macOS, Linux or Windows (all built-in adapters are pure Node.js; no external tools are required)
+- **Runtime npm dependencies:** `@modelcontextprotocol/sdk` `^1.32.3` (MIT, MCP stdio server transport), `ajv` `^8.21.0` (MIT, JSON Schema draft 2020-12 argument validation) and `yaml` `^2.9.1` (ISC, local parse-only YAML parsing for Docker Compose and Kubernetes manifests). Third-party code keeps its original license notices and attribution: `yaml` is © Eemeli Aro and contributors and is distributed under the ISC license (see its `LICENSE` in the published package); the MCP SDK and Ajv are MIT-licensed. Ward does not relicense or strip these notices. No network tooling dependencies are added: website tools use Node built-in network APIs, frontend/Electron tools use Node built-in filesystem/archive parsing, and `yaml` is never used for network requests.
 
 ## Build, test and the local merge gate
 
@@ -62,9 +66,10 @@ node dist/cli/main.js targets
 node dist/cli/main.js tools generic-file
 node dist/cli/main.js tools frontend
 node dist/cli/main.js tools electron
+node dist/cli/main.js tools server-config
 ```
 
-`targets` lists target kinds (`KIND`, `ADAPTER`, `TOOLS`, `EXTERNAL TOOLS`, `DESCRIPTION`) including `generic-file`, `website`, `web-frontend`, `javascript-bundle`, `electron-app` and `asar-archive`. `tools [selector]` lists tools; the optional selector is a target kind id (e.g. `generic-file`, `web-frontend`, `javascript-bundle`, `electron-app`, `asar-archive`) or an adapter id (e.g. `generic-strings`, `website`, `frontend`, `electron`), and the human output shows each tool's name, description, `Returns`, `Arguments` (from its JSON Schema, including defaults and ranges) and `Limitations`. Registered tools: `generic_strings_extract`, `website_audit`, `website_tls_audit`, `frontend_audit`, `frontend_secret_scan`, `electron_audit`.
+`targets` lists target kinds (`KIND`, `ADAPTER`, `TOOLS`, `EXTERNAL TOOLS`, `DESCRIPTION`) including `generic-file`, `website`, `web-frontend`, `javascript-bundle`, `electron-app`, `asar-archive` and `server-config`. `tools [selector]` lists tools; the optional selector is a target kind id (e.g. `generic-file`, `web-frontend`, `javascript-bundle`, `electron-app`, `asar-archive`, `server-config`) or an adapter id (e.g. `generic-strings`, `website`, `frontend`, `electron`, `server-config`), and the human output shows each tool's name, description, `Returns`, `Arguments` (from its JSON Schema, including defaults and ranges) and `Limitations`. Registered tools: `generic_strings_extract`, `website_audit`, `website_tls_audit`, `frontend_audit`, `frontend_secret_scan`, `electron_audit`, `server_config_audit` (7 tools across 7 target kinds).
 
 Run a tool against a local file:
 
@@ -93,7 +98,23 @@ node dist/cli/main.js run electron_audit --target ./my-electron-app --kind elect
 node dist/cli/main.js run electron_audit --target ./app.asar --kind asar-archive --args '{"maxAsarEntries":2000}' --json
 ```
 
-Shared `rules` selection for rule-scan tools: omit or `"default"` runs the built-in rule packs; `"none"` returns observations only; a pack id (e.g. `"frontend"`, `"electron"`, `"website"`), a rule id or an array of pack/rule ids selects specific rules. Unknown selections fail with `INVALID_ARGUMENT` and a hint listing available pack/rule ids. Each local tool supplies only its own fact kinds, so rules from other packs evaluate but cannot match; `frontend_audit` / `frontend_secret_scan` defaults cap `maxFiles` (1000, 1..5000), `maxFileSizeBytes` (2097152, 1024..16777216) and `maxTotalBytes` (16777216, 1024..67108864); `electron_audit` adds `maxAsarEntries` (2000, 1..10000) and `maxAsarEntryBytes` (2097152, 1024..16777216); for `asar-archive`, `maxFiles` bounds scanned entries and `maxTotalBytes` bounds cumulative entry bytes (`maxFileSizeBytes` applies to directory targets only) and caps stop scanning before exceeding the limit.
+Phase 4 local server-config audit (pass `--kind server-config` explicitly; paths are placeholders for your authorized local configuration):
+
+```sh
+# Single configuration file (nginx, sshd_config, systemd unit, Dockerfile, compose/Kubernetes YAML, PEM TLS cert/key)
+node dist/cli/main.js run server_config_audit --target ./nginx.conf --kind server-config --json
+# Directory of configuration files (recursive walk with guardrails and caps)
+node dist/cli/main.js run server_config_audit --target ./configs --kind server-config --json
+# Observations only (no rule conclusions)
+node dist/cli/main.js run server_config_audit --target ./configs --kind server-config --args '{"rules":"none"}' --json
+# Only the server-config rule pack, or a single rule id
+node dist/cli/main.js run server_config_audit --target ./sshd_config --kind server-config --args '{"rules":"server-config"}' --json
+node dist/cli/main.js run server_config_audit --target ./Dockerfile --kind server-config --args '{"rules":"server-config.dockerfile.non-root-user"}' --json
+# Tighten directory caps and select several rules
+node dist/cli/main.js run server_config_audit --target ./configs --kind server-config --args '{"maxFiles":500,"maxFileSizeBytes":1048576,"maxTotalBytes":8388608,"rules":["server-config","server-config.nginx.weak-ssl-protocols"]}' --json
+```
+
+Shared `rules` selection for rule-scan tools: omit or `"default"` runs the built-in rule packs (currently 4 packs, 120 rules: `website` 25, `frontend` 17, `electron` 25, `server-config` 53); `"none"` returns observations only (`rulePacks: []`, `rulesEvaluated: 0`, `rulesMatched: 0`); a pack id (e.g. `"frontend"`, `"electron"`, `"website"`, `"server-config"`), a rule id (e.g. `"server-config.nginx.weak-ssl-protocols"`, `"server-config.tls.certificate-expired"`) or an array of pack/rule ids selects specific rules. Unknown selections fail with `INVALID_ARGUMENT` and a hint listing available pack/rule ids (`details.availablePacks` / `details.availableRules`). Each local tool supplies only its own fact kinds, so rules from other packs evaluate but cannot match (`frontend_audit`/`frontend_secret_scan` supply `frontend.*`, `electron_audit` supplies `electron.*`, `server_config_audit` supplies `server-config.*`). `frontend_audit` / `frontend_secret_scan` defaults cap `maxFiles` (1000, 1..5000), `maxFileSizeBytes` (2097152, 1024..16777216) and `maxTotalBytes` (16777216, 1024..67108864); `server_config_audit` uses the same three caps and ranges (for a single-file target the effective read cap is `min(maxFileSizeBytes, maxTotalBytes)`); `electron_audit` adds `maxAsarEntries` (2000, 1..10000) and `maxAsarEntryBytes` (2097152, 1024..16777216); for `asar-archive`, `maxFiles` bounds scanned entries and `maxTotalBytes` bounds cumulative entry bytes (`maxFileSizeBytes` applies to directory targets only) and caps stop scanning before exceeding the limit.
 
 ### Human output vs `--json`
 
@@ -120,7 +141,7 @@ ward run <tool> --target <target> [--kind <kind>] [--args '<json-object>'] [--js
 ```
 
 - `--target` is required; pass a file path, directory path or URL depending on the target kind (file kinds accept regular files; directory kinds are chosen with `--kind`; URL kinds accept `http(s)://` URLs).
-- `--kind` optionally forces a target kind (e.g. `generic-file`, the URL kind `website`, or the Phase 3 kinds `web-frontend`, `javascript-bundle`, `electron-app`, `asar-archive`). Otherwise adapters are auto-detected via `detect()`; the `frontend` and `electron` adapters score 0 in `detect()`, so Phase 3 local targets require an explicit `--kind` (this also preserves `generic_strings_extract` auto-detection of regular files).
+- `--kind` optionally forces a target kind (e.g. `generic-file`, the URL kind `website`, the Phase 3 kinds `web-frontend`, `javascript-bundle`, `electron-app`, `asar-archive`, or the Phase 4 kind `server-config`). Otherwise adapters are auto-detected via `detect()`; the `frontend`, `electron` and `server-config` adapters score 0 in `detect()`, so Phase 3/4 local targets require an explicit `--kind` (this also preserves `generic_strings_extract` auto-detection of regular files). The `server-config` kind has `source: "path"`: a single regular file target includes `sizeBytes`/`sha256` in `meta.target`, while a directory target omits them.
 - `--args` is a JSON object of tool arguments, validated against the tool's `inputSchema` (defaults applied).
 - `ward <command> --help` prints command help.
 
@@ -170,14 +191,14 @@ Always point `args` at the **absolute** path of `dist/mcp/server.js` (run `npm r
 
 ### MCP tools are dynamic
 
-`tools/list` is generated from the registry at startup: **one MCP tool per registered tool**, using the tool's own name (currently `generic_strings_extract`, `website_audit`, `website_tls_audit`, `frontend_audit`, `frontend_secret_scan`, `electron_audit`). Each MCP tool:
+`tools/list` is generated from the registry at startup: **one MCP tool per registered tool**, using the tool's own name (currently all 7 tools: `generic_strings_extract`, `website_audit`, `website_tls_audit`, `frontend_audit`, `frontend_secret_scan`, `electron_audit`, `server_config_audit`). Each MCP tool:
 
 - **description** = the tool's `description`, followed by `Returns: ...`, `Limitations: ...` and an explanation of the injected `target` / `kind` arguments;
 - **inputSchema** = the tool's argument schema plus two injected properties:
   - `target` (string, **required**): path (file or directory) or URL of the target to analyze depending on the kind;
-  - `kind` (string, optional): target kind override (otherwise auto-detected; required in practice for the Phase 3 kinds `web-frontend`, `javascript-bundle`, `electron-app`, `asar-archive` because their adapters score 0 in `detect()`);
+  - `kind` (string, optional): target kind override (otherwise auto-detected; required in practice for the Phase 3 kinds `web-frontend`, `javascript-bundle`, `electron-app`, `asar-archive` and the Phase 4 kind `server-config` because their adapters score 0 in `detect()`);
   - the tool's `additionalProperties` setting is preserved (for local/website tools it is `false`, so unknown arguments are rejected);
-- **annotations**: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`; `openWorldHint` is `true` only for the network-using website tools (`website_audit`, `website_tls_audit`) and `false` for local-only tools (`generic_strings_extract`, `frontend_audit`, `frontend_secret_scan`, `electron_audit`).
+- **annotations**: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`; `openWorldHint` is `true` only for the network-using website tools (`website_audit`, `website_tls_audit`) and `false` for local-only tools (`generic_strings_extract`, `frontend_audit`, `frontend_secret_scan`, `electron_audit`, `server_config_audit`).
 
 `tools/call` arguments are `{ target, kind?, ...toolArgs }`. Example:
 
@@ -192,9 +213,9 @@ Always point `args` at the **absolute** path of `dist/mcp/server.js` (run `npm r
 }
 ```
 
-A successful `tools/call` returns a `CallToolResult` whose `content[0].text` is the canonical `ToolRunResult` JSON and whose `structuredContent` is the same result object. Expected failures (bad arguments, missing file, unknown tool, missing external tool, invalid ASAR archive, binary bundle, unknown `rules` selection) return `{ "isError": true, "content": [{ "type": "text", "text": <canonical ErrorPayload JSON> }] }` — the server does not crash.
+A successful `tools/call` returns a `CallToolResult` whose `content[0].text` is the canonical `ToolRunResult` JSON and whose `structuredContent` is the same result object. Expected failures (bad arguments, missing file, unknown tool, missing external tool, invalid ASAR archive, binary bundle, binary or unsupported server-config single file, unknown `rules` selection) return `{ "isError": true, "content": [{ "type": "text", "text": <canonical ErrorPayload JSON> }] }` — the server does not crash.
 
-Phase 3 local example (explicit `kind` required):
+Phase 3/4 local examples (explicit `kind` required):
 
 ```json
 {
@@ -207,6 +228,17 @@ Phase 3 local example (explicit `kind` required):
 }
 ```
 
+```json
+{
+  "name": "server_config_audit",
+  "arguments": {
+    "target": "/abs/path/nginx.conf",
+    "kind": "server-config",
+    "rules": "server-config"
+  }
+}
+```
+
 ## Agent skill layer
 
 `skills/ward/` is the portable methodology artifact for coding agents:
@@ -215,7 +247,7 @@ Phase 3 local example (explicit `kind` required):
 skills/ward/
   SKILL.md                       # when to use Ward, 7-step workflow, citation rules, compliance
   references/evidence-contract.md  # field quick reference, observation vs conclusion, local evidence conventions, rule indexes, confidence guide
-  references/workflows.md        # scenario playbooks (CTF triage, firmware audit, error recovery, §E website, §F Web frontend, §G Electron, planned/deferred adapters)
+  references/workflows.md        # scenario playbooks (CTF triage, firmware audit, error recovery, §E website, §F Web frontend, §G Electron, §H server-config baseline, planned/deferred adapters)
 ```
 
 **`SKILL.md` is the portable artifact** — copy or symlink `skills/ward/` into your agent's skills directory, or reference it from your agent rules. Directory conventions vary by agent and agent version; the examples below are common conventions, not guarantees:
@@ -240,7 +272,7 @@ Every Ward tool returns a `ToolRunResult`:
 { schemaVersion: 1, meta, findings[], limitations[], summary?, data? }
 ```
 
-- **Observations vs conclusions:** collection tools emit `findingType: "observation"` — a verifiable fact (e.g. an ASCII string at byte offset 0x120, an HTTP response's status and headers, or a hardcoded secret pattern at file/line with a masked value, backed by `evidence` of kind `file`/`string`/`address`/`json`/`location`/`http`/`tls`). Optional rule-scan tools (`website_audit`, `website_tls_audit`, `frontend_audit`, `frontend_secret_scan`, `electron_audit`) may emit rule-backed `findingType: "conclusion"` findings via the pure rule layer (`src/rules/`), carrying `rule: { id, pack, version }`, `confidence`, non-empty `references` to same-result observations, `evidence`, `cwe`, `severity`, `remediation` and `verification`. Analyst/agent conclusions omit `rule` and must carry `confidence` (0..1), non-empty `references` and at least one `evidence` entry. Phase 3 local tools reuse the existing evidence kinds and never emit raw secrets: only masked values (`first 4 + … + last 2` for raw secrets of length >= 10, otherwise `<redacted>`) appear in findings, evidence, `data` or limitations; URL userinfo is stripped, sensitive query-parameter values become `<redacted>`, secret-like file/source labels are redacted, and `.env` observations carry key names only.
+- **Observations vs conclusions:** collection tools emit `findingType: "observation"` — a verifiable fact (e.g. an ASCII string at byte offset 0x120, an HTTP response's status and headers, or a hardcoded secret pattern at file/line with a masked value, backed by `evidence` of kind `file`/`string`/`address`/`json`/`location`/`http`/`tls`). Optional rule-scan tools (`website_audit`, `website_tls_audit`, `frontend_audit`, `frontend_secret_scan`, `electron_audit`, `server_config_audit`) may emit rule-backed `findingType: "conclusion"` findings via the pure rule layer (`src/rules/`), carrying `rule: { id, pack, version }`, `confidence`, non-empty `references` to same-result observations, `evidence`, `cwe`, `severity`, `remediation` and `verification`. Analyst/agent conclusions omit `rule` and must carry `confidence` (0..1), non-empty `references` and at least one `evidence` entry. Phase 3/4 local tools reuse the existing evidence kinds and never emit raw secrets: only masked values (`first 4 + … + last 2` for raw secrets of length >= 10, otherwise `<redacted>`) appear in findings, evidence, `data` or limitations; URL userinfo is stripped, sensitive query-parameter values become `<redacted>`, secret-like file/source labels are redacted, and `.env` observations carry key names only. `server_config_audit` (Phase 4) emits deterministic observations `server_config_audit:obs:<format>-<n>` (`nginx`, `sshd`, `systemd`, `dockerfile`, `compose`, `kubernetes`, `tls`) with `location` evidence (relative path or basename, 1-based line/column, secret-redacted snippet <= 200 characters), plaintext-secret facts carrying only `keyName` + `maskedValue`, Kubernetes `Secret` `stringData` facts listing sorted key names only, and TLS evidence containing only a header line or redacted placeholder — never certificate or private-key body material. Observations are capped at 2000 per run; directory targets use the shared walker (`isCandidateFile` predicate, skip dirs, symlink no-follow, binary/oversize skips, `maxFiles`/`maxFileSizeBytes`/`maxTotalBytes` caps) and single-file targets use `readTextFileCapped()` (partial read sets `truncated: true`; binary/unsupported formats raise `TARGET_REJECTED` with an actionable hint). Docker Compose and Kubernetes YAML are parsed locally with the `yaml` package (safe defaults, no custom tags or code execution, bounded alias expansion; parse errors become `data.parseErrors` + a run limitation). Static parsing limits (nginx includes/context inheritance, sshd Match/Include, systemd drop-ins, compose env_file/extends/includes, Kubernetes admission/defaulting/controllers/`kind: List`, TLS chains/revocation/network checks, run-timestamp expiry, 1-certificate/1-key mismatch, standalone key strength and encrypted keys) are always reported in limitations. Full conventions are in [docs/evidence-contract.md](docs/evidence-contract.md) §15.
 - Every finding must have at least one `evidence` entry, a non-empty `limitations` list and `meta` (target, tool, adapter, timestamp); finding ids are unique within a result, `meta.target.adapter` equals `meta.adapter`, and every finding `meta` equals the result `meta` (target/tool/adapter/timestamp); unknown properties are rejected.
 - The normative prose is [docs/evidence-contract.md](docs/evidence-contract.md); the structural contract is [schema/ward-result.schema.json](schema/ward-result.schema.json) (JSON Schema 2020-12).
 
@@ -270,11 +302,18 @@ const result = deserializeResult(resultText); // throws WardError RESULT_INVALID
 src/
   core/            contracts + runtime: types, errors, evidence (canonical JSON + validation),
                    registry, args (Ajv validation), runner, catalog, version
-  adapters/        built-in target adapters (generic-strings, website, frontend, electron)
-    shared/        internal local-adapter helpers: directory walker (directory.ts), secret
-                   detection/masking (secrets.ts), text helpers (text.ts), arg readers (args.ts)
-  rules/           pure rule layer: types, fact payloads (facts.ts: website + frontend + electron
-                   fact kinds), evaluateRules engine, builtin packs (packs/: website, frontend, electron)
+  adapters/        built-in target adapters (generic-strings, website, frontend, electron, server-config)
+    shared/        internal local-adapter helpers: directory walker (directory.ts, optional
+                   isCandidateFile predicate), secret detection/masking (secrets.ts), text
+                   helpers (text.ts), arg readers (args.ts)
+    server-config/ local offline server-config analyzers: index (descriptor/args/execute),
+                   common (classification/redaction/secret heuristics), collect (observation
+                   ids/cap/counts), types, and seven format modules (nginx, sshd, systemd,
+                   dockerfile, compose, kubernetes, tls)
+  rules/           pure rule layer: types, fact payloads (facts.ts: 28 fact kinds across website +
+                   frontend + electron + server-config), evaluateRules engine, builtin packs
+                   (packs/: website, frontend, electron, server-config/ with nginx, sshd, systemd,
+                   dockerfile, compose, kubernetes, tls modules + shared guards)
   cli/             CLI entry (src/cli/main.ts -> dist/cli/main.js, bin "ward")
   mcp/             MCP stdio server (src/mcp/server.ts -> dist/mcp/server.js)
   index.ts         public library surface (core + adapters + rules)
@@ -282,11 +321,12 @@ schema/            public JSON Schema files (ward-result.schema.json = ToolRunRe
 skills/ward/       agent skill: SKILL.md + references/ (evidence contract quick ref, workflows)
 docs/              design (three layers, roadmap), evidence contract (normative), phase2 analysis
 test/              vitest specs (website/network tests use local 127.0.0.1 fixture servers; local
-                   frontend/Electron fixtures are generated at test runtime in temp directories)
+                   frontend/Electron/server-config fixtures are generated at test runtime in
+                   temp directories)
 .github/           CI workflow (release published / manual dispatch only)
 ```
 
-**Library exports:** the package root (`src/index.ts` → `dist/index.js`) re-exports core APIs (`runTool`, `listTargets`, `listTools`, `serializeResult`, `deserializeResult`, `validateToolRunResult`, ...), adapters (`genericStringsAdapter`, `websiteAdapter`, `frontendAdapter`, `electronAdapter`, `builtinAdapters`, `createBuiltinRegistry`, `getDefaultRegistry`) and rules (`evaluateRules`, `builtinRulePacks`, `getBuiltinRulePacks`, `FACT_KINDS` and the fact payload types).
+**Library exports:** the package root (`src/index.ts` → `dist/index.js`) re-exports core APIs (`runTool`, `listTargets`, `listTools`, `serializeResult`, `deserializeResult`, `validateToolRunResult`, ...), adapters (`genericStringsAdapter`, `websiteAdapter`, `frontendAdapter`, `electronAdapter`, `serverConfigAdapter`, `builtinAdapters`, `createBuiltinRegistry`, `getDefaultRegistry`) and rules (`evaluateRules`, `builtinRulePacks`, `getBuiltinRulePacks`, `FACT_KINDS` and the fact payload types).
 
 ## Development docs
 

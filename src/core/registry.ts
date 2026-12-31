@@ -14,7 +14,7 @@ import type {
 } from './types.js';
 
 const ADAPTER_ID_PATTERN = /^[a-z0-9-]+$/;
-const TARGET_KIND_SOURCES = ['file', 'directory', 'url'] as const;
+const TARGET_KIND_SOURCES = ['file', 'directory', 'url', 'path'] as const;
 const TARGET_KIND_PATTERN = /^[a-z0-9-]+$/;
 const TOOL_NAME_PATTERN = /^[a-z0-9_]+$/;
 
@@ -102,7 +102,7 @@ class Registry implements AdapterRegistry {
     if (!Array.isArray(targetKinds) || targetKinds.length === 0) {
       throw registryError(
         `Adapter "${id}" must declare at least one target kind`,
-        'Add at least one { id, label, description, source? } entry to TargetAdapter.targetKinds (source is optional: file, directory or url).',
+        'Add at least one { id, label, description, source? } entry to TargetAdapter.targetKinds (source is optional: file, directory, url or path).',
         { adapter: id },
       );
     }
@@ -112,7 +112,7 @@ class Registry implements AdapterRegistry {
       if (!isRecord(kind)) {
         throw registryError(
           `Adapter "${id}" has a target kind that is not an object`,
-          'Each target kind must be { id, label, description, source? } with id matching /^[a-z0-9-]+$/ (source is optional: file, directory or url).',
+          'Each target kind must be { id, label, description, source? } with id matching /^[a-z0-9-]+$/ (source is optional: file, directory, url or path).',
           { adapter: id },
         );
       }
@@ -138,7 +138,7 @@ class Registry implements AdapterRegistry {
       ) {
         throw registryError(
           `Target kind "${kindId}" has an invalid source "${String(source)}"`,
-          'TargetKind.source must be "file", "directory" or "url" when provided; omit it for regular file targets.',
+          'TargetKind.source must be "file", "directory", "url" or "path" when provided; omit it for regular file targets.',
           { adapter: id, kind: kindId, source: String(source) },
         );
       }
@@ -163,7 +163,9 @@ class Registry implements AdapterRegistry {
           id: kindId,
           label: kind['label'],
           description: kind['description'],
-          ...(source !== undefined ? { source: source as 'file' | 'directory' | 'url' } : {}),
+          ...(source !== undefined
+            ? { source: source as 'file' | 'directory' | 'url' | 'path' }
+            : {}),
         },
         adapter,
         tools: [],

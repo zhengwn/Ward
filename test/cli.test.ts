@@ -179,6 +179,7 @@ describe('ward CLI', () => {
       'frontend_audit',
       'frontend_secret_scan',
       'generic_strings_extract',
+      'server_config_audit',
       'website_audit',
       'website_tls_audit',
     ]);

@@ -98,20 +98,20 @@
 
 ## C. 错误恢复表（按 error code）
 
-CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical `ErrorPayload`），退出码 = `error.exitCode`。MCP `tools/call` 预期失败返回 `{ isError: true, content: [{ type: "text", text: <ErrorPayload JSON> }] }`。Phase 2 起错误码与退出码保持不变（仍为 10 个 code；Phase 3 未新增错误码）；CLI `--json` 的 canonical 输出与错误格式不变。
+CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical `ErrorPayload`），退出码 = `error.exitCode`。MCP `tools/call` 预期失败返回 `{ isError: true, content: [{ type: "text", text: <ErrorPayload JSON> }] }`。Phase 2 起错误码与退出码保持不变（仍为 10 个 code；Phase 3/4 未新增错误码）；CLI `--json` 的 canonical 输出与错误格式不变。
 
-| Error code              | Exit | 含义                                                                                                                                                                                                                     | 你该怎么做                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ----------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `INVALID_ARGUMENT`      | 2    | 命令/参数/selector 错误，或工具参数不合法（含无效 `rules` 选择、非法 `scope`、越界的本地审计参数）                                                                                                                       | 读 `details.issues`（`path` + `message`）；用 `node dist/cli/main.js tools <kind>` 对照 `inputSchema` 修正；常见：无效 `pattern` 正则、`utf16le` 下奇数 `offset`、未知 `--args` 字段（`additionalProperties: false`）、缺失/非法 `scope`（需要 1..32 项精确 hostname 或 `*.example.com`，不含 scheme/port/path）、未知 `rules` 选择（读 `hint` / `details.availablePacks` / `details.availableRules` 中的可用 ids）、本地参数越界/非整数（`maxFiles` 1..5000、`maxFileSizeBytes` 1024..16777216、`maxTotalBytes` 1024..67108864、`maxAsarEntries` 1..10000、`maxAsarEntryBytes` 1024..16777216）。 |
-| `TARGET_NOT_FOUND`      | 3    | file target 的路径不存在                                                                                                                                                                                                 | 核对 `details.target` / `details.path`（相对路径已解析为绝对路径）；确认文件存在后重试。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `TARGET_NOT_A_FILE`     | 3    | file target 是目录或其他非普通文件（directory / URL target 由对应 source 的 adapter 处理）                                                                                                                               | 传入普通文件路径；不要尝试让 `generic-strings` 扫描目录。directory 或 URL 目标用正确的 `--kind` 与对应工具（如 website 用 `--kind website`；本地前端目录用 `--kind web-frontend`，Electron 源码目录用 `--kind electron-app`）。                                                                                                                                                                                                                                                                                                                                                                    |
-| `TARGET_UNSUPPORTED`    | 3    | 没有 adapter 能处理该目标，或 `--kind` 不存在                                                                                                                                                                            | 对照 `details.knownKinds` 与 `node dist/cli/main.js targets`；用合法 `--kind` 或如实报告当前没有 adapter 支持（当前已支持 `generic-file`、`website`、`web-frontend`、`javascript-bundle`、`electron-app`、`asar-archive`；Phase 3 本地 kind 必须显式传 `--kind`，因为 `frontend`/`electron` 的 `detect()` 为 0）。                                                                                                                                                                                                                                                                                 |
-| `TARGET_REJECTED`       | 3    | Adapter 拒绝目标：文件不可读/读取失败；website host 不在 `scope`、URL 非法/含凭据、`website_tls_audit` 非 `https://`；本地 `javascript-bundle` 是二进制文件或 `asar-archive` header 畸形/损坏；directory target 不是目录 | 本地目标检查文件权限与可读性；website 检查目标 URL 与 `scope`（目标 host 必须被覆盖，allow-list 只写 hostname 或 `*.example.com`）；`website_tls_audit` 遇到 `http://` 按 `hint` 改用 `website_audit`；畸形/无效 ASAR 按 `hint` 改用 `--kind electron-app` 指向未打包源码目录（不要伪造或强行解析）；二进制 bundle 不可当文本扫描；scope 外/越权目标不要重试，先向用户确认授权与 scope（拒绝发生在发出任何请求之前）。                                                                                                                                                                             |
-| `TOOL_NOT_FOUND`        | 4    | 未知工具，或该工具不属于当前 target kind                                                                                                                                                                                 | 用 `node dist/cli/main.js tools <kind>` 查看 `details.availableTools`；不要尝试未注册工具名（例如尚未实现的 Phase 4+ 工具）。                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `MISSING_EXTERNAL_TOOL` | 5    | 缺少必需的外部 executable                                                                                                                                                                                                | 读 `hint`（即 `installHint`）与 `details.tool` / `details.purpose`；告诉用户安装哪个工具、怎么安装；**绝不伪造结果**。（所有当前内置工具 `generic_strings_extract`、`website_audit`、`website_tls_audit`、`frontend_audit`、`frontend_secret_scan`、`electron_audit` 均不依赖外部工具。）                                                                                                                                                                                                                                                                                                          |
-| `TOOL_EXECUTION_FAILED` | 1    | 工具/adapter 执行失败，包括 website 网络失败（DNS、连接、TLS、超时）或本地扫描中遇到的畸形归档条目/解析异常                                                                                                              | 读 `message` / `details` / `details.cause`；website 的 TLS 校验失败时 `hint` 会建议使用 `website_tls_audit` 记录证书事实；本地目标若为 ASAR 解析异常，检查归档并在适当时改用 `electron-app`；重试一次 `--json` 取完整错误；仍失败则向用户报告为工具/网络故障，不要降级猜测、不要关闭 TLS 校验。                                                                                                                                                                                                                                                                                                    |
-| `RESULT_INVALID`        | 1    | 结果不符合 evidence contract（含违规的 rule conclusion）                                                                                                                                                                 | 读 `details.issues`；若来自自己构造的 conclusion envelope，按 `skills/ward/references/evidence-contract.md` 修正（缺 evidence/limitations/confidence/references；rule conclusion 缺 `cwe`/`severity`/`remediation`/`verification`/`rule` 或字段非法；agent conclusion 误带 `rule`；id 重复；`meta.target.adapter !== meta.adapter`；finding `meta` 与 result `meta` 不一致等）。                                                                                                                                                                                                                   |
-| `INTERNAL_ERROR`        | 1    | 非预期内部错误                                                                                                                                                                                                           | 收集 `message` 与 `details` 报告给用户；不要静默忽略。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Error code              | Exit | 含义                                                                                                                                                                                                                                                                                                                            | 你该怎么做                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `INVALID_ARGUMENT`      | 2    | 命令/参数/selector 错误，或工具参数不合法（含无效 `rules` 选择、非法 `scope`、越界的本地审计参数）                                                                                                                                                                                                                              | 读 `details.issues`（`path` + `message`）；用 `node dist/cli/main.js tools <kind>` 对照 `inputSchema` 修正；常见：无效 `pattern` 正则、`utf16le` 下奇数 `offset`、未知 `--args` 字段（`additionalProperties: false`）、缺失/非法 `scope`（需要 1..32 项精确 hostname 或 `*.example.com`，不含 scheme/port/path）、未知 `rules` 选择（读 `hint` / `details.availablePacks` / `details.availableRules` 中的可用 ids）、本地参数越界/非整数（`maxFiles` 1..5000、`maxFileSizeBytes` 1024..16777216、`maxTotalBytes` 1024..67108864、`maxAsarEntries` 1..10000、`maxAsarEntryBytes` 1024..16777216）。                                                           |
+| `TARGET_NOT_FOUND`      | 3    | file target 的路径不存在                                                                                                                                                                                                                                                                                                        | 核对 `details.target` / `details.path`（相对路径已解析为绝对路径）；确认文件存在后重试。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `TARGET_NOT_A_FILE`     | 3    | file target 是目录或其他非普通文件（directory / URL target 由对应 source 的 adapter 处理）                                                                                                                                                                                                                                      | 传入普通文件路径；不要尝试让 `generic-strings` 扫描目录。directory 或 URL 目标用正确的 `--kind` 与对应工具（如 website 用 `--kind website`；本地前端目录用 `--kind web-frontend`，Electron 源码目录用 `--kind electron-app`）。                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `TARGET_UNSUPPORTED`    | 3    | 没有 adapter 能处理该目标，或 `--kind` 不存在                                                                                                                                                                                                                                                                                   | 对照 `details.knownKinds` 与 `node dist/cli/main.js targets`；用合法 `--kind` 或如实报告当前没有 adapter 支持（当前已支持 `generic-file`、`website`、`web-frontend`、`javascript-bundle`、`electron-app`、`asar-archive`、`server-config`；Phase 3 本地 kind 与 Phase 4 `server-config` 必须显式传 `--kind`，因为 `frontend`/`electron`/`server-config` 的 `detect()` 为 0）。                                                                                                                                                                                                                                                                               |
+| `TARGET_REJECTED`       | 3    | Adapter 拒绝目标：文件不可读/读取失败；website host 不在 `scope`、URL 非法/含凭据、`website_tls_audit` 非 `https://`；本地 `javascript-bundle` 是二进制文件或 `asar-archive` header 畸形/损坏；`server-config` 单文件 target 非普通文件、是二进制文件（前 8192 字节含 NUL）或不是支持的 7 种格式之一；directory target 不是目录 | 本地目标检查文件权限与可读性；website 检查目标 URL 与 `scope`（目标 host 必须被覆盖，allow-list 只写 hostname 或 `*.example.com`）；`website_tls_audit` 遇到 `http://` 按 `hint` 改用 `website_audit`；畸形/无效 ASAR 按 `hint` 改用 `--kind electron-app` 指向未打包源码目录（不要伪造或强行解析）；二进制 bundle 不可当文本扫描；`server-config` 单文件被拒时按 `hint` 传文本配置文件或改用支持的格式（nginx、sshd_config、systemd unit、Dockerfile、docker-compose、Kubernetes YAML、PEM TLS certificate/private key；目录 target 用 `--kind server-config` 传目录）；scope 外/越权目标不要重试，先向用户确认授权与 scope（拒绝发生在发出任何请求之前）。 |
+| `TOOL_NOT_FOUND`        | 4    | 未知工具，或该工具不属于当前 target kind                                                                                                                                                                                                                                                                                        | 用 `node dist/cli/main.js tools <kind>` 查看 `details.availableTools`；不要尝试未注册工具名（例如 deferred 的 mobile/native 计划工具）。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `MISSING_EXTERNAL_TOOL` | 5    | 缺少必需的外部 executable                                                                                                                                                                                                                                                                                                       | 读 `hint`（即 `installHint`）与 `details.tool` / `details.purpose`；告诉用户安装哪个工具、怎么安装；**绝不伪造结果**。（所有当前内置工具 `generic_strings_extract`、`website_audit`、`website_tls_audit`、`frontend_audit`、`frontend_secret_scan`、`electron_audit`、`server_config_audit` 均不依赖外部工具。）                                                                                                                                                                                                                                                                                                                                             |
+| `TOOL_EXECUTION_FAILED` | 1    | 工具/adapter 执行失败，包括 website 网络失败（DNS、连接、TLS、超时）或本地扫描中遇到的畸形归档条目/解析异常                                                                                                                                                                                                                     | 读 `message` / `details` / `details.cause`；website 的 TLS 校验失败时 `hint` 会建议使用 `website_tls_audit` 记录证书事实；本地目标若为 ASAR 解析异常，检查归档并在适当时改用 `electron-app`；重试一次 `--json` 取完整错误；仍失败则向用户报告为工具/网络故障，不要降级猜测、不要关闭 TLS 校验。                                                                                                                                                                                                                                                                                                                                                              |
+| `RESULT_INVALID`        | 1    | 结果不符合 evidence contract（含违规的 rule conclusion）                                                                                                                                                                                                                                                                        | 读 `details.issues`；若来自自己构造的 conclusion envelope，按 `skills/ward/references/evidence-contract.md` 修正（缺 evidence/limitations/confidence/references；rule conclusion 缺 `cwe`/`severity`/`remediation`/`verification`/`rule` 或字段非法；agent conclusion 误带 `rule`；id 重复；`meta.target.adapter !== meta.adapter`；finding `meta` 与 result `meta` 不一致等）。                                                                                                                                                                                                                                                                             |
+| `INTERNAL_ERROR`        | 1    | 非预期内部错误                                                                                                                                                                                                                                                                                                                  | 收集 `message` 与 `details` 报告给用户；不要静默忽略。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 **其他需要处理的情况**
 
@@ -121,15 +121,17 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
 - **无匹配（`returned: 0` / website 无 findings）**：结果仍合法（`findings: []` 或只有 observations），不能据此断言"文件/站点没有问题"——可能被 `minLength`/`pattern`/`encoding`/`limit` 过滤、文件被压缩/加密，或 website 的 probe 被跳过/响应被 CDN 改写；换个参数再扫或说明未覆盖的原因。
 - **本地前端/Electron 的 `data.truncated` / `filesSkipped` / `asarEntriesSkipped`（不是错误）**：目录扫描达到 `maxFiles`/`maxFileSizeBytes`/`maxTotalBytes`、跳过超大小文件、符号链接（绝不跟随）、二进制/非文本文件，或 ASAR 达到 `maxAsarEntries`、`maxFiles`（已扫描条目数）、`maxTotalBytes`（累计读取字节）、`maxAsarEntryBytes` 上限，或跳过 `node_modules/**` 条目时，run `limitations` 会列出原因；secret findings 达到每次运行 1000 条上限或相邻未闭合 PEM header 被合并且改变输出时，同样置 `data.truncated: true` 并写入明确 run limitation；不可读文件/目录只报告一条 `Skipped N unreadable file(s) or director(ies).`（计入 `filesSkipped`，不置 `truncated`）。在报告中说明覆盖缺口，必要时在授权范围内提高 cap 重跑。
 - **本地前端/Electron 的 clean fixture 与误报**：干净的前端源码（无 secrets、仅 `.env.example`、无 sourceMappingURL/map、依赖固定、无 debug flag/unsafe pattern、外链带 integrity、严格 CSP meta）和加固后的 Electron 源码/ASAR 应产生 **零条 rule conclusions**；若出现 heuristic 结论，按 §F/§G 的 refutation 指南核对（占位符 key、dev-only 文件、服务端 CSP header、有意发布的 source map、第三方代码、扫描范围外 handler 等），**不要静默删除原始 finding**。
+- **本地 server-config 的 `data.truncated` / `filesSkipped` / `parseErrors`（不是错误）**：目录 walk 达到 `maxFiles`/`maxFileSizeBytes`/`maxTotalBytes`、跳过超大小文件、符号链接（不跟随）、二进制文件，或单文件 target 超过 `min(maxFileSizeBytes, maxTotalBytes)` 被部分读取（`truncated: true` + limitation），或 observation 达到每次运行 2000 条上限（`Observation limit (2000) reached; remaining findings were not recorded.`）都会写入 run `limitations`；无法识别的候选文件被跳过并写 `Skipped N file(s) not recognized as a supported server-config format.`（计入 `filesSkipped`，不置 `truncated`）；分类后可解析性失败的 YAML/PEM/Dockerfile/systemd 文件计入 `parseErrors` 并写 limitation，不抛错也不崩溃。在报告中写明覆盖缺口，必要时在授权范围内调整参数重跑。
+- **本地 server-config 的 clean fixture 与误报**：加固后的配置（nginx 仅 TLSv1.2/1.3 与现代 cipher 且含安全 header、`autoindex off`、`server_tokens off`、`proxy_pass https://`；sshd 禁用 root 登录/空密码/密码认证并使用现代 Kex/Ciphers/MACs；systemd 非 root + hardening；Dockerfile 最终 stage `USER` 非 root 且固定 tag/digest；compose 非 privileged/非 root/固定 tag/healthcheck；Kubernetes 非 privileged、禁用 privilege escalation、非 root、无 hostPath/host namespace、最小 RBAC、Ingress TLS、无明文 Secret；TLS 证书有效且算法/密钥强度足够）应产生 **零条 rule conclusions**；若出现 heuristic 结论（明文 secret、alias traversal、Kubernetes Secret 相关），按 §H 的 refutation 指南核对占位符、注入方式与集群策略，**不要静默删除原始 finding**。
 - **本地 secret 掩码**：`maskedValue` 形如 `AKIA…12`（前 4 字符 + `…` + 后 2 字符；原值长度 < 10 时为 `<redacted>`）；私钥块为 `-----BEGIN ... PRIVATE KEY----- <redacted>`（无论多长都完整清除 body 与 END 行）；`.env` 只有 key 名称。任何字段中的 URL 都移除 userinfo、敏感 query 参数值（`token`/`access_token`/`api_key`/`key`/`secret`/`auth`/`password`/`signature`/`credential` 等）替换为 `<redacted>`；文件名/ASAR 条目名等 source label 同样经 secret 掩码（如 `AKIA…VW.js`）。storage 赋值（`setItem(key, "value")`、点赋值 `localStorage.token = "..."`、方括号赋值 `sessionStorage["token"] = "..."`，可带 `window.`/`globalThis.` 前缀）对任意长度字面量都掩码（短值变 `<redacted>`）；generic 引号赋值会跳过明显占位符与 benign identifier-like 值（纯小写单词、`document.cookie` 这点分标识符、小写连字符单词）；连续仅以空白分隔的未闭合 PEM header 合并为一条 finding，secret findings 每次运行最多 1000 条（合并/cap 时 `data.truncated: true` + 明确 limitation）；`snippet` 在最终脱敏/掩码后统一截断到 ≤200 字符；本地 adapter 的 `WardError` message/hint/details（如畸形 ASAR 条目名/路径）同样做 secret label 脱敏。报告中只引用掩码值与 key 名称，**不要**索取或回显原始 secret；如用户需要轮换，只说明位置和类型。
 
 ---
 
 ## D. Shipped and planned adapter workflows
 
-**Phase 1** `generic-strings` / `generic-file` / `generic_strings_extract` 是参考 adapter（§A/§B）。**Phase 2 Option A** 已实现 `website` adapter（`website_audit`、`website_tls_audit`、rule pack `website`，workflow 见 §E）。**Phase 3 Option B** 已实现本地 Web frontend 与 Electron 审计：`frontend` adapter（`web-frontend` / `javascript-bundle`；`frontend_audit`、`frontend_secret_scan`；rule pack `frontend` 17 条，workflow 见 §F）与 `electron` adapter（`electron-app` / `asar-archive`；`electron_audit`；rule pack `electron` 25 条，workflow 见 §G）。下面 **D.3–D.6 仍尚未实现**（名字与 target kinds 仍为计划/提议，最终以实际发布为准）；不要假装这些工具存在。
+**Phase 1** `generic-strings` / `generic-file` / `generic_strings_extract` 是参考 adapter（§A/§B）。**Phase 2 Option A** 已实现 `website` adapter（`website_audit`、`website_tls_audit`、rule pack `website`，workflow 见 §E）。**Phase 3 Option B** 已实现本地 Web frontend 与 Electron 审计：`frontend` adapter（`web-frontend` / `javascript-bundle`；`frontend_audit`、`frontend_secret_scan`；rule pack `frontend` 17 条，workflow 见 §F）与 `electron` adapter（`electron-app` / `asar-archive`；`electron_audit`；rule pack `electron` 25 条，workflow 见 §G）。**Phase 4 Option C** 已实现本地 server 配置静态基线审计：`server-config` adapter（`server-config` kind，`source: "path"` 单个普通文件或目录；`server_config_audit`；rule pack `server-config` 53 条，workflow 见 §H）。下面 **D.4–D.7 仍尚未实现**（名字与 target kinds 仍为计划/提议，最终以实际发布为准）；不要假装这些工具存在。
 
-路线图顺序以 `docs/design.md` §6 为准：**Phase 4/later Option C** 为 **server-config baseline**；`go-binary`、native PE/ELF/Mach-O（`ghidra`/`objdump` 等可选外部工具）、`.NET` assembly、mobile APK/IPA（`jadx`/`apktool`）等 **deferred**。当用户需要尚未实现的 adapter 时，如实说明尚未实现，并可先用 `generic_strings_extract` 做基础 strings 证据采集（或对本地前端/Electron 使用 Phase 3 工具）。
+路线图顺序以 `docs/design.md` §6 为准：Phase 4 Option C（server-config baseline）已交付（见 §H）；`go-binary`、native PE/ELF/Mach-O（`ghidra`/`objdump` 等可选外部工具）、`.NET` assembly、mobile APK/IPA（`jadx`/`apktool`）等 **deferred**。当用户需要尚未实现的 adapter 时，如实说明尚未实现，并可先用 `generic_strings_extract` 做基础 strings 证据采集（或对本地前端/Electron/本地 server 配置使用已发布的对应工具）。
 
 ### D.1 website（Phase 2 Option A，已实现）
 
@@ -141,7 +143,12 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
 - **Status**：已在 Phase 3 Option B 实现。`frontend` adapter（target kinds `web-frontend` directory、`javascript-bundle` file；tools `frontend_audit`、`frontend_secret_scan`；rule pack `frontend` v1.0.0 含 17 条规则）与 `electron` adapter（target kinds `electron-app` directory、`asar-archive` file；tool `electron_audit`；rule pack `electron` v1.0.0 含 25 条规则）。本地只读、离线；无外部工具；无新增 npm 依赖；`detect()` 为 0，需显式 `--kind`。
 - **Workflow**：前端见本文 **§F. Web frontend 审计**；Electron/ASAR 见本文 **§G. Electron 审计**（目标识别、授权边界、参数与 `--kind`、observations/rule conclusions 解读、误报反驳、remediation 模板与 limitations）。
 
-### D.3 go-binary（deferred，计划中）
+### D.3 server-config（Phase 4 Option C，已实现）
+
+- **Status**：已在 Phase 4 Option C 实现。`server-config` adapter（target kind `server-config`，`source: "path"` 可为单个普通文件或目录；tool `server_config_audit`；rule pack `server-config` v1.0.0 含 53 条规则）。本地只读、离线、静态文本分析，无 host 连接/live 检查/配置执行/文件写入；Docker Compose 与 Kubernetes YAML 使用本地 `yaml` 包（ISC，纯 JS，safe defaults，无自定义 tag/代码执行，alias 展开有界）解析；`detect()` 为 0，需显式 `--kind server-config`。
+- **Workflow**：见本文 **§H. Server configuration baseline audit**（授权与范围、7 种格式识别/分类优先级、CLI/MCP 调用、observations/rule conclusions 解读、按格式的误报反驳、remediation 模板与 limitations）。
+
+### D.4 go-binary（deferred，计划中）
 
 - **Goal**：从 Go binary 中解析 Go build info、module 列表与 build flags（如 `-trimpath`、VCS 信息），产出类似 SBOM 的可验证事实。
 - **Prerequisites**：授权的 Go 可执行文件；未来 target kind 计划为 `go-binary`；纯 TypeScript 解析，无外部工具。
@@ -149,7 +156,7 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
 - **Evidence expectations（计划）**：`kind: "file"`（带 `offset`/`length`/`snippet`）或 `kind: "json"`（结构化字段）。
 - **Limitations to state**：只解析嵌入的构建元数据，不做反汇编或漏洞判定；被 strip/改写的 binary 可能缺少信息。
 
-### D.4 native binary（deferred，计划中）
+### D.5 native binary（deferred，计划中）
 
 - **Goal**：分析 PE/ELF/Mach-O 的 headers、sections、imports/exports、strings，并在外部工具可用时提供可选反汇编证据（`address`）。
 - **Prerequisites**：授权的目标文件；未来 target kinds 计划为 `pe-binary` / `elf-binary` / `macho-binary`；头/节/导入表用纯 TS 解析，反汇编等可选能力依赖外部工具（`ghidra` / `objdump` / `radare2` / `hopper`），缺失时按 `MISSING_EXTERNAL_TOOL` 处理并给出 `installHint`，**不降级伪造**。
@@ -157,7 +164,7 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
 - **Evidence expectations（计划）**：header/section 用 `file` + `offset`/`length`；反汇编用 `address`（`0x...`）+ `extra`（函数/指令）；导入项用 `json`/`string`。
 - **Limitations to state**：静态分析不能证明运行时可利用性；反汇编结果依赖外部工具版本；加壳（packed）或混淆 binary 覆盖有限。
 
-### D.5 apk（deferred / mobile，计划中）
+### D.6 apk（deferred / mobile，计划中）
 
 - **Goal**：解包 Android APK，分析 manifest、权限、dex/资源与反编译源码。
 - **Prerequisites**：授权的 APK；未来 target kind 计划为 `apk`；外部依赖 `jadx`、`apktool`（缺失 → `MISSING_EXTERNAL_TOOL` + `installHint`）。
@@ -165,7 +172,7 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
 - **Evidence expectations（计划）**：manifest 条目 `json`；源码位置 `location`；字符串 `string`。
 - **Limitations to state**：依赖第三方工具及其许可证；混淆/加固 APK 可能无法反编译；不进行动态运行或网络验证。
 
-### D.6 dotnet（deferred，计划中）
+### D.7 dotnet（deferred，计划中）
 
 - **Goal**：分析 .NET assembly 的元数据、IL 与资源。
 - **Prerequisites**：授权的 .NET 程序集；未来 target kind 计划为 `dotnet-assembly`；外部依赖 `ilspycmd` / `dnlib` 工具（缺失 → `MISSING_EXTERNAL_TOOL` + `installHint`）。
@@ -173,7 +180,7 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
 - **Evidence expectations（计划）**：元数据 `json`，IL/源码位置 `location`，字符串 `string`。
 - **Limitations to state**：外部工具版本与许可证差异；混淆/加壳程序集覆盖有限；静态结果不等同于运行时行为。
 
-当这些 deferred adapter 实现后，`skills/ward/SKILL.md` 与本文件（以及 `docs/design.md` §6）会一起更新（每个 adapter 必须同时交付 descriptors、tests、skill workflow 与 evidence kinds）。**不要把 D.3–D.6 的计划名称当作已发布工具**。
+当这些 deferred adapter 实现后，`skills/ward/SKILL.md` 与本文件（以及 `docs/design.md` §6）会一起更新（每个 adapter 必须同时交付 descriptors、tests、skill workflow 与 evidence kinds）。**不要把 D.4–D.7 的计划名称当作已发布工具**。
 
 ---
 
@@ -294,7 +301,7 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
    - `frontend_secret_scan`：仅硬编码 secret 扫描（同样扫描 `.map` 的 `sourcesContent` 虚拟源文件；不产出 source map/env/pattern 等 observations），适合快速凭据排查或 CI 门禁。
    - 只想看原始事实时传 `"rules":"none"`；只想运行前端规则时传 `"rules":"frontend"` 或具体 rule id。
 4. **理解参数与默认值**（两个工具相同；`target`/`kind` 是 CLI/MCP wrapper 参数）：
-   - `rules`（可选，string 或 1..50 项 string 数组）：省略或 `"default"` 评估全部内置 packs（`website` 25 + `frontend` 17 + `electron` 25 = 67 条；本工具只提供 `frontend.*` facts，其他 pack 规则不匹配）；`"none"` 只返回 observations；pack id（`"frontend"`）、rule id（如 `"frontend.sourcemap.exposed"`）或数组选择特定规则；未知选择 → `INVALID_ARGUMENT`，`hint`/`details.availablePacks`/`details.availableRules` 列出可用 ids。
+   - `rules`（可选，string 或 1..50 项 string 数组）：省略或 `"default"` 评估全部内置 packs（`website` 25 + `frontend` 17 + `electron` 25 + `server-config` 53 = 120 条；本工具只提供 `frontend.*` facts，其他 pack 规则不匹配）；`"none"` 只返回 observations；pack id（`"frontend"`）、rule id（如 `"frontend.sourcemap.exposed"`）或数组选择特定规则；未知选择 → `INVALID_ARGUMENT`，`hint`/`details.availablePacks`/`details.availableRules` 列出可用 ids。
    - `maxFiles`：整数 1..5000，默认 **1000**；`maxFileSizeBytes`：整数 1024..16777216，默认 **2097152**（2 MiB）；`maxTotalBytes`：整数 1024..67108864，默认 **16777216**（16 MiB）。超 cap 停止扫描并置 `data.truncated: true`，同时写 run `limitations`；超过 `maxFileSizeBytes` 的文件跳过不部分读取并计入 `filesSkipped`。
 5. **运行审计**（占位路径替换为已授权目标）：
    ```sh
@@ -432,7 +439,7 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
    }
    ```
 4. **理解参数与默认值**（`target`/`kind` 为 wrapper 参数）：
-   - `rules`：省略或 `"default"` 评估全部内置 packs（67 条；只提供 `electron.*` facts，其他 pack 规则不匹配）；`"none"` 只返回 observations；`"electron"`、rule id 或数组选择特定规则；未知选择 → `INVALID_ARGUMENT` 并列出可用 ids。
+   - `rules`：省略或 `"default"` 评估全部内置 packs（120 条；只提供 `electron.*` facts，其他 pack 规则不匹配）；`"none"` 只返回 observations；`"electron"`、rule id 或数组选择特定规则；未知选择 → `INVALID_ARGUMENT` 并列出可用 ids。
    - `maxFiles` 整数 1..5000 默认 **1000**；`maxFileSizeBytes` 整数 1024..16777216 默认 **2097152**；`maxTotalBytes` 整数 1024..67108864 默认 **16777216**；`maxAsarEntries` 整数 1..10000 默认 **2000**；`maxAsarEntryBytes` 整数 1024..16777216 默认 **2097152**。目录 target（`electron-app`）由 `maxFiles`/`maxFileSizeBytes`/`maxTotalBytes` 约束目录 walk；ASAR target 由 `maxAsarEntries`（检查条目数）、`maxAsarEntryBytes`（单条目大小）、`maxFiles`（已扫描条目数）和 `maxTotalBytes`（累计读取字节）约束（`maxFileSizeBytes` 仅用于目录 target），读取前检查，超限前停止。超 cap/跳过条目/越界/超限都在 run `limitations` 说明并置 `data.truncated`（目录 walk 的跳过 symlink/二进制/非文本不会单独置 `truncated`，不可读文件/目录合并为一条 limitation，但都会在 limitations 报告）。
 5. **读取输出**：
    - **Observations（先于 rule conclusions）**：确定性 ids `electron_audit:obs:web-preferences-<n>`、`electron_audit:obs:csp-<n>`、`electron_audit:obs:context-bridge-<n>`、`electron_audit:obs:navigation-<n>`、`electron_audit:obs:open-external-<n>`、`electron_audit:obs:cert-validation-<n>`、`electron_audit:obs:auto-update-<n>`、`electron_audit:obs:secret-<n>`，以及可选的 `electron_audit:obs:package`（解析到 `package.json` 时）。navigation 与 auto-update 为 app 级事实（同一 observation 可被多个 facts 引用）；可选 `package.json` observation 不是规则所必需。
@@ -563,3 +570,319 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
 - 启发式检测有边界：`webPreferences` 单层正则、contextBridge 暴露对象的有界文本分析、navigation 全局标记、`openExternal` 首参提取、auto-update 标记匹配、secret 静态模式；动态代码、混淆/minified 代码、非常规注册写法、`node_modules` 内的实现可能造成漏报或误报。
 - 缺少 handler/签名校验标记等 `unverified` 规则需人工在完整源码/发布流程中确认；CSP meta 检查不覆盖运行时 header 注入；ASAR 仅扫描 header 允许边界内的文本条目，不解析二进制/native 模块、不验证归档签名/完整性。
 - Secret 只以掩码值报告（原始值绝不进入输出；URL userinfo/敏感 query 参数值同样脱敏，文件名/ASAR 条目 label 也做 secret 掩码）；`.env` 只报告 key 名称；`node_modules` 内容不扫描（即使打包进 ASAR）。结论基于扫描时点的本地文件快照；修复建议由规则/agent 给出，Ward 不修改目标，修复后需重新运行工具验证。
+
+---
+
+## H. Server configuration baseline audit（server_config_audit，Phase 4 Option C 已实现）
+
+**Goal**
+
+对**已获授权**的本地服务器配置目标（单个普通配置文件，或配置目录）做只读、离线、静态的基线审计：识别 nginx、sshd_config、systemd unit、Dockerfile、Docker Compose、Kubernetes YAML manifest 与 PEM TLS 证书/私钥，采集确定性配置 observation 与 normalized facts，并产出 rule-backed conclusions（`severity`、`cwe`、`confidence`、`verification`、`remediation`）。**不连接任何 host、不做端口扫描、不做 live/运行时配置检查、不执行配置内容或命令、不写文件、不重启服务、不修改目标。**
+
+**Prerequisites**
+
+- **授权与范围**：目标是你拥有或获授权的本地配置文件或配置目录。记录路径、授权依据、包含哪些服务/环境配置、是否含生产凭据、范围外内容与停止条件。仅做**本地只读静态文本**分析：不连接配置中出现的 host/endpoint、不运行 `nginx -t`/`sshd -t`/`systemd-analyze`/`docker compose config`/`kubectl` 等配置或集群测试、不重启/加载服务、不修改配置或 secret 文件。发现 secret 只报告 `keyName`/`maskedValue`（Kubernetes `Secret` `stringData` 只报告 key 名称列表），不在报告/对话/日志中回显原始值。
+- **目标类型与 `--kind`**：`server-config` adapter 的 `detect()` 恒为 `0`，因此**必须显式传 `--kind server-config`**；不传时单文件可能被 `generic-strings` 以 0.1 分认领或得到 `TARGET_UNSUPPORTED`，不要依赖自动识别。
+  - 单文件 target（`source: "path"` 指向普通文件）：`meta.target` 为绝对路径并带 `sizeBytes`/`sha256`；有效读取上限为 `min(maxFileSizeBytes, maxTotalBytes)`，超过时部分读取并置 `data.truncated: true` + limitation。二进制文件（前 8192 字节含 NUL）或无法识别的格式 → `TARGET_REJECTED`，按 `hint` 改为文本配置文件或支持的 7 种格式；非普通文件/目录 → `TARGET_REJECTED`（`hint`：`Pass a file or directory path.`）。
+  - 目录 target（`source: "path"` 指向目录）：递归 walk，`meta.target` 为绝对路径且**无 `sizeBytes`/`sha256`**；只读取候选文件（扩展名 `.conf`/`.cfg`/`.cnf`/`.ini`/`.service`/`.socket`/`.timer`/`.mount`/`.path`/`.target`/`.slice`/`.scope`/`.yaml`/`.yml`/`.pem`/`.crt`/`.cer`/`.key`/`.pub`/`.cert`（大小写不敏感），或 basename `sshd_config`/`sshd_config.*`/`*.sshd_config`/`nginx.conf`/`nginx*.conf`/`Dockerfile`/`Dockerfile.*`/`*.Dockerfile`、`(docker-)compose*.yml/.yaml`、`k8s*/kube*/kubernetes*.yaml/.yml`）；跳过 `.git`/`.hg`/`.svn`/`node_modules`/`.cache`/`.turbo`/`.parcel-cache`/`__pycache__`/`.venv`、二进制文件与符号链接（不跟随），并对 `maxFiles`/`maxFileSizeBytes`/`maxTotalBytes` 执行上限控制。无法识别的候选文件跳过并写 `Skipped N file(s) not recognized as a supported server-config format.`（计入 `filesSkipped`，不置 `truncated`）；非目录路径不会进入目录流程。
+- **支持的 7 种格式与分类优先级**（确定性，`src/adapters/server-config/common.ts` 与 `docs/evidence-contract.md` §15 一致）：TLS PEM cert/key、sshd_config、nginx、systemd unit、Dockerfile、Docker Compose YAML、Kubernetes YAML manifests。仅 `.yaml`/`.yml` 参与 YAML 分类；JSON manifest 不支持。
+- **依赖**：Docker Compose 与 Kubernetes YAML 用本地 `yaml` 包（ISC 许可，`^2.9.1`，纯 JS）解析，safe defaults、无自定义 tag/代码执行、alias 展开有界；parse errors 计入 `parseErrors` 并写 limitation，绝不崩溃。无外部 executable；Ward 已 build（`npm run build`），本地工具始终离线。
+
+**Steps**
+
+1. **发现并读取工具描述**（权威来源：descriptor 的 `description`/`returns`/`inputSchema`/`limitations`）：
+   ```sh
+   node dist/cli/main.js targets
+   node dist/cli/main.js tools server-config
+   node dist/cli/main.js tools server-config --json
+   ```
+2. **识别目标与格式分类**（分类优先级如下，先命中者生效）：
+
+   | 优先级 | 分类规则                                                                                                            | 说明                                                                                                                                                                                                                                                                                                                                                              |
+   | ------ | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | 1      | TLS 扩展名 `.pem`/`.crt`/`.cer`/`.key`/`.pub`/`.cert`                                                               | 只看扩展名，不看内容；畸形/无 PEM 块的 TLS 文件在解析阶段产生 `parseErrors`/limitations                                                                                                                                                                                                                                                                           |
+   | 2      | sshd 文件名/路径：`sshd_config`、`sshd_config.*`、`*.sshd_config`、`sshd_config.d/` 下文件                          | 文件名命中即归为 sshd                                                                                                                                                                                                                                                                                                                                             |
+   | 3      | nginx 文件名/路径：`nginx.conf`、`nginx*.conf`、`nginx/`/`conf.d/`/`sites-enabled/`/`sites-available/` 下的 `.conf` | 文件名/路径命中即归为 nginx                                                                                                                                                                                                                                                                                                                                       |
+   | 4      | systemd 扩展名 `.service`/`.socket`/`.timer`/`.mount`/`.path`/`.target`/`.slice`/`.scope`                           | 按扩展名归类                                                                                                                                                                                                                                                                                                                                                      |
+   | 5      | Dockerfile 文件名：`Dockerfile`、`Dockerfile.*`、`*.Dockerfile`                                                     | 按 basename 归类                                                                                                                                                                                                                                                                                                                                                  |
+   | 6      | YAML：`.yaml`/`.yml` 或 compose/k8s 文件名                                                                          | 内容含非空字符串 `apiVersion`+`kind` → Kubernetes；根有 `services` mapping → Compose；畸形 YAML 若文件名匹配 `(docker-)compose*.yml/.yaml` → compose、`k8s*/kube*/kubernetes*.yml/.yaml` → kubernetes；其余（含非 compose/k8s 的 YAML）不支持                                                                                                                     |
+   | 7      | 内容启发式                                                                                                          | sshd 指令（`PermitRootLogin`/`PasswordAuthentication`/`PermitEmptyPasswords`/`KexAlgorithms`/`MaxAuthTries`/`X11Forwarding` 等）→ sshd；`.conf` 含 nginx `server {` 或 `http`/`events`/`upstream`/`server_name`/`proxy_pass`/`ssl_protocols`/`listen` 指令 → nginx；`[Unit]`/`[Service]` section → systemd；首条非注释指令为 `FROM ` → Dockerfile；PEM 标记 → TLS |
+
+   无法分类：目录中的候选文件被跳过并计入 `filesSkipped`（不置 `truncated`，写上述 limitation）；单文件被 `TARGET_REJECTED` 拒绝，`hint` 为 `Pass a supported server-config format: nginx, sshd_config, systemd unit, Dockerfile, docker-compose, Kubernetes YAML, or PEM TLS certificate/private key.`。
+
+3. **运行审计**（占位路径替换为已授权目标）：
+   ```sh
+   node dist/cli/main.js run server_config_audit --target ./nginx.conf --kind server-config --json
+   node dist/cli/main.js run server_config_audit --target ./configs --kind server-config --json
+   node dist/cli/main.js run server_config_audit --target ./nginx.conf --kind server-config --args '{"rules":"none"}' --json
+   node dist/cli/main.js run server_config_audit --target ./configs --kind server-config --args '{"rules":"server-config"}' --json
+   node dist/cli/main.js run server_config_audit --target ./sshd_config --kind server-config --args '{"rules":"server-config.sshd.permit-root-login"}' --json
+   node dist/cli/main.js run server_config_audit --target ./configs --kind server-config --args '{"rules":["server-config.nginx.weak-ssl-protocols","server-config.tls.certificate-expired"]}' --json
+   ```
+   MCP `tools/call` 示例：
+   ```json
+   {
+     "name": "server_config_audit",
+     "arguments": {
+       "target": "/abs/path/configs",
+       "kind": "server-config",
+       "rules": "server-config",
+       "maxFiles": 1000
+     }
+   }
+   ```
+4. **理解参数与默认值**（`target`/`kind` 为 CLI/MCP wrapper 参数；`additionalProperties: false`）：
+   - `rules`（可选，string 或 1..50 项 string 数组）：省略或 `"default"` 评估全部内置 packs（`website` 25 + `frontend` 17 + `electron` 25 + `server-config` 53 = 120 条；本工具只提供 `server-config.*` facts，所以只有 `server-config` pack 的 53 条规则能匹配）；`"none"` 只返回 observations（`rulePacks: []`、`rulesEvaluated: 0`、`rulesMatched: 0`）；pack id（`"server-config"`）、rule id（如 `"server-config.nginx.weak-ssl-protocols"`）或数组只评估所选规则；未知选择 → `INVALID_ARGUMENT`，`hint`/`details.availablePacks`/`details.availableRules` 列出可用 ids。
+   - `maxFiles`：整数 1..5000，默认 **1000**。
+   - `maxFileSizeBytes`：整数 1024..16777216，默认 **2097152**（2 MiB）。
+   - `maxTotalBytes`：整数 1024..67108864，默认 **16777216**（16 MiB）。
+   - 目录 target 的三个 cap 由共享 walker 执行（超 cap 停止/跳过并置 `data.truncated: true` + run limitations；超 `maxFileSizeBytes` 的文件跳过不部分读取并计入 `filesSkipped`；符号链接/二进制不置 `truncated`）；单文件 target 的有效读取上限为 `min(maxFileSizeBytes, maxTotalBytes)`，超过时部分读取并置 `truncated: true` + limitation。
+   - 输出观测上限：每次运行最多 **2000** 条 observation；超过时停止记录后续 finding、`data.truncated: true` 并写 `Observation limit (2000) reached; remaining findings were not recorded.`。
+5. **读取输出**：
+   - **Observations（先于 rule conclusions）**：确定性 ids 为 `server_config_audit:obs:<format>-<n>`，`format` ∈ `nginx`/`sshd`/`systemd`/`dockerfile`/`compose`/`kubernetes`/`tls`，每个 format 独立从 1 开始计数；顺序 = walker 文件顺序 + 每个文件内的检查顺序。每条 observation 至少有 `location` evidence（`source` 为相对 target root 的正斜杠路径，单文件 target 为 basename；`location { line, column }` 为 1-based；`snippet` 为对应行文本，经 secret 脱敏/URL 凭据脱敏后截断到 ≤200 字符；`note` 说明检查项且 ≤200 字符）。
+   - **Observation `data`（按 format 固定）**：`server-config.nginx` = `{ file, line, column, check, value, missing? }`；`server-config.sshd` = `{ file, line, column, check, directive, value, matched? }`；`server-config.systemd` = `{ file, line, column, check, unit, value, missing?, keyName?, maskedValue? }`；`server-config.dockerfile` = `{ file, line, column, check, instruction, stage, value, keyName?, maskedValue? }`；`server-config.compose` = `{ file, line, column, service, check, value, keyName?, maskedValue? }`；`server-config.kubernetes` = `{ file, line, column, documentIndex, kind, name, check, value, keyName?, maskedValue? }`；`server-config.tls` = `{ file, line, column, blockIndex, check, subject, issuer, validFrom, validTo, signatureAlgorithm, publicKeyType, publicKeyBits, value }`。`value` 均为脱敏/有界后的规范化值（如 weak protocols/ciphers 的命中 token、missing headers、`location <prefix> alias <aliasPath>`、`root (default: no User= directive)`；secret 检查 `value` 为 `null` 并带 `keyName`/`maskedValue`；Kubernetes `Secret` `stringData` 只列 sorted key 名称，绝不列值）。
+   - **`data` 汇总**：`{ targetKind, filesScanned, filesSkipped, bytesRead, truncated, filesByFormat: { nginx, sshd, systemd, dockerfile, compose, kubernetes, tls }, observations: { nginx, sshd, systemd, dockerfile, compose, kubernetes, tls }, parseErrors, rulePacks, rulesEvaluated, rulesMatched }`；`filesByFormat` 是各格式已扫描文件数，`observations` 是各格式 observation 数；`filesSkipped` 含 walker 跳过的不可读/超限/符号链接/二进制等以及未识别候选文件；`parseErrors` 统计分类后解析失败的 YAML/PEM 等文件或解析错误数；`rules:"none"` 时为 `[]`）；`summary` 为确定性计数。
+   - **Rule conclusions（默认，排在 observations 之后）**：id 为 `server_config_audit:rule:<ruleId>`（同一规则重复匹配追加 `:2`、`:3`...），带 `rule: { id, pack: "server-config", version: "1.0.0" }`、`cwe`、`severity`、`confidence`、`verification`、`references`（指向同 result 的 backing observation id，如 `server_config_audit:obs:nginx-1`）、复制自 observation 的（已脱敏）`evidence`、`remediation { summary, steps, links }` 与 `limitations`。Observation 的 `kind` 与 fact kind 相同（`server-config.nginx` 等 7 种）。
+6. **解读 server-config 规则（pack `server-config` v1.0.0，53 条）**：
+
+   | Rule id                                                  | Kind                                                     | Severity | CWE      | Confidence | Verification | 检查内容 / 含义                                                                                                                          |
+   | -------------------------------------------------------- | -------------------------------------------------------- | -------- | -------- | ---------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+   | `server-config.nginx.weak-ssl-protocols`                 | `server-config.nginx.weak-ssl-protocols`                 | high     | CWE-327  | 0.95       | verified     | 仅启用 `ssl_protocols TLSv1.2 TLSv1.3;`                                                                                                  |
+   | `server-config.nginx.ssl-protocols-missing`              | `server-config.nginx.ssl-protocols-missing`              | medium   | CWE-326  | 0.85       | verified     | 在 TLS server 块（或 http 块）显式设置 `ssl_protocols TLSv1.2 TLSv1.3;`                                                                  |
+   | `server-config.nginx.weak-ssl-ciphers`                   | `server-config.nginx.weak-ssl-ciphers`                   | high     | CWE-327  | 0.9        | verified     | 配置现代强 `ssl_ciphers`（如 Mozilla intermediate 列表），避免 RC4/3DES/MD5/NULL/EXPORT/aNULL/SHA1                                       |
+   | `server-config.nginx.missing-security-headers`           | `server-config.nginx.missing-security-headers`           | medium   | CWE-693  | 0.85       | verified     | 添加 `add_header X-Content-Type-Options nosniff always;`、`X-Frame-Options`、`Referrer-Policy`、`Content-Security-Policy`，TLS 块加 HSTS |
+   | `server-config.nginx.autoindex-enabled`                  | `server-config.nginx.autoindex-enabled`                  | medium   | CWE-548  | 0.95       | verified     | `autoindex off;`                                                                                                                         |
+   | `server-config.nginx.server-tokens-enabled`              | `server-config.nginx.server-tokens-enabled`              | low      | CWE-200  | 0.9        | verified     | `server_tokens off;`                                                                                                                     |
+   | `server-config.nginx.cors-wildcard`                      | `server-config.nginx.cors-wildcard`                      | medium   | CWE-942  | 0.9        | verified     | 限制 `Access-Control-Allow-Origin` 为受信 origin，避免 `*`                                                                               |
+   | `server-config.nginx.proxy-pass-http`                    | `server-config.nginx.proxy-pass-http`                    | medium   | CWE-319  | 0.85       | verified     | 上游改用 `https://`（`proxy_pass https://...`）                                                                                          |
+   | `server-config.nginx.alias-traversal-risk`               | `server-config.nginx.alias-traversal-risk`               | high     | CWE-22   | 0.7        | unverified   | 为 `location`/`alias` 使用一致的尾部斜杠并将 alias 限制在 root 目录内，避免路径穿越                                                      |
+   | `server-config.sshd.permit-root-login`                   | `server-config.sshd.permit-root-login`                   | high     | CWE-250  | 0.9        | verified     | `PermitRootLogin no`                                                                                                                     |
+   | `server-config.sshd.permit-empty-passwords`              | `server-config.sshd.permit-empty-passwords`              | high     | CWE-258  | 0.95       | verified     | `PermitEmptyPasswords no`                                                                                                                |
+   | `server-config.sshd.password-authentication`             | `server-config.sshd.password-authentication`             | medium   | CWE-308  | 0.75       | verified     | `PasswordAuthentication no` 并启用公钥认证                                                                                               |
+   | `server-config.sshd.weak-kex`                            | `server-config.sshd.weak-kex`                            | medium   | CWE-327  | 0.9        | verified     | 使用现代 `KexAlgorithms` 列表（curve25519-sha256、diffie-hellman-group-exchange-sha256 等）                                              |
+   | `server-config.sshd.weak-ciphers`                        | `server-config.sshd.weak-ciphers`                        | medium   | CWE-327  | 0.9        | verified     | 使用现代 `Ciphers` 列表（chacha20-poly1305@openssh.com、aes256-gcm@openssh.com 等）                                                      |
+   | `server-config.sshd.weak-macs`                           | `server-config.sshd.weak-macs`                           | medium   | CWE-327  | 0.9        | verified     | 使用现代 `MACs` 列表（hmac-sha2-512-etm@openssh.com、hmac-sha2-256-etm@openssh.com 等）                                                  |
+   | `server-config.sshd.max-auth-tries-high`                 | `server-config.sshd.max-auth-tries-high`                 | medium   | CWE-307  | 0.85       | verified     | `MaxAuthTries 4` 或更低                                                                                                                  |
+   | `server-config.sshd.x11-forwarding`                      | `server-config.sshd.x11-forwarding`                      | low      | CWE-269  | 0.8        | verified     | `X11Forwarding no`                                                                                                                       |
+   | `server-config.sshd.allow-tcp-forwarding`                | `server-config.sshd.allow-tcp-forwarding`                | medium   | CWE-923  | 0.75       | verified     | `AllowTcpForwarding no`                                                                                                                  |
+   | `server-config.sshd.permit-user-environment`             | `server-config.sshd.permit-user-environment`             | low      | CWE-15   | 0.8        | verified     | `PermitUserEnvironment no`                                                                                                               |
+   | `server-config.systemd.runs-as-root`                     | `server-config.systemd.runs-as-root`                     | medium   | CWE-250  | 0.85       | verified     | 设置非 root `User=`（及 `Group=`）                                                                                                       |
+   | `server-config.systemd.missing-hardening`                | `server-config.systemd.missing-hardening`                | medium   | CWE-693  | 0.85       | verified     | 添加 `NoNewPrivileges=yes`、`ProtectSystem=strict`、`PrivateTmp=yes`、`ProtectHome=yes`                                                  |
+   | `server-config.systemd.plaintext-secret`                 | `server-config.systemd.plaintext-secret`                 | high     | CWE-798  | 0.7        | unverified   | 将 secret 移到 `EnvironmentFile=`/credential manager 并轮换已暴露值                                                                      |
+   | `server-config.systemd.dangerous-command`                | `server-config.systemd.dangerous-command`                | high     | CWE-732  | 0.85       | verified     | 移除 `--privileged`、避免 `chmod 777`，使用最小权限                                                                                      |
+   | `server-config.dockerfile.non-root-user`                 | `server-config.dockerfile.non-root-user`                 | medium   | CWE-250  | 0.85       | verified     | 最终 stage 添加 `USER 10001`（非 root），不显式使用 root/0                                                                               |
+   | `server-config.dockerfile.privileged`                    | `server-config.dockerfile.privileged`                    | high     | CWE-250  | 0.9        | verified     | 移除 `--privileged`                                                                                                                      |
+   | `server-config.dockerfile.latest-tag`                    | `server-config.dockerfile.latest-tag`                    | low      | CWE-1395 | 0.85       | verified     | 固定基础镜像 tag/digest（避免 latest 或无 tag）                                                                                          |
+   | `server-config.dockerfile.add-remote-url`                | `server-config.dockerfile.add-remote-url`                | medium   | CWE-494  | 0.85       | verified     | 用 `COPY` 替代远程 `ADD`，本地校验后复制                                                                                                 |
+   | `server-config.dockerfile.curl-pipe-shell`               | `server-config.dockerfile.curl-pipe-shell`               | high     | CWE-494  | 0.85       | verified     | 改为下载并校验（sha256/签名）后再执行，避免 `curl \| sh`                                                                                 |
+   | `server-config.dockerfile.plaintext-secret`              | `server-config.dockerfile.plaintext-secret`              | high     | CWE-798  | 0.7        | unverified   | 使用 build secrets 而非 `ENV`/`ARG` 明文凭据，并轮换已暴露值                                                                             |
+   | `server-config.dockerfile.docker-sock`                   | `server-config.dockerfile.docker-sock`                   | high     | CWE-250  | 0.9        | verified     | 不要挂载/使用 `docker.sock`                                                                                                              |
+   | `server-config.compose.privileged`                       | `server-config.compose.privileged`                       | high     | CWE-250  | 0.95       | verified     | `privileged: false`                                                                                                                      |
+   | `server-config.compose.root-user`                        | `server-config.compose.root-user`                        | medium   | CWE-250  | 0.9        | verified     | 设置非 root `user: "10001:10001"`                                                                                                        |
+   | `server-config.compose.docker-sock`                      | `server-config.compose.docker-sock`                      | high     | CWE-250  | 0.95       | verified     | 不要挂载 `docker.sock`                                                                                                                   |
+   | `server-config.compose.dangerous-capability`             | `server-config.compose.dangerous-capability`             | high     | CWE-250  | 0.9        | verified     | 移除危险 capabilities，优先 `cap_drop: [ALL]` 并按需添加                                                                                 |
+   | `server-config.compose.host-network`                     | `server-config.compose.host-network`                     | medium   | CWE-668  | 0.9        | verified     | 改为非 host 网络（桥接/自定义网络）                                                                                                      |
+   | `server-config.compose.plaintext-secret`                 | `server-config.compose.plaintext-secret`                 | high     | CWE-798  | 0.7        | unverified   | 改用 `env_file`/secrets/external secret store 并轮换已暴露值                                                                             |
+   | `server-config.compose.latest-image`                     | `server-config.compose.latest-image`                     | low      | CWE-1395 | 0.9        | verified     | 固定镜像 tag/digest                                                                                                                      |
+   | `server-config.compose.missing-healthcheck`              | `server-config.compose.missing-healthcheck`              | low      | CWE-693  | 0.75       | verified     | 添加 `healthcheck`（test/interval/timeout/retries）                                                                                      |
+   | `server-config.k8s.privileged`                           | `server-config.k8s.privileged`                           | critical | CWE-250  | 0.95       | verified     | `securityContext: { privileged: false }`                                                                                                 |
+   | `server-config.k8s.allow-privilege-escalation`           | `server-config.k8s.allow-privilege-escalation`           | high     | CWE-250  | 0.9        | verified     | `allowPrivilegeEscalation: false`                                                                                                        |
+   | `server-config.k8s.run-as-root`                          | `server-config.k8s.run-as-root`                          | high     | CWE-250  | 0.9        | verified     | 设置非 root `runAsUser: 10001` 与 `runAsNonRoot: true`                                                                                   |
+   | `server-config.k8s.missing-run-as-non-root`              | `server-config.k8s.missing-run-as-non-root`              | medium   | CWE-250  | 0.85       | verified     | 设置 `runAsNonRoot: true`（pod 或 container securityContext）                                                                            |
+   | `server-config.k8s.hostpath-mount`                       | `server-config.k8s.hostpath-mount`                       | high     | CWE-668  | 0.9        | verified     | 移除 `hostPath` 卷，改用 PVC/ConfigMap/Secret                                                                                            |
+   | `server-config.k8s.host-namespace`                       | `server-config.k8s.host-namespace`                       | high     | CWE-668  | 0.9        | verified     | 禁用 `hostNetwork`/`hostPID`/`hostIPC`                                                                                                   |
+   | `server-config.k8s.rbac-wildcard`                        | `server-config.k8s.rbac-wildcard`                        | high     | CWE-269  | 0.95       | verified     | 最小权限 RBAC：显式 verbs/resources/apiGroups，避免 `*`                                                                                  |
+   | `server-config.k8s.ingress-missing-tls`                  | `server-config.k8s.ingress-missing-tls`                  | medium   | CWE-319  | 0.85       | verified     | 添加 `spec.tls`（hosts + `secretName`）                                                                                                  |
+   | `server-config.k8s.secret-plaintext`                     | `server-config.k8s.secret-plaintext`                     | high     | CWE-798  | 0.75       | unverified   | 避免 `stringData`/env 明文 secret，改用 external secret store / Sealed Secrets                                                           |
+   | `server-config.k8s.secret-missing-encryption-annotation` | `server-config.k8s.secret-missing-encryption-annotation` | medium   | CWE-311  | 0.75       | unverified   | 添加受认可的加密/Sealed-Secret 注解并启用静态加密                                                                                        |
+   | `server-config.tls.certificate-expired`                  | `server-config.tls.certificate-expired`                  | medium   | CWE-295  | 0.95       | verified     | 续签/更换过期证书                                                                                                                        |
+   | `server-config.tls.certificate-not-yet-valid`            | `server-config.tls.certificate-not-yet-valid`            | medium   | CWE-295  | 0.95       | verified     | 使用有效期内证书并校对时钟                                                                                                               |
+   | `server-config.tls.weak-signature-algorithm`             | `server-config.tls.weak-signature-algorithm`             | high     | CWE-327  | 0.95       | verified     | 使用 SHA-256 或更强签名算法重新签发                                                                                                      |
+   | `server-config.tls.weak-public-key`                      | `server-config.tls.weak-public-key`                      | high     | CWE-326  | 0.95       | verified     | 使用 RSA >= 2048 或 EC >= P-256（>=256-bit）密钥                                                                                         |
+   | `server-config.tls.certificate-key-mismatch`             | `server-config.tls.certificate-key-mismatch`             | high     | CWE-295  | 0.95       | verified     | 部署匹配的证书与私钥（重新配对/签发）                                                                                                    |
+   - **Verified vs unverified**：`verified` 是确定性静态检查（文件文本中是否存在/缺少某配置项、字面值、声明式字段、PEM 证书有效期/算法/密钥长度/配对）；`unverified` 是启发式检查：`server-config.nginx.alias-traversal-risk`（location/alias 尾部斜杠风险，需确认实际路径布局）、`server-config.systemd.plaintext-secret`、`server-config.dockerfile.plaintext-secret`、`server-config.compose.plaintext-secret`（明文 secret 启发式，可能命中占位符/测试值）、`server-config.k8s.secret-plaintext`（`stringData`/env 明文）、`server-config.k8s.secret-missing-encryption-annotation`（注解缺失启发式）。`unverified` 绝不等于"可被利用"或"已确认漏洞"。
+   - **Payload 语义提示**：nginx 的 `missing-security-headers` 用 `missing` 列排序后的缺失 header 名，`weak-ssl-protocols`/`weak-ssl-ciphers` 的 `value` 为命中 token；sshd 的 `matched` 为弱 kex/cipher/MAC token 列表；systemd 的 `missing` 为缺失 hardening 项（`NoNewPrivileges`/`ProtectHome`/`ProtectSystem`/`PrivateTmp`）；Dockerfile 的 `stage` 为 stage alias 或 `stage <n>`，根用户/missing-user 分为两个 check；compose 的 `service` 为 service 名称；Kubernetes 的 `documentIndex` 为文件内 0-based 文档序号、`value` 可为 `missing`/`stringData keys: ...`/`env <NAME>`/`wildcards: ...`；TLS 的 `blockIndex` 为文件内 0-based PEM block 序号，证书相关字段有界且已脱敏，私钥正文绝不出现。
+
+7. **交叉验证与 false-positive / refutation**：逐条按 evidence 的 `source` + `location { line, column }` 只读回看配置文件，核对 rule conclusion 的 `references` 对应该 result 中的 observation，以及 evidence 复制关系。**不要**连接 host、运行配置测试工具、重启服务、执行配置/命令或修改文件。按格式尝试反驳/降级静态发现（`unverified` 规则：`server-config.nginx.alias-traversal-risk`、`server-config.systemd.plaintext-secret`、`server-config.dockerfile.plaintext-secret`、`server-config.compose.plaintext-secret`、`server-config.k8s.secret-plaintext`、`server-config.k8s.secret-missing-encryption-annotation`）：
+   - **nginx**：`include` 引入的配置未分析；外层 `http`/内层 `server` 的 context override、`add_header` 的继承/覆盖可能改变最终生效值；TLS server 判定基于字面 `listen ... ssl`/443/`ssl_certificate`；`alias-traversal-risk` 为 `unverified`，需结合 `location` 前缀、尾部斜杠与目录布局确认；缺失安全 header 可能由上游代理/应用注入；`ssl_protocols` 缺失可能继承自 `http` 块（规则已考虑部分继承，但仍需人工确认）。
+   - **sshd**：`Match` 块与 `Include` 未解析，指令按字面评估；多个 `Match`/`Include` 或后续同名指令可能覆盖先前值；`PasswordAuthentication yes` 是否高风险需结合是否强制 key-only、网络暴露面与来源限制判断；弱算法列表可能被下方指令收窄。
+   - **systemd**：drop-in/override（`*.service.d/*.conf`）未解析；`User=` 缺失按 root 默认（可能被 drop-in 覆盖，也可能由 unit 的 `DynamicUser=` 等改变）；hardening 指令可能由 drop-in 补齐；`Environment`/`ExecStart` 中的值可能是占位符、环境变量引用或由 `EnvironmentFile=` 注入；`dangerous-command` 可能是受控运维场景。
+   - **Dockerfile**：仅检查文件文本，不检查 base image 内容、多阶段 `COPY` 语义与构建环境；最终 stage 的 `USER` 可能由 base image/entrypoint 处理，而 `root-user`/`missing-user` 默认按最终 stage 文本判定；`latest-tag` 可能由 digest/构建参数固定；`ADD` 远程 URL 与 `curl | sh` 可能发生在 builder stage；`ENV`/`ARG` 中的 secret 可能是占位符或注入值；`docker.sock` 不挂载则风险降低（但规则只按字面命中）。
+   - **compose**：`env_file`/`extends`/`includes` 未解析、变量插值未展开；`healthcheck` 可能继承自 base compose 或外部编排；secret 字面值可能是占位符；`privileged`/capabilities/network 需结合实际部署 override、编排平台或 swarm/k8s 迁移情况判断；`latest-image` 可能由部署侧 digest 固定。
+   - **Kubernetes**：admission/defaulting/mutating webhook/policy engine（如 Pod Security Admission、OPA Gatekeeper/Kyverno）/controller 可能补充或拒绝危险字段；`kind: List` 不展开、CRD/自定义资源不分析；`runAsNonRoot` 可能由 pod 与 container 之间继承/覆盖（规则已做部分继承判定）；`hostPath` 需结合节点部署与 RBAC；`Secret` `stringData` 可能只是模板/测试清单；加密注解列表有限，自定义加密方案可能使用其他注解。
+   - **TLS**：不做 chain/revocation（CRL/OCSP）/hostname/网络检查；过期/未生效以 result `timestamp`（run 时间）为准，测试证书/时钟偏差可能误报；certificate-key mismatch 仅在文件中恰有 1 个证书 + 1 个私钥时检查；独立私钥强度仅在无证书块时检查；加密私钥未检查；evidence 只含 PEM 行（如 `-----BEGIN ...-----`），绝不 dump 证书/私钥正文，需只读查看对应文件头确认。
+   - **Secret 假阳性**：占位符/模板/环境变量引用（`${...}`、`$(...)`、`$VAR`、`%VAR%`、`<...>`、`****`、`your_`/`your-`、`changeme`/`example`/`placeholder`/`redacted`/`undefined`/`null`/`none`/`xxx`/`todo`/`replace-me` 等）会被跳过，但启发式仍可能命中测试值或文档示例；只引用 `keyName`/`maskedValue`，不要索取或回显原始值。
+   - **覆盖缺口**：`parseErrors`/`truncated`/`filesSkipped`/候选跳过 limitation（`Skipped N file(s) not recognized as a supported server-config format.`）或 observation 上限（2000）表示部分文件未完整解析或未记录；空白结论不能当作安全证明。
+   - 处理原则同 §F/§G：不编辑/删除原始 result；用 `verification: { status: "refuted", method/notes }` 的说明或独立 agent conclusion（`findingType: "conclusion"`、`confidence`、`references`、`evidence`、`limitations`；**省略 `rule`**；`severity`/`remediation` 可选）表达分歧。
+8. **Remediation 报告模板与配置片段**：按以下结构输出（示例为最小修复思路，**Ward 只给建议、不修改目标**）：
+   1. **Summary** — 一句话结论 + 关键 findings（突出 high/critical 且 verified 的问题：Kubernetes `privileged`/hostPath/RBAC 通配、nginx weak SSL/alias traversal、sshd root login/empty passwords、systemd/dockerfile/compose 明文 secret 或危险能力/`docker.sock`、TLS 过期/弱算法/弱密钥/不匹配；secret 只写 `keyName`/掩码值）。
+   2. **Scope & authorization** — 目标是单文件还是目录、授权依据、范围边界（哪些文件未分类/被跳过/未完整解析）、声明仅本地静态分析、未连接任何 host。
+   3. **Target metadata** — `meta.target`（path/kind/adapter；单文件 target 有 `sizeBytes`/`sha256`，目录 target 无）、tool、timestamp、wardVersion；`data` 中 `filesScanned`/`filesSkipped`/`bytesRead`/`truncated`/`filesByFormat`/`observations`/`parseErrors`/`rulePacks`/`rulesEvaluated`/`rulesMatched`。
+   4. **Observations** — 按格式（nginx/sshd/systemd/dockerfile/compose/kubernetes/tls）列 observation id、check、关键 value/location 与 evidence 引用；secret 只写 key 名称与掩码值，TLS 不写证书/私钥正文。
+   5. **Rule-backed conclusions** — 每条列 id、rule `{ id, pack, version }`、CWE、severity、confidence、verification、references、evidence 与 remediation。
+   6. **Agent conclusions & verification** — 独立判断或 refutation（`confidence`、`references`、`evidence`、`limitations`；省略 `rule`）。
+   7. **Remediation** — 按 severity 与 confidence（及 verification 状态）排序；先处理 high/critical 且 verified 的问题，再处理 medium/low（并标注哪些是 `unverified` heuristic 需人工复核）。给出具体可执行步骤与配置/补丁片段：
+      - **nginx**（现代 TLS、禁用 autoindex/server_tokens、上游 HTTPS、安全 header 与受限 CORS）：
+        ```nginx
+        server {
+          listen 443 ssl;
+          server_tokens off;
+          ssl_protocols TLSv1.2 TLSv1.3;
+          ssl_ciphers 'ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305';
+          add_header X-Content-Type-Options nosniff always;
+          add_header X-Frame-Options DENY always;
+          add_header Referrer-Policy strict-origin-when-cross-origin always;
+          add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+          add_header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'" always;
+          add_header Access-Control-Allow-Origin "https://app.example.com" always;
+          autoindex off;
+          location /static/ {
+            alias /srv/app/public/static/;
+          }
+          location /api/ {
+            proxy_pass https://backend.internal;
+          }
+        }
+        ```
+      - **sshd_config**（禁用 root 登录/空密码/密码认证，现代算法并限制尝试次数）：
+        ```sshd_config
+        PermitRootLogin no
+        PermitEmptyPasswords no
+        PasswordAuthentication no
+        PubkeyAuthentication yes
+        KexAlgorithms curve25519-sha256,diffie-hellman-group-exchange-sha256
+        Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com
+        MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com
+        MaxAuthTries 4
+        X11Forwarding no
+        AllowTcpForwarding no
+        PermitUserEnvironment no
+        ```
+      - **systemd unit**（非 root、最小权限 hardening，secret 交给 `EnvironmentFile=`/凭据管理器）：
+        ```ini
+        [Service]
+        User=app
+        Group=app
+        NoNewPrivileges=yes
+        ProtectSystem=strict
+        ProtectHome=yes
+        PrivateTmp=yes
+        EnvironmentFile=/etc/app/app.env
+        ```
+      - **Dockerfile**（固定基础镜像、最终 stage 非 root、避免远程 ADD 与 `curl | sh`、不要挂载 `docker.sock`，凭据用 build secret）：
+        ```dockerfile
+        FROM node:22.11.0-bookworm-slim AS build
+        WORKDIR /app
+        COPY package*.json ./
+        RUN npm ci
+        COPY . .
+        RUN npm run build
+
+        FROM node:22.11.0-bookworm-slim
+        WORKDIR /app
+        RUN useradd --uid 10001 --create-home app
+        COPY --from=build /app/dist ./dist
+        USER 10001
+        CMD ["node", "dist/server.js"]
+        ```
+      - **docker-compose**（非 privileged/非 root、丢弃 capabilities、固定 tag、`cap_drop` 与 healthcheck，secret 用文件/外部存储）：
+        ```yaml
+        services:
+          api:
+            image: registry.example.com/api:1.4.2
+            user: '10001:10001'
+            privileged: false
+            cap_drop:
+              - ALL
+            security_opt:
+              - no-new-privileges:true
+            environment:
+              - API_TOKEN=${API_TOKEN}
+            secrets:
+              - api_token
+            healthcheck:
+              test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:8080/healthz']
+              interval: 30s
+              timeout: 5s
+              retries: 3
+        secrets:
+          api_token:
+            file: /run/secrets/api_token
+        ```
+      - **Kubernetes**（非 privileged、禁止提权、非 root、无 hostPath/host namespace、最小 RBAC、Ingress TLS、Secret 用外部存储/Sealed Secret）：
+        ```yaml
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: api
+        spec:
+          template:
+            spec:
+              containers:
+                - name: api
+                  image: registry.example.com/api:1.4.2
+                  securityContext:
+                    privileged: false
+                    allowPrivilegeEscalation: false
+                    runAsNonRoot: true
+                    runAsUser: 10001
+                    capabilities:
+                      drop: ['ALL']
+                  env:
+                    - name: API_TOKEN
+                      valueFrom:
+                        secretKeyRef:
+                          name: api-secret
+                          key: token
+        ---
+        apiVersion: networking.k8s.io/v1
+        kind: Ingress
+        metadata:
+          name: api
+        spec:
+          tls:
+            - hosts: ['api.example.com']
+              secretName: api-tls
+          rules:
+            - host: api.example.com
+              http:
+                paths:
+                  - path: /
+                    pathType: Prefix
+                    backend:
+                      service:
+                        name: api
+                        port:
+                          number: 443
+        ---
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        metadata:
+          name: api-reader
+        rules:
+          - apiGroups: ['']
+            resources: ['configmaps']
+            resourceNames: ['api-config']
+            verbs: ['get']
+        ```
+      - **TLS**：在有效期内续签/更换证书（`certificate-expired`/`certificate-not-yet-valid`）；用 SHA-256 或更强签名重新签发（`weak-signature-algorithm`）；使用 RSA >= 2048 或 EC >= P-256 密钥（`weak-public-key`）；重新配对/签发使证书与私钥匹配（`certificate-key-mismatch`）；将已暴露的私钥视为已泄露并轮换。
+      - **Secret/通用**：轮换并移除明文凭据，改用环境注入、systemd `EnvironmentFile=` 权限受控文件、Docker build secrets、compose secrets/外部 secret store、Kubernetes external secrets/Sealed Secrets/受认可加密注解；不要回显原始值；修复后重新运行 `server_config_audit` 验证并保留旧 result 引用。
+   8. **Limitations** — result/finding limitations + 未测试内容（见下）。
+   9. **Next steps** — 后续只读验证（人工核对上下文、`rules:"server-config"` 重跑、在授权环境由人工执行真实配置校验/重载）；不提供 exploitation 步骤。
+
+**Evidence expectations**
+
+- 复用既有 evidence kinds（**无新增 kind**）：每条 observation 至少有 `location`（`source` 为相对 target root 的正斜杠路径，单文件 target 为 basename；`location { line, column }` 为 1-based；`snippet` 为对应行文本，经 secret 脱敏/URL 凭据脱敏后截断到 ≤200 字符；`note` 说明检查项且 ≤200 字符）；TLS evidence 的 `snippet` 只可含 PEM header 行（如 `-----BEGIN CERTIFICATE-----`）或类似的非正文摘要，绝不包含证书/私钥正文。所有 label（标题、data `file`/`service`/`unit`、evidence `source`/note、limitations、summary、`WardError` message/hint/details 中的路径/标签）均做 secret 脱敏；URL 中 userinfo 与敏感 query 参数值会被移除/替换为 `<redacted>`。
+- Secret 只以 `keyName` 与 `maskedValue` 形式出现（`maskSecret` 输出：原始值长度 >= 10 为前 4 字符 + `…`(U+2026) + 后 2 字符，否则 `<redacted>`；私钥块折叠为 `-----BEGIN ... PRIVATE KEY----- <redacted>`）；Kubernetes `Secret` `stringData` 只报告排序后的 key 名称，绝不报告值；`snippet`/`value`/`note`/`title`/`summary`/`limitations`/`result.data` 均经过脱敏与长度截断（`snippet` ≤200），输出整体经 `redactSecretsInJsonValue()` + `boundSnippetsInJsonValue()` 清理；任何 result 字段都不得出现原始 secret。`parseErrors` 相关的 limitation 消息（如失败文件名/错误原因）也经过脱敏与截断。
+- 确定性 ids 与 rule conclusions 引用规则同 §E/§F/§G：observations 为 `server_config_audit:obs:<format>-<n>`（每个 format 独立 1-based），rule conclusions 为 `server_config_audit:rule:<ruleId>`（重复匹配 `:2`、`:3`...），`references` 指向同 result 的 observation ids，`evidence` 复制自对应 observation；rule conclusion 必须带 `rule { id, pack: "server-config", version: "1.0.0" }`、`cwe`、`severity`、`confidence`、`verification`、`remediation` 与 `limitations`。
+- `meta.target.kind` 为 `server-config`，`adapter` 为 `server-config`；单文件 target 带 `sizeBytes`/`sha256`，目录 target 无；每个 finding 的 `meta` 与 result `meta`（target/tool/adapter/timestamp）一致。TLS 过期/未生效判断使用 result `timestamp`（run 时间）。
+- 完整规则表在 `skills/ward/references/evidence-contract.md` §8 与 `docs/design.md` §3.10 同步维护；契约细节镜像 `docs/evidence-contract.md` §15（不改动该文件）。
+
+**Limitations to state**
+
+- 仅做**静态、本地只读、离线**的配置文件文本分析：**不连接任何 host、不做端口扫描、不做 live/运行时配置测试（不要运行 `nginx -t`/`sshd -t`/`systemd-analyze`/`docker compose config`/`kubectl` 等）、不执行配置内容或命令、不写文件、不重启服务、不修改目标**；规则结论是静态基线而非运行时生效证明，`unverified` 规则仅表示启发式匹配，不等于可利用或已确认漏洞。
+- 静态解析限制是显式的：nginx `include` 不跟随、header 继承/context override 未解析；sshd `Match`/`Include` 未解析；systemd drop-ins/overrides 未解析；compose `env_file`/`extends`/`includes` 未解析且变量插值未展开；Kubernetes admission/defaulting/controllers/webhooks/policy engines 未应用、`kind: List` 不展开、CRD 不分析；Dockerfile 不检查 base image 内容/多阶段构建语义；TLS 不做 chain/revocation/hostname/网络检查，过期以 run timestamp 为准，certificate-key mismatch 仅在 1 证书 + 1 私钥时检查，独立私钥强度仅在无证书块时检查，加密私钥不检查，evidence 不含证书/私钥正文。
+- 目录 walk 跳过 `.git`/`.hg`/`.svn`/`node_modules`/`.cache`/`.turbo`/`.parcel-cache`/`__pycache__`/`.venv`、二进制/超限文件与符号链接（不跟随）；只读取候选扩展名/文件名；`maxFiles`/`maxFileSizeBytes`/`maxTotalBytes` 可能截断；不可识别的候选文件跳过并计入 `filesSkipped`（不置 `truncated`）；超过 2000 条 observation 上限时 `data.truncated: true` 并写明确 limitation；单文件二进制/不可识别格式被 `TARGET_REJECTED` 拒绝；未扫描/被跳过/未解析部分不代表安全。
+- YAML 由本地 `yaml` 包（ISC，纯 JS）以 safe defaults 解析（无自定义 tag/代码执行，alias 展开有界）；畸形 YAML、畸形 PEM、无效证书/密钥、无 `FROM` 的 Dockerfile、缺 section 的 systemd unit 等计入 `parseErrors` 并写 limitation，不崩溃；最大 observation 2000。
+- Secret 检测/掩码是启发式：占位符/环境变量引用会跳过，但测试值/示例值可能误报；只报告 `keyName`/`maskedValue` 与脱敏 snippet，原始值绝不进入任何字段；不要尝试从掩码还原或向用户索取原始值。
+- 结论基于扫描时点的本地文件快照；修复建议由规则/agent 给出，Ward 不修改目标；修复后需重新运行工具验证。

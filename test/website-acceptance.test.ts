@@ -407,8 +407,9 @@ describe('phase 2 option A acceptance: default rules end to end', () => {
         { id: 'website', version: '1.0.0' },
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
+        { id: 'server-config', version: '1.0.0' },
       ],
-      rulesEvaluated: 67,
+      rulesEvaluated: 120,
       rulesMatched: conclusionFindings.length,
     });
     expect(result.summary).toContain('7 observation(s) and 11 conclusion(s)');
@@ -482,8 +483,9 @@ describe('phase 2 option A acceptance: default rules end to end', () => {
         { id: 'website', version: '1.0.0' },
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
+        { id: 'server-config', version: '1.0.0' },
       ],
-      rulesEvaluated: 67,
+      rulesEvaluated: 120,
       rulesMatched: 1,
     });
     expect(result.summary).toContain('3 observation(s) and 1 conclusion(s)');
@@ -800,11 +802,12 @@ describe('phase 2 option A acceptance: CLI end to end', () => {
     expectSchemaValid(parsedJson);
     expect(observations(result).length).toBeGreaterThan(0);
     expect(conclusions(result).length).toBe(WEAK_EXPECTED_RULE_IDS.length);
-    expect(result.data?.['rulesEvaluated']).toBe(67);
+    expect(result.data?.['rulesEvaluated']).toBe(120);
     expect(result.data?.['rulePacks']).toEqual([
       { id: 'website', version: '1.0.0' },
       { id: 'frontend', version: '1.0.0' },
       { id: 'electron', version: '1.0.0' },
+      { id: 'server-config', version: '1.0.0' },
     ]);
     expect(conclusionRuleIds(result)).toContain('web.headers.missing-csp');
   }, 15000);
@@ -1007,8 +1010,9 @@ describe('phase 2 option A acceptance: MCP stdio end to end', () => {
       { id: 'website', version: '1.0.0' },
       { id: 'frontend', version: '1.0.0' },
       { id: 'electron', version: '1.0.0' },
+      { id: 'server-config', version: '1.0.0' },
     ]);
-    expect(parsed.data?.['rulesEvaluated']).toBe(67);
+    expect(parsed.data?.['rulesEvaluated']).toBe(120);
     expect(parsed.data?.['rulesMatched']).toBe(conclusions(parsed).length);
   }, 15000);
 
