@@ -455,6 +455,13 @@ function findLineEnd(text: string, start: number): number {
   return text.length;
 }
 
+// Shell command separators/terminators that can trail an unquoted assignment
+// value (`KEY=value; cmd`, `KEY=value && cmd`, `KEY=value|cmd`). They are
+// syntax, not part of the secret, so they must not leak into maskedValue.
+// Closing braces/parens are deliberately not trimmed so env references such
+// as `${DB_PASSWORD}` and `$(cmd)` keep their placeholder detection.
+const SHELL_TRAILING_PUNCTUATION_REGEX = /[;,&|]+$/;
+
 function readAssignmentValue(text: string, start: number): string | null {
   if (start >= text.length) return null;
   const first = text[start];
@@ -487,7 +494,7 @@ function readAssignmentValue(text: string, start: number): string | null {
     end += 1;
   }
   if (end === start) return null;
-  return text.slice(start, end);
+  return text.slice(start, end).replace(SHELL_TRAILING_PUNCTUATION_REGEX, '');
 }
 
 interface SecretCandidate {
