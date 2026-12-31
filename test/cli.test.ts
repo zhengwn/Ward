@@ -137,6 +137,8 @@ describe('ward CLI', () => {
     expect(entry).toBeDefined();
     expect(entry?.adapterId).toBe('generic-strings');
     expect(entry?.tools).toContain('generic_strings_extract');
+    expect(entry?.tools).toContain('generic_secret_scan');
+    expect(entry?.tools).toEqual(['generic_secret_scan', 'generic_strings_extract']);
   });
 
   it('lists tools with selectors and canonical JSON output', () => {
@@ -145,9 +147,11 @@ describe('ward CLI', () => {
     expect(all.stderr).toBe('');
     for (const expected of [
       'generic_strings_extract',
+      'generic_secret_scan',
       'adapter: generic-strings',
       'targets: generic-file',
       'Extract printable ASCII runs',
+      'Scan any regular local file',
       'Returns:',
       'Arguments:',
       'minLength',
@@ -162,6 +166,7 @@ describe('ward CLI', () => {
       expect(filtered.status).toBe(0);
       expect(filtered.stderr).toBe('');
       expect(filtered.stdout).toContain('generic_strings_extract');
+      expect(filtered.stdout).toContain('generic_secret_scan');
     }
 
     const unknown = runCli('tools', 'nope');
@@ -178,6 +183,7 @@ describe('ward CLI', () => {
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
+      'generic_secret_scan',
       'generic_strings_extract',
       'server_config_audit',
       'website_audit',
@@ -188,6 +194,11 @@ describe('ward CLI', () => {
     );
     expect(genericEntry?.adapterId).toBe('generic-strings');
     expect(genericEntry?.targetKinds.map((kind) => kind.id)).toContain('generic-file');
+    const genericSecretEntry = parsed.tools.find(
+      (entry) => entry.tool.name === 'generic_secret_scan',
+    );
+    expect(genericSecretEntry?.adapterId).toBe('generic-strings');
+    expect(genericSecretEntry?.targetKinds.map((kind) => kind.id)).toEqual(['generic-file']);
 
     const filteredJson = runCli('tools', 'generic-file', '--json');
     expect(filteredJson.status).toBe(0);
@@ -195,10 +206,13 @@ describe('ward CLI', () => {
     const filteredParsed = expectSingleLineJson(filteredJson.stdout) as {
       tools: ToolCatalogEntry[];
     };
-    expect(filteredParsed.tools).toHaveLength(1);
-    expect(filteredParsed.tools[0]?.adapterId).toBe('generic-strings');
-    expect(filteredParsed.tools[0]?.tool.name).toBe('generic_strings_extract');
-    expect(filteredParsed.tools[0]).toEqual(genericEntry);
+    expect(filteredParsed.tools).toHaveLength(2);
+    expect(filteredParsed.tools.map((entry) => entry.tool.name)).toEqual([
+      'generic_secret_scan',
+      'generic_strings_extract',
+    ]);
+    expect(filteredParsed.tools[0]).toEqual(genericSecretEntry);
+    expect(filteredParsed.tools[1]).toEqual(genericEntry);
 
     const unknownJson = runCli('tools', 'nope', '--json');
     expect(unknownJson.status).toBe(2);

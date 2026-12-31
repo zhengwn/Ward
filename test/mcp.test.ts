@@ -330,6 +330,41 @@ describe('ward MCP stdio server', () => {
     expect(listed.tools.length).toBeGreaterThan(0);
   });
 
+  it('scans secrets through generic_secret_scan with masked canonical shared output', async () => {
+    const awsKey = 'AKIAZ7Q2W8N4R6T1Y3UP';
+    const genericValue = 'FAKEVALUE_1234567890';
+    const secretFile = path.join(workDir, 'secrets.txt');
+    await writeFile(secretFile, `aws = "${awsKey}"\napi_key: "${genericValue}"\n`);
+
+    const listed = await client.listTools();
+    const secretTool = listed.tools.find((tool) => tool.name === 'generic_secret_scan');
+    expect(secretTool).toBeDefined();
+    expect(secretTool?.annotations?.readOnlyHint).toBe(true);
+    expect(secretTool?.annotations?.destructiveHint).toBe(false);
+    expect(secretTool?.annotations?.openWorldHint).toBe(false);
+
+    const result = await client.callTool({
+      name: 'generic_secret_scan',
+      arguments: { target: secretFile },
+    });
+    expect(result.isError).not.toBe(true);
+    const text = textContent(result);
+    const parsed = deserializeResult(text);
+    expect(serializeResult(parsed)).toBe(text);
+    expect(result.structuredContent).toEqual(parsed);
+    expect(parsed.meta.tool).toBe('generic_secret_scan');
+    expect(parsed.meta.adapter).toBe('generic-strings');
+    expect(parsed.findings).toHaveLength(2);
+    expect(parsed.findings.every((finding) => finding.findingType === 'observation')).toBe(true);
+    expect(parsed.findings[0]?.meta.tool).toBe('generic_secret_scan');
+    expect(parsed.data?.['truncated']).toBe(false);
+    expect(parsed.data?.['binary']).toBe(false);
+    expect(text).not.toContain(awsKey);
+    expect(text).not.toContain(genericValue);
+    expect(text).toContain('AKIA\u2026UP');
+    expect(text).toContain('FAKE\u202690');
+  });
+
   it('returns TOOL_NOT_FOUND for unknown tool names without breaking the connection', async () => {
     const result = await client.callTool({ name: 'nope', arguments: { target: asciiFile } });
     expect(result.isError).toBe(true);

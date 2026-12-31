@@ -2,9 +2,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { redactSecretsInText } from '../src/adapters/shared/secrets.js';
 import { commandUsage, renderRunResult } from '../src/cli/render.js';
 import { WardError } from '../src/core/errors.js';
-import { validateToolRunResult } from '../src/core/evidence.js';
+import { serializeResult, validateToolRunResult } from '../src/core/evidence.js';
 import { createRegistry } from '../src/core/registry.js';
 import { runTool } from '../src/core/runner.js';
 import type {
@@ -238,6 +239,70 @@ describe('target sources', () => {
     expect(captured.context?.args).toEqual({ maxRequests: 3 });
     expect(captured.context?.timestamp).toBe(FIXED_TIME);
     expect(result.findings[0]!.evidence[0]!.kind).toBe('http');
+  });
+
+  it('redacts URL userinfo and sensitive query values in result and finding meta.target.path', async () => {
+    const { adapter, captured } = makeUrlAdapter({
+      execute: async () => {
+        const safeUrl = redactSecretsInText(
+          'https://deploy:FeedPass1234567890@updates.example.invalid/feed?api_key=QueryApiKey1234567890&page=2',
+        );
+        return {
+          findings: [
+            {
+              kind: 'http.response',
+              title: 'HTTP response for the target URL',
+              data: { url: safeUrl, status: 200 },
+              evidence: [
+                {
+                  kind: 'http',
+                  source: safeUrl,
+                  snippet: 'HTTP/1.1 200 OK',
+                  note: 'Root response headers.',
+                },
+              ],
+            },
+          ],
+        };
+      },
+    });
+    const registry = createRegistry({ adapters: [adapter] });
+    const rawTarget =
+      'https://deploy:FeedPass1234567890@updates.example.invalid/feed?api_key=QueryApiKey1234567890&page=2';
+    const expectedPath = 'https://updates.example.invalid/feed?api_key=<redacted>&page=2';
+    const result = await runTool(
+      { tool: 'website_audit', target: rawTarget, kind: 'website' },
+      { registry, now: () => FIXED_TIME, version: '0.1.0' },
+    );
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(result.meta.target.path).toBe(expectedPath);
+    expect(result.findings[0]!.meta.target.path).toBe(expectedPath);
+    // The adapter still receives the raw locator for network access.
+    expect(captured.validation).toEqual({
+      path: rawTarget,
+      kind: 'website',
+      raw: rawTarget,
+    });
+    expect(captured.context?.target.path).toBe(rawTarget);
+    const serialized = serializeResult(result);
+    expect(serialized).not.toContain('FeedPass1234567890');
+    expect(serialized).not.toContain('QueryApiKey1234567890');
+    expect(serialized).not.toContain('deploy:FeedPass1234567890');
+  });
+
+  it('leaves normal URL target meta.target.path unchanged', async () => {
+    const { adapter } = makeUrlAdapter();
+    const registry = createRegistry({ adapters: [adapter] });
+    const rawTarget = 'https://example.com/app?page=2';
+    const result = await runTool(
+      { tool: 'website_audit', target: rawTarget, kind: 'website' },
+      { registry, now: () => FIXED_TIME, version: '0.1.0' },
+    );
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(result.meta.target.path).toBe(rawTarget);
+    expect(result.findings[0]!.meta.target.path).toBe(rawTarget);
   });
 
   it('trims the URL locator while passing the raw target to validateTarget', async () => {

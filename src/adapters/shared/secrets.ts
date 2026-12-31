@@ -337,6 +337,153 @@ function collectPrivateKeySpans(text: string, patternIndex: number): PrivateKeyS
   return { spans, mergedHeaders };
 }
 
+const EXTENDED_SENSITIVE_SEGMENTS: ReadonlySet<string> = new Set([
+  'password',
+  'passwd',
+  'pwd',
+  'secret',
+  'token',
+  'credential',
+  'credentials',
+  'apikey',
+  'auth',
+  'authorization',
+  'jwt',
+  'bearer',
+  'cookie',
+  'signature',
+  'sig',
+  'session',
+  'sessionid',
+  'dsn',
+]);
+
+const EXTENDED_SENSITIVE_PAIRS: ReadonlySet<string> = new Set([
+  'api_key',
+  'api_secret',
+  'access_key',
+  'secret_key',
+  'private_key',
+  'client_secret',
+  'session_id',
+  'database_url',
+  'connection_string',
+  'signing_key',
+  'aws_key',
+  'aws_secret_key',
+]);
+
+const EXTENDED_ENV_REFERENCE_REGEX =
+  /\$\{[^}]*\}|\$\([^)]*\)|(?:^|[^A-Za-z0-9_$])\$[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%|\{\{[^}]*\}\}/;
+const EXTENDED_NUMERIC_VALUE_REGEX = /^\d+(?:\.\d+)?$/;
+const EXTENDED_BOOLEAN_VALUE_REGEX = /^(?:true|false|none|null|undefined)$/i;
+
+// Extended sensitive-key assignment detector used only when a caller opts in
+// (generic_secret_scan). It recognizes quoted AND unquoted assignments for
+// normalized sensitive key names (e.g. API_TOKEN=..., "aws_secret_key": ...)
+// that the default curated patterns intentionally leave alone. Value length
+// is enforced by the caller: detection requires >= 8 chars and skips benign
+// values, while redaction masks every non-placeholder assignment value.
+const EXTENDED_ASSIGNMENT_REGEX =
+  /(?<![A-Za-z0-9_.])(?:"([A-Za-z_][A-Za-z0-9_.-]*)"|'([A-Za-z_][A-Za-z0-9_.-]*)'|([A-Za-z_][A-Za-z0-9_.-]*))([ \t]*[:=][ \t]*)(?:"((?:(?!\$\{)[^"\\\r\n]|\\.)*)"|'((?:(?!\$\{)[^'\\\r\n]|\\.)*)'|`((?:(?!\$\{)[^`\\\r\n]|\\.)*)`|([^\s"'`,;&|<>]+))/g;
+
+function isExtendedSensitiveKey(key: string): boolean {
+  const normalized = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase();
+  const segments = normalized.split(/[^a-z0-9]+/).filter((segment) => segment.length > 0);
+  if (segments.some((segment) => EXTENDED_SENSITIVE_SEGMENTS.has(segment))) return true;
+  for (let index = 0; index + 1 < segments.length; index += 1) {
+    const pair = `${segments[index] ?? ''}_${segments[index + 1] ?? ''}`;
+    if (EXTENDED_SENSITIVE_PAIRS.has(pair)) return true;
+  }
+  return false;
+}
+
+function isExtendedAssignmentValue(
+  rawValue: string,
+  redactMode: boolean,
+  valueQuoted: boolean,
+): boolean {
+  const value = rawValue.trim();
+  if (value.length === 0) return false;
+  if (isPlaceholderValue(value) || isAlreadyMaskedValue(value)) return false;
+  if (EXTENDED_ENV_REFERENCE_REGEX.test(value)) return false;
+  if (redactMode) return true;
+  // Quoted JSON/YAML/INI literals under a sensitive key are reported even
+  // when short or lowercase (e.g. "password": "short"); unquoted values still
+  // skip numeric/boolean/expression shapes to avoid config/code noise.
+  if (!valueQuoted) {
+    if (EXTENDED_NUMERIC_VALUE_REGEX.test(value)) return false;
+    if (EXTENDED_BOOLEAN_VALUE_REGEX.test(value)) return false;
+    // Function calls/expressions in source/config code are not literal secrets.
+    if (/[()[\]{}]/.test(value)) return false;
+  }
+  return true;
+}
+
+function collectExtendedAssignmentSpans(
+  text: string,
+  accepted: InternalSpan[],
+  redactMode: boolean,
+): void {
+  const patternIndex = SECRET_PATTERNS.length + 1;
+  const regex = new RegExp(
+    EXTENDED_ASSIGNMENT_REGEX.source,
+    ensureFlags(EXTENDED_ASSIGNMENT_REGEX.flags, ['g', 'd']),
+  );
+  let found: RegExpExecArray | null;
+  while ((found = regex.exec(text)) !== null) {
+    const matchedText = found[0];
+    if (matchedText.length === 0) {
+      regex.lastIndex += 1;
+      continue;
+    }
+    let keyName: string | undefined;
+    for (const keyGroup of [1, 2, 3]) {
+      if (found[keyGroup] !== undefined) {
+        keyName = found[keyGroup];
+        break;
+      }
+    }
+    if (keyName === undefined || !isExtendedSensitiveKey(keyName)) continue;
+    let valueGroup = 0;
+    for (const candidateGroup of [5, 6, 7, 8]) {
+      if (found[candidateGroup] !== undefined) {
+        valueGroup = candidateGroup;
+        break;
+      }
+    }
+    if (valueGroup === 0) continue;
+    const rawValue = found[valueGroup];
+    if (rawValue === undefined) continue;
+    if (!isExtendedAssignmentValue(rawValue, redactMode, valueGroup !== 8)) continue;
+    const valueRange = found.indices?.[valueGroup];
+    if (valueRange === undefined) continue;
+    const start = found.index;
+    const end = start + matchedText.length;
+    const maskedValue = maskSecret(rawValue);
+    const replacement =
+      text.slice(start, valueRange[0]) + maskedValue + text.slice(valueRange[1], end);
+    insertIfNoOverlap(accepted, {
+      start,
+      end,
+      replacement,
+      patternIndex,
+      match: {
+        patternId: 'generic-assignment',
+        category: 'generic',
+        label: 'Generic secret assignment',
+        offset: start,
+        length: end - start,
+        maskedValue,
+        keyName,
+      },
+    });
+  }
+}
+
 function collectStorageSpans(text: string, accepted: InternalSpan[]): void {
   const patternIndex = SECRET_PATTERNS.length;
   for (const pattern of STORAGE_ASSIGNMENT_PATTERNS) {
@@ -385,7 +532,11 @@ interface SecretSpanCollection {
   mergedPrivateKeyHeaders: number;
 }
 
-function collectSecretSpans(text: string): SecretSpanCollection {
+function collectSecretSpans(
+  text: string,
+  extendedAssignments = false,
+  redactSensitiveAssignments = false,
+): SecretSpanCollection {
   if (text.length === 0) return { spans: [], mergedPrivateKeyHeaders: 0 };
   const accepted: InternalSpan[] = [];
   let mergedPrivateKeyHeaders = 0;
@@ -454,6 +605,9 @@ function collectSecretSpans(text: string): SecretSpanCollection {
     }
   }
   collectStorageSpans(text, accepted);
+  if (extendedAssignments) {
+    collectExtendedAssignmentSpans(text, accepted, redactSensitiveAssignments);
+  }
   return { spans: accepted, mergedPrivateKeyHeaders };
 }
 
@@ -461,6 +615,26 @@ function collectSecretSpans(text: string): SecretSpanCollection {
 export interface SecretScanOptions {
   /** Maximum number of matches returned (Infinity/omitted returns every match). */
   maxMatches?: number;
+  /**
+   * Also detect quoted/unquoted assignments for normalized sensitive key
+   * names (e.g. API_TOKEN=..., aws_secret_key: ...) beyond the curated
+   * generic-assignment key list. Default false: existing callers keep their
+   * exact behavior.
+   */
+  extendedAssignments?: boolean;
+}
+
+/** Options for redaction helpers. */
+export interface SecretRedactionOptions {
+  /**
+   * Also mask extended sensitive-key assignments (unquoted or quoted keys,
+   * including JSON `"api_token": "..."` / `"password": "short"` forms).
+   * Redaction masks every non-placeholder value (short/lowercase/numeric),
+   * so snippets/labels/errors cannot leak adjacent `DB_PASSWORD=...`-style
+   * assignments. Placeholders, env references and already-masked values are
+   * preserved. Default false.
+   */
+  extendedAssignments?: boolean;
 }
 
 /** Structured secret scan output including truncation signals. */
@@ -483,7 +657,7 @@ export interface SecretScanResult {
  * are merged, and maxMatches bounds the returned matches.
  */
 export function scanSecretsInText(text: string, options: SecretScanOptions = {}): SecretScanResult {
-  const collection = collectSecretSpans(text);
+  const collection = collectSecretSpans(text, options.extendedAssignments === true, false);
   const maxMatches = options.maxMatches ?? Number.POSITIVE_INFINITY;
   const capped = collection.spans.length > maxMatches;
   const selected = capped ? collection.spans.slice(0, Math.max(0, maxMatches)) : collection.spans;
@@ -501,8 +675,8 @@ export function scanSecretsInText(text: string, options: SecretScanOptions = {})
  * pattern priority (SECRET_PATTERNS order); results are sorted by offset and
  * never contain raw secret values.
  */
-export function findSecretsInText(text: string): SecretMatch[] {
-  return scanSecretsInText(text).matches;
+export function findSecretsInText(text: string, options: SecretScanOptions = {}): SecretMatch[] {
+  return scanSecretsInText(text, options).matches;
 }
 
 const URL_CANDIDATE_REGEX = /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'`<>)\]}]+/g;
@@ -605,8 +779,9 @@ export function redactUrlCredentials(text: string): string {
  * query-parameter values are redacted. Output never contains raw secret text
  * for any pattern.
  */
-export function redactSecretsInText(text: string): string {
-  const { spans } = collectSecretSpans(text);
+export function redactSecretsInText(text: string, options: SecretRedactionOptions = {}): string {
+  const extended = options.extendedAssignments === true;
+  const { spans } = collectSecretSpans(text, extended, extended);
   let output = '';
   if (spans.length > 0) {
     let cursor = 0;
@@ -626,15 +801,15 @@ export function redactSecretsInText(text: string): string {
  * evidence, titles, notes, snippets, limitations, summary, run data) using
  * redactSecretsInText(). Object keys are preserved unchanged.
  */
-export function redactSecretsInJsonValue<T>(value: T): T {
-  if (typeof value === 'string') return redactSecretsInText(value) as T;
+export function redactSecretsInJsonValue<T>(value: T, options: SecretRedactionOptions = {}): T {
+  if (typeof value === 'string') return redactSecretsInText(value, options) as T;
   if (Array.isArray(value)) {
-    return value.map((entry) => redactSecretsInJsonValue(entry)) as T;
+    return value.map((entry) => redactSecretsInJsonValue(entry, options)) as T;
   }
   if (typeof value === 'object' && value !== null) {
     const result: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      result[key] = redactSecretsInJsonValue(entry);
+      result[key] = redactSecretsInJsonValue(entry, options);
     }
     return result as T;
   }

@@ -46,6 +46,10 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function redactTargetLabel(value: string): string {
+  return redactSecretsInText(value, { extendedAssignments: true });
+}
+
 /**
  * Default external-tool probe: look for an executable file named `name` in
  * each directory of PATH. Limitations: no shell aliases, functions or
@@ -92,11 +96,14 @@ async function computeSha256(filePath: string, rawTarget: string): Promise<strin
       hash.update(chunk as Uint8Array);
     }
   } catch (error) {
+    const targetLabel = redactTargetLabel(rawTarget);
+    const pathLabel = redactTargetLabel(filePath);
+    const causeMessage = redactSecretsInText(errorMessage(error), { extendedAssignments: true });
     throw new WardError({
       code: 'TARGET_REJECTED',
-      message: `Target "${rawTarget}" could not be read: ${errorMessage(error)}`,
+      message: `Target "${targetLabel}" could not be read: ${causeMessage}`,
       hint: 'Check the file permissions and try again.',
-      details: { target: rawTarget, path: filePath },
+      details: { target: targetLabel, path: pathLabel },
       cause: error,
     });
   }
@@ -119,19 +126,22 @@ function resultInvalid(message: string, hint: string, details: JsonObject): Ward
 
 function statTargetError(error: unknown, rawTarget: string, absPath: string): WardError {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  const targetLabel = redactTargetLabel(rawTarget);
+  const pathLabel = redactTargetLabel(absPath);
   if (code === 'ENOENT' || code === 'ENOTDIR') {
     return new WardError({
       code: 'TARGET_NOT_FOUND',
-      message: `Target "${rawTarget}" does not exist`,
+      message: `Target "${targetLabel}" does not exist`,
       hint: 'Check the path and try again.',
-      details: { target: rawTarget, path: absPath },
+      details: { target: targetLabel, path: pathLabel },
     });
   }
+  const causeMessage = redactSecretsInText(errorMessage(error), { extendedAssignments: true });
   return new WardError({
     code: 'TARGET_REJECTED',
-    message: `Target "${rawTarget}" could not be inspected: ${errorMessage(error)}`,
+    message: `Target "${targetLabel}" could not be inspected: ${causeMessage}`,
     hint: 'Check the file permissions and try again.',
-    details: { target: rawTarget, path: absPath },
+    details: { target: targetLabel, path: pathLabel },
   });
 }
 
@@ -148,7 +158,7 @@ function urlTargetUnsupported(rawTarget: string, knownKinds: string[]): WardErro
     code: 'TARGET_UNSUPPORTED',
     message: 'No adapter can analyze this URL target',
     hint: `Known target kinds: ${knownKinds.join(', ') || '(none)'}. Use --kind <kind>.`,
-    details: { target: rawTarget, knownKinds },
+    details: { target: redactTargetLabel(rawTarget), knownKinds },
   });
 }
 
@@ -361,11 +371,11 @@ export async function runTool(
     } else {
       throw new WardError({
         code: 'TARGET_REJECTED',
-        message: `Target "${rawTarget}" is not a regular file or directory`,
+        message: `Target "${redactTargetLabel(rawTarget)}" is not a regular file or directory`,
         hint: 'Pass a file or directory path.',
         details: {
-          target: rawTarget,
-          path: absPath,
+          target: redactTargetLabel(rawTarget),
+          path: redactTargetLabel(absPath),
           kind: explicitKindRecord?.kind.id ?? requestedKindId ?? '',
         },
       });
@@ -387,9 +397,9 @@ export async function runTool(
     if (!stats.isFile()) {
       throw new WardError({
         code: 'TARGET_NOT_A_FILE',
-        message: `Target "${rawTarget}" is not a regular file`,
+        message: `Target "${redactTargetLabel(rawTarget)}" is not a regular file`,
         hint: 'Pass a path to a regular file.',
-        details: { target: rawTarget, path: absPath },
+        details: { target: redactTargetLabel(rawTarget), path: redactTargetLabel(absPath) },
       });
     }
     locator = absPath;
@@ -401,11 +411,11 @@ export async function runTool(
     if (!stats.isDirectory()) {
       throw new WardError({
         code: 'TARGET_REJECTED',
-        message: `Target "${rawTarget}" is not a directory`,
+        message: `Target "${redactTargetLabel(rawTarget)}" is not a directory`,
         hint: 'Pass a directory path for this target kind.',
         details: {
-          target: rawTarget,
-          path: absPath,
+          target: redactTargetLabel(rawTarget),
+          path: redactTargetLabel(absPath),
           kind: explicitKindRecord?.kind.id ?? requestedKindId ?? '',
         },
       });
@@ -465,9 +475,13 @@ export async function runTool(
     if (isWardError(error)) throw error;
     throw new WardError({
       code: 'TARGET_REJECTED',
-      message: `Target "${rawTarget}" was rejected by adapter "${adapter.id}": ${errorMessage(error)}`,
+      message: `Target "${redactTargetLabel(rawTarget)}" was rejected by adapter "${adapter.id}": ${redactSecretsInText(errorMessage(error), { extendedAssignments: true })}`,
       hint: 'Check that the target is readable and supported by this adapter.',
-      details: { target: rawTarget, path: locator, adapter: adapter.id },
+      details: {
+        target: redactTargetLabel(rawTarget),
+        path: redactTargetLabel(locator),
+        adapter: adapter.id,
+      },
       cause: error,
     });
   }
@@ -475,9 +489,13 @@ export async function runTool(
     if (isWardError(validation.error)) throw validation.error;
     throw new WardError({
       code: 'TARGET_REJECTED',
-      message: `Target "${rawTarget}" was rejected by adapter "${adapter.id}"`,
+      message: `Target "${redactTargetLabel(rawTarget)}" was rejected by adapter "${adapter.id}"`,
       hint: 'Check the target and try again.',
-      details: { target: rawTarget, path: locator, adapter: adapter.id },
+      details: {
+        target: redactTargetLabel(rawTarget),
+        path: redactTargetLabel(locator),
+        adapter: adapter.id,
+      },
     });
   }
 
@@ -541,7 +559,7 @@ export async function runTool(
         code: 'INTERNAL_ERROR',
         message: 'File target state was not initialized',
         hint: 'This is a bug in the Ward runner; please report it.',
-        details: { target: rawTarget },
+        details: { target: redactTargetLabel(rawTarget) },
       });
     }
     const sha256 = await computeSha256(fileInfo.path, rawTarget);
@@ -581,7 +599,7 @@ export async function runTool(
   // secret-like path labels or URL credentials.
   const reportedTarget: TargetRef = {
     ...target,
-    path: redactSecretsInText(target.path),
+    path: redactTargetLabel(target.path),
   };
   const elapsed = performance.now() - startTime;
   const durationMs = Number.isFinite(elapsed) ? Math.max(0, Math.round(elapsed)) : 0;
