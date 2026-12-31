@@ -41,7 +41,7 @@ Ward is source-available under the MIT + No Capture License (MITNC-1.1), © 2026
 ```
 src/
   core/        shared contracts and runtime: types, errors, evidence serialization/validation, registry, runner, catalog
-  adapters/    built-in target adapters (generic-strings; website in Phase 2 Option A)
+  adapters/    built-in target adapters (generic-strings, website)
   rules/       pure rule layer: rule/fact/rule-pack types, fact payloads (facts.ts), evaluateRules engine, builtin packs
   cli/         CLI entry (src/cli/main.ts -> dist/cli/main.js, bin "ward")
   mcp/         MCP stdio server (src/mcp/server.ts -> dist/mcp/server.js)

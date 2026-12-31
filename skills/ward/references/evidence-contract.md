@@ -77,17 +77,17 @@ RuleRef     { id, pack, version }
 
 ## 4. `Evidence`
 
-| 字段       | 必填 | 规则                                                                                                                                                                   |
-| ---------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`     | 是   | `file`、`string`、`address`、`json`、`location`、`http`、`tls` 之一。                                                                                                  |
-| `source`   | 是   | 非空：目标路径或子来源；`http` evidence 为请求/最终 URL；`tls` evidence 为 `host:port`。                                                                               |
-| `offset`   | 否   | 非负整数：字节偏移（不是字符偏移）；**不适用于 `http`/`tls`**（共享 shape 仍允许）。                                                                                   |
-| `length`   | 否   | 非负整数：字节长度；**不适用于 `http`/`tls`**。                                                                                                                        |
-| `address`  | 否   | `^0x[0-9a-fA-F]+$`，如 `"0x401000"`。                                                                                                                                  |
-| `location` | 否   | `{ line, column }`，两者必填，1-based 正整数；**不适用于 `http`/`tls`**。                                                                                              |
-| `snippet`  | 否   | string：证据原文摘录（`generic-strings` 最多前 200 字符 + `...`）；`http` evidence 为有界 header/body 摘录；`tls` evidence 为有界摘要。                                |
-| `note`     | 否   | string：这条证据说明什么。                                                                                                                                             |
-| `extra`    | 否   | JSON object：工具特定细节；`http`/`tls` 的结构化事实放这里（如 `{ method, status, headers, finalUrl, redirectChain, cors }` 或 `{ protocol, cipher, certificate }`）。 |
+| 字段       | 必填 | 规则                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `kind`     | 是   | `file`、`string`、`address`、`json`、`location`、`http`、`tls` 之一。                                                                                                                                                                                                                                                                                                                      |
+| `source`   | 是   | 非空：目标路径或子来源；`http` evidence 为请求/最终 URL；`tls` evidence 为 `host:port`。                                                                                                                                                                                                                                                                                                   |
+| `offset`   | 否   | 非负整数：字节偏移（不是字符偏移）；**不适用于 `http`/`tls`**（共享 shape 仍允许）。                                                                                                                                                                                                                                                                                                       |
+| `length`   | 否   | 非负整数：字节长度；**不适用于 `http`/`tls`**。                                                                                                                                                                                                                                                                                                                                            |
+| `address`  | 否   | `^0x[0-9a-fA-F]+$`，如 `"0x401000"`。                                                                                                                                                                                                                                                                                                                                                      |
+| `location` | 否   | `{ line, column }`，两者必填，1-based 正整数；**不适用于 `http`/`tls`**。                                                                                                                                                                                                                                                                                                                  |
+| `snippet`  | 否   | string：证据原文摘录（`generic-strings` 最多前 200 字符 + `...`）；`http` evidence 为有界 header/body 摘录；`tls` evidence 为有界摘要。                                                                                                                                                                                                                                                    |
+| `note`     | 否   | string：这条证据说明什么。                                                                                                                                                                                                                                                                                                                                                                 |
+| `extra`    | 否   | JSON object：工具特定细节；`http`/`tls` 的结构化事实放这里（实际 website 输出：root `{ method, status, finalUrl, redirectChain, cors }`、cookie `{ url, cookie }`、probe `{ path, status, contentType, indicators }`；TLS handshake `{ protocol, cipher, authorized, authorizationError, hostnameValid, hostnameError, certificate }`、protocol probe `{ protocol, supported, error }`）。 |
 
 旧有五种 kind（`file`/`string`/`address`/`json`/`location`）契约不变。`http`/`tls` 复用同一 base shape（`source` 必填；`snippet`/`note`/`extra` 可选），`offset`/`length`/`address`/`location` 不适用但仍被共享 shape 允许；`snippet` 保持有界且 redact 敏感值（如 `Set-Cookie` 值、`Authorization`）。
 
@@ -95,8 +95,8 @@ RuleRef     { id, pack, version }
 `{ "kind": "string", "source": "<abs target path>", "offset": 288, "length": 30, "snippet": "api_key=EXAMPLE_NOT_A_REAL_KEY", "note": "Printable ascii string at byte offset 0x120 (length 30 bytes)." }`。
 
 Website evidence 形如：
-`{ "kind": "http", "source": "https://example.com/", "snippet": "HTTP/1.1 200 OK\ncontent-type: text/html", "note": "Response headers for the root document.", "extra": { "method": "GET", "status": 200, "headers": { "strict-transport-security": null } } }`；
-`{ "kind": "tls", "source": "example.com:443", "snippet": "TLSv1.3 TLSAES... subject=...", "note": "TLS handshake and certificate summary.", "extra": { "protocol": "TLSv1.3", "cipher": "...", "certificate": { "subject": "...", "issuer": "..." } } }`（`http`/`tls` 无 `offset`/`length`/`location`）。
+`{ "kind": "http", "source": "https://example.com/", "snippet": "HTTP/1.1 200 OK\ncontent-type: text/html", "note": "Root GET response headers for \"https://example.com/\"; selected header values are bounded and Set-Cookie values are never included.", "extra": { "method": "GET", "status": 200, "finalUrl": "https://example.com/", "redirectChain": [], "cors": { "allowOrigin": null, "allowCredentials": false, "probeOrigin": "https://ward-probe.invalid", "reflected": false } } }`；
+`{ "kind": "tls", "source": "example.com:443", "snippet": "TLS TLSv1.3, cipher TLS_AES_256_GCM_SHA384, certificate subject=CN=example.com; authorized=true; hostnameValid=true", "note": "TLS handshake inspection; rejectUnauthorized is disabled only to read the certificate and record trust status, and no application data is sent.", "extra": { "protocol": "TLSv1.3", "cipher": "TLS_AES_256_GCM_SHA384", "authorized": true, "authorizationError": null, "hostnameValid": true, "hostnameError": null, "certificate": { "subject": "CN=example.com", "issuer": "CN=example.com", "san": ["DNS:example.com"], "validFrom": "2026-01-01T00:00:00.000Z", "validTo": "2026-04-01T00:00:00.000Z", "fingerprintSha256": "..." } } }`（`http`/`tls` 无 `offset`/`length`/`location`；headers 明细在 observation `data.headers`，不在 `extra`）。
 
 ## 5. 引用规则（Citation）
 
@@ -236,9 +236,12 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
             "method": "GET",
             "status": 200,
             "finalUrl": "https://example.com/",
-            "headers": {
-              "strict-transport-security": null,
-              "content-type": "text/html"
+            "redirectChain": [],
+            "cors": {
+              "allowOrigin": null,
+              "allowCredentials": false,
+              "probeOrigin": "https://ward-probe.invalid",
+              "reflected": false
             }
           }
         }

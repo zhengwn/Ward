@@ -186,7 +186,7 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
 **Prerequisites**
 
 - **授权与 scope**：记录站点所有权/授权依据、明确的目标 URL（`http://` 或 `https://`）、以及 in-scope host allow-list。每次调用都必须传 `scope`（`string[]`，1..32 项）：精确 hostname（如 `example.com`）或通配（如 `*.example.com`），**不含 scheme/port/path**；目标 host 必须被 scope 覆盖，否则在任何请求前以 `TARGET_REJECTED`（exit 3）拒绝。记录 scope 外的主机与停止条件。
-- **网络边界**：网络访问仅通过该 scoped website adapter；本地文件工具不联网。只读 GET/TLS 探测，TLS 校验保持开启。
+- **网络边界**：网络访问仅通过该 scoped website adapter；本地文件工具不联网。只读 GET/TLS 探测；`website_audit` 的 TLS 证书校验保持开启，`website_tls_audit` 仅为读取证书/信任状态使用 `rejectUnauthorized=false`（不发送应用数据、不做漏洞利用）。
 - **默认 guardrails**：`rateLimitPerSecond` 默认 2（1..10）；`website_audit` 的 `maxRequests` 默认 100（1..100，含根请求 + redirect 跳数 + probes）；`timeoutMs` 默认 10000（100..30000）；响应正文捕获上限 16 KiB；`website_audit` 仅探固定 5 条 curated 路径且 probe 不跟随 redirect；根请求发送 benign `Origin: https://ward-probe.invalid` 以检测 CORS reflection；redirect 手动跟随最多 5 跳且只在 scope 内；cookie 值/Authorization 不记录；`.env`/`.git` 正文不记录。
 - Ward 已 build（`npm run build`）且 CLI 可用，或 MCP server 已连接；不需要外部工具。
 
@@ -196,8 +196,7 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
    ```sh
    node dist/cli/main.js targets
    node dist/cli/main.js tools website
-   node dist/cli/main.js tools website_audit --json
-   node dist/cli/main.js tools website_tls_audit --json
+   node dist/cli/main.js tools website --json
    ```
 2. **确认并固定 scope**：把用户确认的授权 host allow-list 作为 `scope` 传入每次调用；若无法确认目标 host 在授权范围内或授权依据不明确，停止并询问用户。不要用 `scope` 覆盖未授权 host。
 3. **运行 HTTP baseline**（`website_audit`；`target`/`kind` 是 CLI/MCP wrapper 参数）：
@@ -246,19 +245,19 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
 
 **Evidence expectations**
 
-- `http` evidence：`source` 为 URL，`snippet` 为有界 status/headers/directory-listing 摘录，`note`，`extra` 结构化（`method`、`status`、`finalUrl`、`headers`、`redirectChain`、`cors` 等）；**cookie 值、`.env`/`.git` 正文绝不记录**；`offset`/`length`/`location` 不适用。
+- `http` evidence：`source` 为 URL（root/cookie 为最终 URL，probe 为 probe URL）；`snippet` 为有界摘录（root 为 status + 选中 headers 及目录列表摘录，cookie 为 `set-cookie: <name>=<redacted>; ...` 属性摘要，probe 为状态/Content-Type 摘要）；`note`；`extra` 结构化且随基础 observation 变化：root 为 `{ method, status, finalUrl, redirectChain, cors }`，cookie 为 `{ url, cookie: { name, secure, httpOnly, sameSite } }`，probe 为 `{ path, status, contentType, indicators }`；**cookie 值、`.env`/`.git` 正文绝不记录**；`offset`/`length`/`location` 不适用（headers 明细在 observation `data.headers` 中）。
 - `tls` evidence：`source` 为 `host:port`，bounded `snippet`，`note`，`extra` 含 protocol/cipher/certificate 等结构化字段；`offset`/`length`/`location` 不适用。
 - Conclusions（rule 与 agent）必须 `references` 对应 observation finding id；rule conclusions 指向**同一 result** 的 observation ids 并复制其 evidence。
 - 确定性 ids：`website_audit:obs:http-root`、`website_audit:obs:cookie-<n>`、`website_audit:obs:probe-<i>`、`website_audit:rule:<ruleId>`（重复匹配 `:2`、`:3`...）；`website_tls_audit:obs:handshake`、`website_tls_audit:obs:legacy-tlsv1`、`website_tls_audit:obs:legacy-tlsv1_1`、`website_tls_audit:rule:<ruleId>`。Rule conclusions 始终带 `rule`、`cwe`、`severity`、`confidence`、`verification`、`references`、`remediation`；deterministic 规则使用 `verification.status: "verified"` + method，heuristic（如有）为 `unverified`。
 - `meta.target.path` 是 URL，`kind` 为 `website`，`adapter` 为 `website`（无 `sizeBytes`/`sha256`）；每个 finding 的 `meta` 与 result `meta`（target/tool/adapter/timestamp）一致。
-- 合法 rule-conclusion 完整 JSON 示例见 `skills/ward/references/evidence-contract.md` §8。
+- 合法 rule-conclusion 完整 JSON 示例见 `skills/ward/references/evidence-contract.md` §7(b)。
 
 **Limitations to state**
 
 - Website 审计是**配置/暴露面基线检查**（时点快照），不是渗透测试，也不构成漏洞利用证明；不测试实际可利用性。
 - 只做 GET/TLS 只读探测与固定 curated 路径（5 条），**没有** fuzzing/wordlist/auth crawl/CVE matching/port scanning/subdomain enumeration；登录后/动态 cookie-session 行为不在范围内。
 - 响应与 snippet 捕获有上限（正文 16 KiB；`bodyTruncated`/`bodyBytesRead`）；CDN/反向代理可能添加、移除或改写 headers；未探测路径/被跳过 probe（`probesSkipped`）不代表不存在问题。
-- TLS legacy probe（TLSv1/TLSv1.1）受本地 Node/OpenSSL 策略影响，`supported: false` 或 error 不证明服务器拒绝；TLS 证书校验保持开启（错误作为 finding 记录，不关闭校验）。
+- TLS legacy probe（TLSv1/TLSv1.1）受本地 Node/OpenSSL 策略影响，`supported: false` 或 error 不证明服务器拒绝；`website_audit` 的 TLS 证书校验保持开启（校验失败返回 `TOOL_EXECUTION_FAILED`，hint 建议改用 `website_tls_audit`），`website_tls_audit` 仅为读取证书/信任状态关闭链路校验并记录 `authorized`/`authorizationError`/`hostnameValid`。
 - 限速/请求上限（`rateLimitPerSecond`、`maxRequests`）可能截断探测；重定向只在 scope 内跟随（最多 5 跳），scope 外重定向被阻止并写入 run `limitations`。
 - Rule conclusions 是静态 deterministic claims（带 `confidence` 与 `verification`）；heuristic 规则（如有）为 `unverified`；它们不等于可利用性/impact confirmation。
 - 结论受采集时点影响；修复建议由规则/agent 给出，Ward 不修改目标，修复后需重新运行工具验证。
