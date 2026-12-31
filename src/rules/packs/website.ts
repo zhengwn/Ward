@@ -221,6 +221,18 @@ function nonEmptyOrNull(value: string | null): string | null {
   return isNonEmpty(value) ? value : null;
 }
 
+/**
+ * True when the response is HTML-like: Content-Type is missing/empty or its
+ * media type is text/html or application/xhtml+xml. Non-HTML responses (JSON,
+ * images, plain text, etc.) skip browser-HTML header expectations.
+ */
+function isHtmlLikeResponse(data: HttpResponseView): boolean {
+  const contentType = data.headers['content-type'] ?? null;
+  if (contentType === null || contentType.trim() === '') return true;
+  const mediaType = contentType.split(';', 1)[0]!.trim().toLowerCase();
+  return mediaType === 'text/html' || mediaType === 'application/xhtml+xml';
+}
+
 /** Deterministic website security baseline rule pack. */
 export const websiteRulePack: RulePack = {
   id: 'website',
@@ -280,7 +292,7 @@ export const websiteRulePack: RulePack = {
       id: 'web.headers.missing-csp',
       title: 'Content-Security-Policy header is missing',
       description:
-        'Responses should send a Content-Security-Policy to restrict which scripts, styles and other resources the browser may load.',
+        'HTML responses should send a Content-Security-Policy to restrict which scripts, styles and other resources the browser may load.',
       kind: 'web.header.missing',
       severity: 'medium',
       cwe: ['CWE-693'],
@@ -289,6 +301,7 @@ export const websiteRulePack: RulePack = {
       appliesTo: FACT_KINDS.HTTP_RESPONSE,
       evaluate(fact) {
         const data = parseHttpResponse(fact);
+        if (!isHtmlLikeResponse(data)) return null;
         if (data.headerNames.includes('content-security-policy')) return null;
         return {
           data: {
@@ -318,6 +331,7 @@ export const websiteRulePack: RulePack = {
       },
       limitations: [
         'Checked only on the fetched response; a CSP delivered via a <meta> tag or applied only on some routes is not observed.',
+        'Evaluated only for HTML-like responses (Content-Type missing or text/html, application/xhtml+xml); non-HTML responses are skipped.',
         'Absence of the header is a configuration observation; it does not prove that cross-site scripting is exploitable on the site.',
         'A CDN or reverse proxy may add or remove the header before it reaches the client.',
       ],
@@ -326,7 +340,7 @@ export const websiteRulePack: RulePack = {
       id: 'web.headers.missing-nosniff',
       title: 'X-Content-Type-Options header is missing or not set to nosniff',
       description:
-        'Responses should send X-Content-Type-Options: nosniff so browsers do not MIME-sniff content away from the declared Content-Type.',
+        'HTML responses should send X-Content-Type-Options: nosniff so browsers do not MIME-sniff content away from the declared Content-Type.',
       kind: 'web.header.missing',
       severity: 'low',
       cwe: ['CWE-693'],
@@ -335,6 +349,7 @@ export const websiteRulePack: RulePack = {
       appliesTo: FACT_KINDS.HTTP_RESPONSE,
       evaluate(fact) {
         const data = parseHttpResponse(fact);
+        if (!isHtmlLikeResponse(data)) return null;
         const value = data.headers['x-content-type-options'] ?? null;
         if (value !== null && value.trim().toLowerCase() === 'nosniff') return null;
         return {
@@ -366,6 +381,7 @@ export const websiteRulePack: RulePack = {
       },
       limitations: [
         'Checked only on the fetched response; the header may be added or removed by a CDN or reverse proxy.',
+        'Evaluated only for HTML-like responses (Content-Type missing or text/html, application/xhtml+xml); non-HTML responses are skipped.',
         'Missing nosniff does not prove that a MIME confusion attack is possible on this site.',
       ],
     },
@@ -373,7 +389,7 @@ export const websiteRulePack: RulePack = {
       id: 'web.headers.missing-frame-protection',
       title: 'Frame embedding protection is missing',
       description:
-        'Responses should restrict framing with Content-Security-Policy frame-ancestors and/or X-Frame-Options to prevent clickjacking.',
+        'HTML responses should restrict framing with Content-Security-Policy frame-ancestors and/or X-Frame-Options to prevent clickjacking.',
       kind: 'web.header.missing',
       severity: 'medium',
       cwe: ['CWE-1021'],
@@ -382,6 +398,7 @@ export const websiteRulePack: RulePack = {
       appliesTo: FACT_KINDS.HTTP_RESPONSE,
       evaluate(fact) {
         const data = parseHttpResponse(fact);
+        if (!isHtmlLikeResponse(data)) return null;
         const xFrameOptions = nonEmptyOrNull(data.headers['x-frame-options'] ?? null);
         const csp = data.headers['content-security-policy'] ?? null;
         const hasFrameAncestors = csp !== null && /frame-ancestors/i.test(csp);
@@ -417,6 +434,7 @@ export const websiteRulePack: RulePack = {
       },
       limitations: [
         'Checked only on the fetched response; framing protections may differ on other routes or be added by a CDN/proxy.',
+        'Evaluated only for HTML-like responses (Content-Type missing or text/html, application/xhtml+xml); non-HTML responses are skipped.',
         'The rule flags clickjacking protection as absent; it does not test whether a clickjacking attack is actually exploitable against a specific flow.',
       ],
     },
@@ -424,7 +442,7 @@ export const websiteRulePack: RulePack = {
       id: 'web.headers.missing-referrer-policy',
       title: 'Referrer-Policy header is missing or empty',
       description:
-        'Responses should send Referrer-Policy to limit how much URL information is leaked to other origins.',
+        'HTML responses should send Referrer-Policy to limit how much URL information is leaked to other origins.',
       kind: 'web.header.missing',
       severity: 'low',
       cwe: ['CWE-200'],
@@ -433,6 +451,7 @@ export const websiteRulePack: RulePack = {
       appliesTo: FACT_KINDS.HTTP_RESPONSE,
       evaluate(fact) {
         const data = parseHttpResponse(fact);
+        if (!isHtmlLikeResponse(data)) return null;
         const value = nonEmptyOrNull(data.headers['referrer-policy'] ?? null);
         if (value !== null) return null;
         return {
@@ -462,6 +481,7 @@ export const websiteRulePack: RulePack = {
       },
       limitations: [
         'Checked only on the fetched response; other routes and resources may set a different policy or supply one via <meta name="referrer">.',
+        'Evaluated only for HTML-like responses (Content-Type missing or text/html, application/xhtml+xml); non-HTML responses are skipped.',
         'Browsers have different default referrer policies, so the effective risk depends on the client.',
       ],
     },
@@ -844,9 +864,9 @@ export const websiteRulePack: RulePack = {
     },
     {
       id: 'web.cookie.samesite-missing',
-      title: 'Cookie is set without the SameSite attribute',
+      title: 'Cookie is set without a valid SameSite attribute',
       description:
-        'Cookies should declare SameSite (Lax or Strict) to limit cross-site cookie sending and CSRF exposure.',
+        'Cookies should declare a valid SameSite value (Lax or Strict, or None with Secure) to limit cross-site cookie sending and CSRF exposure; a missing or unrecognized SameSite value is reported.',
       kind: 'web.cookie.attribute',
       severity: 'low',
       cwe: ['CWE-1275'],
@@ -883,6 +903,7 @@ export const websiteRulePack: RulePack = {
       },
       limitations: [
         'Checked only on cookies set by the fetched response; other routes, APIs or subdomains are not observed.',
+        'A missing SameSite attribute and an unrecognized value (e.g. SameSite=Bogus, recorded as sameSite: null) are both reported as an invalid/missing SameSite state.',
         'Some browsers default a missing SameSite to Lax; the rule reports the explicit attribute state, not browser-specific behavior.',
       ],
     },

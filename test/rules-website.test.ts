@@ -547,7 +547,7 @@ const RULE_CASES: RuleCase[] = [
   },
   {
     ruleId: 'web.cookie.samesite-missing',
-    title: 'Cookie is set without the SameSite attribute',
+    title: 'Cookie is set without a valid SameSite attribute',
     kind: 'web.cookie.attribute',
     severity: 'low',
     cwe: ['CWE-1275'],
@@ -1022,6 +1022,47 @@ describe('website rule pack', () => {
       expect(output.conclusions.map((conclusion) => conclusion.references?.[0])).toEqual(
         RULE_CASES.map((testCase) => testCase.observationId),
       );
+    });
+
+    it('evaluates HTML-only header rules only for HTML-like responses', () => {
+      const headerRules = [
+        'web.headers.missing-csp',
+        'web.headers.missing-nosniff',
+        'web.headers.missing-frame-protection',
+        'web.headers.missing-referrer-policy',
+      ];
+      const observation = httpObservation(
+        'website_audit:obs:http-content-type',
+        'https://example.com/',
+      );
+      const responseFor = (contentType: string | null): RuleFact => {
+        let response = hardenedResponse();
+        for (const header of [
+          'content-security-policy',
+          'x-content-type-options',
+          'x-frame-options',
+          'referrer-policy',
+        ]) {
+          response = withoutResponseHeader(response, header);
+        }
+        return ruleFact(FACT_KINDS.HTTP_RESPONSE, 'website_audit:obs:http-content-type', {
+          ...response,
+          headers: { ...response.headers, 'content-type': contentType },
+        });
+      };
+
+      for (const contentType of ['application/json', 'text/plain; charset=utf-8', 'image/png']) {
+        const output = run('website_audit', [responseFor(contentType)], [observation], {
+          selection: headerRules,
+        });
+        expect(output.conclusions).toEqual([]);
+      }
+      for (const contentType of ['text/html; charset=utf-8', 'application/xhtml+xml', null]) {
+        const output = run('website_audit', [responseFor(contentType)], [observation], {
+          selection: headerRules,
+        });
+        expect(output.conclusions.map((conclusion) => conclusion.rule?.id)).toEqual(headerRules);
+      }
     });
 
     it('does not throw for empty or null-filled fact payloads', () => {

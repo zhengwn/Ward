@@ -45,6 +45,12 @@ const KIND_ARG_DESCRIPTION =
 const TARGET_ARGUMENTS_NOTE =
   'Target arguments: "target" (required) is the path to the file or directory to analyze (absolute, or relative to the ward server process working directory), or the URL for URL target kinds; "kind" (optional) overrides target auto-detection.';
 
+/**
+ * Tools whose adapter makes outbound network requests against external hosts
+ * (open world). Local file/directory tools remain closed world.
+ */
+const OPEN_WORLD_TOOL_NAMES: ReadonlySet<string> = new Set(['website_audit', 'website_tls_audit']);
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -152,7 +158,7 @@ function toMcpTool(entry: ToolCatalogEntry): Tool {
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
-      openWorldHint: false,
+      openWorldHint: OPEN_WORLD_TOOL_NAMES.has(entry.tool.name),
     },
   };
 }

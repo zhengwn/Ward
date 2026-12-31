@@ -20,7 +20,7 @@ Phase 2 起 Ward 包含独立的纯规则层（`src/rules/`）：collection 工�
 
 - 目标是**合法且已获授权**的安全测试/研究、教学、interoperability work、CTF 赛题、调试你自己拥有的软件，或对**你拥有/已获书面或明确授权**的站点做只读安全基线审计。
 - 本地目标：你清楚目标路径、授权范围（scope）和停止条件，并能向用户说明授权依据。
-- 网络目标（`website`）：你清楚**明确的目标 URL**、授权依据（ownership/授权范围）、**in-scope host allow-list（`scope` 参数）**、scope 外的主机和停止条件；scope 必须包含目标 host，且只允许精确 hostname 或 `*.example.com` 这类通配项（不含 scheme/port/path）。
+- 网络目标（`website`）：你清楚**明确的目标 URL**、授权依据（ownership/授权范围）、**in-scope host allow-list（`scope` 参数）**、scope 外的主机和停止条件；scope 必须包含目标 host，且只允许精确 hostname 或 `*.example.com` 这类通配项（不含 scheme/port/path）；不支持 IPv6 字面量（如 `[::1]`，会被拒绝）。
 
 **绝对不要使用 Ward：**
 
@@ -42,9 +42,9 @@ Phase 2 起 Ward 包含独立的纯规则层（`src/rules/`）：collection 工�
 3. **读描述再调用**：每个工具都有 `description`（用途 + 何时使用）、`returns`（返回字段）、`inputSchema`（参数 JSON Schema draft 2020-12 + 默认值）和 `limitations`（静态限制）。调用前必须读完这三项；不要猜测参数或返回结构。
 4. **外部工具**：Phase 2 已实现的工具（`generic_strings_extract`、`website_audit`、`website_tls_audit`）都不需要外部 executable，也不需要额外 npm 依赖（website 工具用 Node 内建网络能力）。未来 adapter 若依赖外部 executable，缺失时 Ward 会返回 `MISSING_EXTERNAL_TOOL`（带 `installHint`），**绝不伪造结果**，应告知用户安装什么。
 5. **网络边界（仅 website 工具）**：
-   - `scope` 是**必填**的授权 host allow-list（1..32 项，精确 hostname 或 `*.example.com` 通配，不含 scheme/port/path）；目标 host 必须在 scope 内，缺失/非法 → `INVALID_ARGUMENT`（exit 2）；目标 host 在 scope 外 → 在任何请求发出前以 `TARGET_REJECTED`（exit 3）拒绝。
-   - 只发只读 `GET`（website tools 只做 GET/TLS 握手探测）；重定向手动跟随、最多 5 跳且只在 scope 内；`website_audit` 的 TLS 证书校验保持开启，`website_tls_audit` 仅为读取证书与信任事实使用 `rejectUnauthorized=false`（记录 `authorized`/`hostnameValid`，不发送应用数据、不做漏洞利用）。
-   - `website_audit` 只探测固定的 curated 暴露路径（`/.git/HEAD`、`/.env`、`/backup.zip`、`/server-status`、`/robots.txt`），不跟随 probe 重定向；响应正文捕获上限 16 KiB；不记录 cookie 值/Authorization；不做 payload/exploitation/auth crawl/fuzzing/CVE matching/port scanning/subdomain enumeration。
+   - `scope` 是**必填**的授权 host allow-list（1..32 项，精确 hostname 或 `*.example.com` 通配，不含 scheme/port/path）；不支持 IPv6 字面量（`[::1]` 既不符合 scope pattern → `INVALID_ARGUMENT`，IPv6 字面量目标也会 fail-closed → `TARGET_REJECTED`）；目标 host 必须在 scope 内，缺失/非法 → `INVALID_ARGUMENT`（exit 2）；目标 host 在 scope 外 → 在任何请求发出前以 `TARGET_REJECTED`（exit 3）拒绝。
+   - 只发只读 `GET`（website tools 只做 GET/TLS 握手探测）；重定向手动跟随、最多 5 跳且只在 scope 内；**Location 含内嵌凭据（userinfo/username/password）的重定向绝不跟随**（不会发送，也不会产生 `Authorization` 头），并写入脱敏后的 blocked-redirect limitation；所有写入结果的 URL/Location 都移除 userinfo。`website_audit` 的 TLS 证书校验保持开启，`website_tls_audit` 仅为读取证书与信任事实使用 `rejectUnauthorized=false`（记录 `authorized`/`hostnameValid`，不发送应用数据、不做漏洞利用）。
+   - `website_audit` 只探测固定的 curated 暴露路径（`/.git/HEAD`、`/.env`、`/backup.zip`、`/server-status`、`/robots.txt`），不跟随 probe 重定向；响应正文捕获上限 16 KiB；仅当根响应 `directoryListing: true`（正文含 `Index of /`）时，root evidence snippet 才包含最多 200 字符的归一化正文摘录，probe 正文（`.env`/`.git`/backup）绝不进入 snippet；不记录 cookie 值/Authorization；不做 payload/exploitation/auth crawl/fuzzing/CVE matching/port scanning/subdomain enumeration。
    - 限速/限流默认值：`rateLimitPerSecond: 2`（1..10）、`maxRequests: 100`（website_audit，1..100，含根请求+重定向+probe）、`timeoutMs: 10000`（100..30000）。
    - 本地文件工具（`generic_strings_extract`）始终不联网；只有显式传入 scope 的 website 工具会发起网络请求。
 6. **路线图**：Phase 2 Option A 已实现 `website` adapter + `website` rule pack；Phase 3（Web frontend + Electron）、server-config baseline 及 mobile/native 等 adapter 尚未实现（见 `references/workflows.md` §D）。不要把计划中的工具/参数当成可用。
@@ -73,7 +73,7 @@ Phase 2 起 Ward 包含独立的纯规则层（`src/rules/`）：collection 工�
 - 选择**侵入性最小**且参数能满足目标的工具；确认所需外部工具是否可用（Phase 2 内置工具无外部依赖）。
 - 本地 strings 工具：对 `generic_strings_extract`，默认参数为 `minLength: 4`、`encoding: "ascii"`、`offset: 0`、`maxResults: 500`、`limit` 省略（扫描到文件末尾）；`pattern` 为 JavaScript 正则（无 flags），只返回匹配的候选字符串；`encoding: "utf16le"` 时 `offset` 必须为偶数（否则 `INVALID_ARGUMENT`）。
 - `website_audit`（HTTP baseline，args 全在 `inputSchema`；`target`/`kind` 是 CLI/MCP wrapper 参数，不属于工具 args）：
-  - `scope`（**必填** `string[]`，1..32）：授权 host allow-list；精确 hostname 或 `*.example.com` 通配（不含 scheme/port/path）；必须包含目标 host；对 scope 外 host 的请求/重定向绝不发送。
+  - `scope`（**必填** `string[]`，1..32）：授权 host allow-list；精确 hostname 或 `*.example.com` 通配（不含 scheme/port/path）；必须包含目标 host；对 scope 外 host 的请求/重定向绝不发送；不支持 IPv6 字面量（如 `[::1]`）。
   - `rules`（可选）：省略或 `"default"` 运行默认 `website` rule pack；`"none"` 只返回 observations（不产出结论）；pack id（`"website"`）、rule id（如 `"web.headers.missing-hsts"`）或 pack/rule id 数组可选择特定规则；未知选择 → `INVALID_ARGUMENT`，`hint` 列出可用 ids。
   - `timeoutMs` 可选整数 100..30000（默认 10000）；`rateLimitPerSecond` 可选 1..10（默认 2）；`maxRequests` 可选整数 1..100（默认 100，含根请求 + 重定向跳数 + 暴露 probe）。
 - `website_tls_audit`（TLS baseline，仅 `https://`）：
@@ -114,12 +114,12 @@ MCP `tools/call` 参数示例（`target` 必填，`kind` 可选，其余为工�
 - 记录：工具名、参数（含 `scope`/`rules`）、`meta.timestamp`、`meta.target`（`path`/`kind`/`adapter`，file target 的 `sizeBytes`/`sha256`）、`meta.wardVersion`。
 - **本地 `generic_strings_extract`**：`data = { scannedBytes, returned, truncated, encoding, minLength }`；`scannedBytes` 是**本次请求范围（`offset..offset+limit`）内**扫描的字节数，**不是**绝对文件位置；`truncated: true` 表示达到 `maxResults` 提前停止，`limitations` 会给出 "additional matching strings may exist after byte offset 0x..."，其中的 `0x...` 是**绝对文件字节偏移**。后续跟进用 `offset`（设为该绝对偏移 + 1）和/或提高 `maxResults`、加 `pattern` 收窄；**不要假设已扫描全文件**。每条 finding 的 `data`（如 `{ value, offset, length, encoding }`）与 `evidence[0]`（`kind: "string"`、`source`、`offset`、`length`、`snippet`、`note`）互相印证。
 - **`website_audit`**：findings 顺序为 observations 在前、rule conclusions 在后：
-  - 根响应 observation `website_audit:obs:http-root`：`kind: "http.response"`，`evidence` 为 `http`；`data` 含 `url` / `finalUrl` / `status` / `isHttps` / `headerNames` / `headers` / `cors` / `redirectChain` / `directoryListing` / `bodyBytesRead` / `bodyTruncated`。
+  - 根响应 observation `website_audit:obs:http-root`：`kind: "http.response"`，`evidence` 为 `http`；`data` 含 `url` / `finalUrl` / `status` / `isHttps` / `headerNames` / `headers` / `cors` / `redirectChain` / `directoryListing` / `bodyBytesRead` / `bodyTruncated`。`redirectChain` 的 `url`/`location` 已脱敏（不含 userinfo）；root evidence `snippet` 为 status + 选中 headers，仅当 `directoryListing: true` 时追加 `body: ` 与最多 200 字符的正文摘录。
   - 每个 cookie 一条 observation `website_audit:obs:cookie-<n>`：`kind: "http.cookie"`，`data` 含 `url` / `name` / `secure` / `httpOnly` / `sameSite`；cookie value 在 snippet 中被 redact。
   - 每个暴露 probe 一条 observation `website_audit:obs:probe-<i>`：`kind: "http.probe"`，`data` 含 `url` / `path` / `status` / `contentType` / `indicators`（`gitHead`、`envFile`、`backupFile`、`serverStatus`）；`.env`/`.git` 正文绝不记录。
   - 默认规则结论 `website_audit:rule:<ruleId>`（同一规则多次匹配追加 `:2`、`:3`...）：`findingType: "conclusion"`，带 `rule: { id, pack: "website", version: "1.0.0" }`、`severity`、`cwe`、`confidence`、`verification`、`references`（即 backing observation id）、从 observation 复制的 `evidence`、`remediation: { summary, steps, links }`、`limitations`。
   - `data` 含 `requestedUrl` / `finalUrl` / `method` / `requestsMade` / `maxRequests` / `rateLimitPerSecond` / `timeoutMs` / `scope` / `probesPlanned` / `probesAttempted` / `probesSkipped` / `truncated` / `rulePacks` / `rulesEvaluated` / `rulesMatched`；`summary` 统计 observations/conclusions；run `limitations` 说明被阻止的 redirect / request cap。
-- **`website_tls_audit`**：主握手 observation `website_tls_audit:obs:handshake`（`kind: "tls.handshake"`，`evidence` 为 `tls`，`source` 为 `host:port`；`data` 含 `host` / `port` / `protocol` / `cipher` / `authorized` / `authorizationError` / `hostnameValid` / `hostnameError` / `certificate { subject, issuer, san, validFrom, validTo, fingerprintSha256 }`），加上两个 legacy probe observation `website_tls_audit:obs:legacy-tlsv1` 与 `website_tls_audit:obs:legacy-tlsv1_1`（`kind: "tls.protocol-probe"`，`data` 含 `host` / `port` / `protocol` / `supported` / `error`）。Rule conclusions id 为 `website_tls_audit:rule:<ruleId>`；`data` 含 `host` / `port` / `protocol` / `cipher` / `authorized` / `hostnameValid` / `legacyProbes` / `requestsMade` / `rateLimitPerSecond` / `timeoutMs` / `scope` / `rulePacks` / `rulesEvaluated` / `rulesMatched`。
+- **`website_tls_audit`**：主握手 observation `website_tls_audit:obs:handshake`（`kind: "tls.handshake"`，`evidence` 为 `tls`，`source` 为 `host:port`；`data` 含 `host` / `port` / `protocol` / `cipher` / `authorized` / `authorizationError` / `hostnameValid` / `hostnameError` / `certificate { subject, issuer, san, validFrom, validTo, fingerprintSha256 }`；证书字段有上限：subject/issuer 截断到 512 字符、每个 SAN 条目 255 字符、最多保留 64 个 SAN 条目，截断值以 `...` 结尾并在 run `limitations` 标注），加上两个 legacy probe observation `website_tls_audit:obs:legacy-tlsv1` 与 `website_tls_audit:obs:legacy-tlsv1_1`（`kind: "tls.protocol-probe"`，`data` 含 `host` / `port` / `protocol` / `supported` / `error`）。Rule conclusions id 为 `website_tls_audit:rule:<ruleId>`；`data` 含 `host` / `port` / `protocol` / `cipher` / `authorized` / `hostnameValid` / `legacyProbes` / `requestsMade` / `rateLimitPerSecond` / `timeoutMs` / `scope` / `rulePacks` / `rulesEvaluated` / `rulesMatched`。
   - Legacy probe 失败/不支持可能取决于本地 Node/OpenSSL 策略，**不证明**服务器拒绝该协议；引用时保留 observation 的 `error` 并在报告中说明该局限。
 - **只看原始观测时**可传 `"rules": "none"` 重新运行（返回 observations only，`rulePacks: []`、`rulesEvaluated: 0`、`rulesMatched: 0`）；默认规则结论则在同一 result 中与 observations 一起返回。
 
@@ -157,13 +157,13 @@ MCP `tools/call` 参数示例（`target` 必填，`kind` 可选，其余为工�
 
 - 每次报告都必须列出：result 级 `limitations`、每个 finding 的 `limitations`、以及**未测试的内容**；不要宣称"已穷尽/全部覆盖"。
 - 本地 strings：明确说明输出是否被截断（`truncated`）、编码覆盖缺口（`generic_strings_extract` 只识别 ASCII 0x20–0x7E 与 UTF-16LE ASCII，不解析 UTF-8 多字节）、以及没有 semantic/cross-reference/disassembly 分析。
-- Website：明确说明这是配置/暴露面的**时点快照式基线检查**，不是渗透测试或漏洞利用证明；只做了 GET/TLS 只读探测与固定 curated 路径（无 fuzzing/wordlist/auth crawl/CVE matching/port scan/subdomain enum）；响应/snippet 捕获有上限（16 KiB）；CDN/反向代理可能改变 headers；TLS legacy probe 受本地 Node/OpenSSL 策略影响；限速/请求上限可能导致 probe 被跳过（`probesSkipped`/`truncated`）或 redirect 被阻止；动态行为、登录后 cookie/session 行为不在范围内。
+- Website：明确说明这是配置/暴露面的**时点快照式基线检查**，不是渗透测试或漏洞利用证明；只做了 GET/TLS 只读探测与固定 curated 路径（无 fuzzing/wordlist/auth crawl/CVE matching/port scan/subdomain enum）；响应/snippet 捕获有上限（16 KiB；目录列表根 body 摘录最多 200 字符；TLS 证书 subject/issuer 512 字符、SAN 条目 255 字符且最多 64 条）；CDN/反向代理可能改变 headers；TLS legacy probe 受本地 Node/OpenSSL 策略影响；限速/请求上限可能导致 probe 被跳过（`probesSkipped`/`truncated`）或 redirect 被阻止（scope 外、非 http(s)、含凭据的 Location 等）；scope 仅支持 hostname/`*.domain` 通配，不支持 IPv6 字面量；动态行为、登录后 cookie/session 行为不在范围内。
 - 若使用外部工具缺失或从未运行，也要写明。
 
 ## 4. 证据引用规则
 
 1. **每个 conclusion 必须引用 observation（或 rule）finding id + evidence**：`references` 填被引用 finding 的 `id`（本地 strings 如 `"generic_strings_extract:1"`，website observation 如 `"website_audit:obs:http-root"` / `"website_tls_audit:obs:handshake"`，规则结论如 `"website_audit:rule:web.headers.missing-hsts"`），`evidence` 给出 `source` 与对应字段。**不允许无引用的结论**。Rule conclusions 的 `references` 指向**同一 result** 内的 observation ids，evidence 从这些 observation 复制；agent conclusions 可跨 result 引用。
-2. **精确引用证据字段**：本地 strings 的 `offset` 是字节偏移（十进制），`length` 是字节长度；`snippet` 是原文截断（`generic_strings_extract` 取前 200 字符，超出追加 `...`）。Website 的 `http` evidence 以 URL 为 `source`，`tls` evidence 以 `host:port` 为 `source`，使用 bounded `snippet` 与结构化 `extra`；`offset`/`length`/`location` 不适用于 `http`/`tls`。引用时保留 Ward 原始数值与内容，不要改写或四舍五入；cookie 值、`.env`/`.git` 正文不记录。
+2. **精确引用证据字段**：本地 strings 的 `offset` 是字节偏移（十进制），`length` 是字节长度；`snippet` 是原文截断（`generic_strings_extract` 取前 200 字符，超出追加 `...`）。Website 的 `http` evidence 以 URL 为 `source`，`tls` evidence 以 `host:port` 为 `source`，使用 bounded `snippet` 与结构化 `extra`；`offset`/`length`/`location` 不适用于 `http`/`tls`。引用时保留 Ward 原始数值与内容，不要改写或四舍五入；cookie 值、`.env`/`.git` 正文不记录；URL/Location 中的 userinfo 凭据永不出现（重定向带凭据会被阻止并脱敏）；目录列表正文摘录有界（≤200 字符）。
 3. **observation 与 conclusion 不得混写**：一个 finding 要么是事实，要么是判断；不要把判断塞进 `findingType: "observation"`，也不要把原始字符串/响应头直接标为 "vulnerability"。
 4. **Rule vs Agent conclusion**：`rule: { id, pack, version }` 只出现在 rule-scan 工具产出的 rule-backed conclusion 上（并且必须同时带 `cwe`、`severity`、`confidence`、`verification`、`references`、`remediation`）；agent/analyst 写的 conclusion **必须省略 `rule`**，不得伪造 rule 元数据；`severity`/`remediation` 对 agent conclusion 可选。
 5. **confidence guide**：

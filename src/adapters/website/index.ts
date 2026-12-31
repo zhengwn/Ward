@@ -16,7 +16,7 @@ const SCOPE_PATTERN =
   '^(\\*\\.)?[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$';
 
 const SCOPE_DESCRIPTION =
-  'Authorized host allow-list: exact hostnames or *.example.com subdomain wildcards (no scheme, port, path or whitespace). The target host must be included; requests and redirects to hosts outside this list are never sent.';
+  'Authorized host allow-list: exact hostnames or *.example.com subdomain wildcards (no scheme, port, path or whitespace). The target host must be included; requests and redirects to hosts outside this list are never sent. IPv6 literals (e.g. [::1]) are not supported and are rejected.';
 
 const AUDIT_RULES_DESCRIPTION =
   'Rule selection: omit or "default" runs the default website rule pack; "none" returns observations only; a pack id (e.g. "website"), a rule id (e.g. "web.headers.missing-hsts"), or an array of pack/rule ids selects specific rules.';
@@ -57,7 +57,10 @@ const websiteAuditLimitations = [
   'Exposure checks use the fixed 5-path curated list (/.git/HEAD, /.env, /backup.zip, /server-status, /robots.txt) only; no wordlists or path discovery are performed.',
   'No CVE or software version matching is performed; raw server/product tokens are recorded only as observations.',
   'Response bodies are captured up to 16 KiB and evidence snippets are bounded; truncated bodies may hide additional content.',
+  'Directory-listing responses include up to 200 characters of the normalized body in the root evidence snippet (bounded; exposure-probe bodies such as .env, .git and backup files are never included).',
   'Cookie values and Authorization headers are never recorded or sent; Set-Cookie evidence is redacted to attribute names.',
+  'Redirects whose Location URL contains embedded credentials (userinfo) are never followed and are reported with the userinfo removed; all URLs and Location values written to results are sanitized.',
+  'Scope entries must be hostnames (exact or *.domain wildcards); IPv6 literals such as [::1] are not supported and are rejected before any request.',
   'Results are a point-in-time snapshot; CDN, WAF, load-balancer or middlebox behavior may differ between requests.',
   'TLS certificate verification stays enabled during website_audit; use website_tls_audit to inspect certificate trust, validity or protocol details.',
   'Rate limiting and the request cap apply (defaults: 2 requests/second, 100 requests); planned redirects or probes may be skipped when the cap is reached.',
@@ -69,6 +72,8 @@ const websiteTlsAuditLimitations = [
   LEGACY_PROBE_CAVEAT,
   'No cipher enumeration, brute force or vulnerability exploitation is performed.',
   'A mandatory scope allow-list is required; hosts outside scope are rejected before any socket connection.',
+  'Scope entries must be hostnames (exact or *.domain wildcards); IPv6 literals such as [::1] are not supported and are rejected before any connection.',
+  'Certificate subject and issuer strings are truncated to 512 characters, each SAN entry to 255 characters and at most 64 SAN entries are retained; truncated values end with "...".',
 ];
 
 export const websiteAuditTool: ToolDescriptor = {
@@ -76,7 +81,7 @@ export const websiteAuditTool: ToolDescriptor = {
   description:
     'Read-only, scope-enforced HTTP security baseline for an authorized website URL: records the root GET response (selected security headers, CORS probe reflection, in-scope redirect chain, directory-listing indicator), Set-Cookie attributes (values redacted) and a fixed curated exposure-probe list as observation findings, then appends optional rule-backed conclusions from the website rule layer. Use it when you are authorized to audit a specific host and want HTTP posture facts; use website_tls_audit for certificate and TLS protocol inspection. Never performs exploitation, brute force, fuzzing or authenticated crawling.',
   returns:
-    'findings: website_audit:obs:http-root (kind http.response; data = { url, finalUrl, method, status, isHttps, headerNames, headers (selected lowercase keys or null), cors { allowOrigin, allowCredentials, probeOrigin, reflected }, redirectChain [{ url, status, location }], directoryListing, bodyBytesRead, bodyTruncated }); website_audit:obs:cookie-<n> (kind http.cookie; data = { url, name, secure, httpOnly, sameSite }); website_audit:obs:probe-<i> for the fixed paths /.git/HEAD, /.env, /backup.zip, /server-status, /robots.txt (kind http.probe; data = { url, path, status, contentType, indicators { gitHead, envFile, backupFile, serverStatus } }); plus rule-backed conclusion findings selected by rules. Evidence kind is http with bounded snippets and redacted values. output.data = { requestedUrl, finalUrl, method, requestsMade, maxRequests, rateLimitPerSecond, timeoutMs, scope, probesPlanned, probesAttempted, probesSkipped, truncated, rulePacks, rulesEvaluated, rulesMatched }; output.summary = deterministic status, cookie, probe, observation and conclusion counts.',
+    'findings: website_audit:obs:http-root (kind http.response; data = { url, finalUrl, method, status, isHttps, headerNames, headers (selected lowercase keys or null), cors { allowOrigin, allowCredentials, probeOrigin, reflected }, redirectChain [{ url, status, location }] (all URLs/locations sanitized: embedded userinfo is never recorded; credential-bearing redirects are blocked, not followed), directoryListing, bodyBytesRead, bodyTruncated }); website_audit:obs:cookie-<n> (kind http.cookie; data = { url, name, secure, httpOnly, sameSite }); website_audit:obs:probe-<i> for the fixed paths /.git/HEAD, /.env, /backup.zip, /server-status, /robots.txt (kind http.probe; data = { url, path, status, contentType, indicators { gitHead, envFile, backupFile, serverStatus } }); plus rule-backed conclusion findings selected by rules. Root evidence snippet contains status, selected headers and, only when directoryListing is true, up to 200 characters of the normalized root body; other evidence kind is http with bounded snippets and redacted values. output.data = { requestedUrl, finalUrl, method, requestsMade, maxRequests, rateLimitPerSecond, timeoutMs, scope, probesPlanned, probesAttempted, probesSkipped, truncated, rulePacks, rulesEvaluated, rulesMatched }; output.summary = deterministic status, cookie, probe, observation and conclusion counts.',
   readOnly: true,
   limitations: websiteAuditLimitations,
   inputSchema: {
@@ -117,7 +122,7 @@ export const websiteTlsAuditTool: ToolDescriptor = {
   description:
     'Read-only, scope-enforced TLS baseline for an authorized https:// website URL: performs one TLS handshake to record the negotiated protocol, cipher and certificate details (subject, issuer, SAN, validity, SHA-256 fingerprint, trust and hostname checks) plus bounded TLSv1 and TLSv1.1 legacy-protocol probes as observation findings, then appends optional rule-backed conclusions from the website rule layer. Use it to assess certificate trust, hostname matching or legacy TLS support; use website_audit for HTTP headers, cookies and exposure checks.',
   returns:
-    'findings: website_tls_audit:obs:handshake (kind tls.handshake; data = { host, port, protocol, cipher, authorized, authorizationError, hostnameValid, hostnameError, certificate { subject, issuer, san, validFrom, validTo, fingerprintSha256 } | null }); website_tls_audit:obs:legacy-tlsv1 and website_tls_audit:obs:legacy-tlsv1_1 (kind tls.protocol-probe; data = { host, port, protocol, supported, error }); plus rule-backed conclusion findings selected by rules. Evidence kind is tls with source "host:port" and bounded summaries. output.data = { host, port, protocol, cipher, authorized, hostnameValid, legacyProbes [{ protocol, supported }], requestsMade, rateLimitPerSecond, timeoutMs, scope, rulePacks, rulesEvaluated, rulesMatched }; output.summary = deterministic protocol, cipher, trust, hostname and finding counts.',
+    'findings: website_tls_audit:obs:handshake (kind tls.handshake; data = { host, port, protocol, cipher, authorized, authorizationError, hostnameValid, hostnameError, certificate { subject, issuer, san, validFrom, validTo, fingerprintSha256 } | null } (subject/issuer bounded to 512 characters, each SAN entry to 255 characters and at most 64 SAN entries retained)); website_tls_audit:obs:legacy-tlsv1 and website_tls_audit:obs:legacy-tlsv1_1 (kind tls.protocol-probe; data = { host, port, protocol, supported, error }); plus rule-backed conclusion findings selected by rules. Evidence kind is tls with source "host:port" and bounded summaries. output.data = { host, port, protocol, cipher, authorized, hostnameValid, legacyProbes [{ protocol, supported }], requestsMade, rateLimitPerSecond, timeoutMs, scope, rulePacks, rulesEvaluated, rulesMatched }; output.summary = deterministic protocol, cipher, trust, hostname and finding counts.',
   readOnly: true,
   limitations: websiteTlsAuditLimitations,
   inputSchema: {

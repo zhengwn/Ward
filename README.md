@@ -155,7 +155,7 @@ Always point `args` at the **absolute** path of `dist/mcp/server.js` (run `npm r
   - `target` (string, **required**): path (file or directory) or URL of the target to analyze depending on the kind;
   - `kind` (string, optional): target kind override (otherwise auto-detected);
   - the tool's `additionalProperties` setting is preserved (for `generic_strings_extract` it is `false`, so unknown arguments are rejected);
-- **annotations**: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`.
+- **annotations**: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`; `openWorldHint` is `true` for the network-using website tools (`website_audit`, `website_tls_audit`) and `false` for local-only tools such as `generic_strings_extract`.
 
 `tools/call` arguments are `{ target, kind?, ...toolArgs }`. Example:
 

@@ -27,6 +27,53 @@ export function normalizeWhitespace(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
 }
 
+/** True when a URL carries embedded userinfo (username or password). */
+export function hasUrlCredentials(url: URL): boolean {
+  return url.username.length > 0 || url.password.length > 0;
+}
+
+function stripUserinfoFromText(value: string): string {
+  return value.replace(/(\/\/)[^/?#@\s]*@/g, '$1').replace(/\b[^\s/:@]+:[^\s/@]+@/g, '');
+}
+
+/**
+ * Render a URL (or URL-like string) for output with embedded userinfo removed.
+ * Scheme, host, port, path and query are preserved; unparseable strings fall
+ * back to text redaction so raw credentials never reach results or limitations.
+ */
+export function sanitizeUrlForOutput(value: string | URL): string {
+  const text = typeof value === 'string' ? value : value.toString();
+  let parsed: URL;
+  try {
+    parsed = value instanceof URL ? new URL(value.toString()) : new URL(value);
+  } catch {
+    return stripUserinfoFromText(text);
+  }
+  if (hasUrlCredentials(parsed)) {
+    parsed.username = '';
+    parsed.password = '';
+  }
+  return parsed.toString();
+}
+
+/**
+ * Sanitize a raw Location header for output. Relative locations without
+ * userinfo are preserved as-is; credential-bearing locations are resolved and
+ * rendered with userinfo removed.
+ */
+export function sanitizeLocationForOutput(location: string, base: URL): string {
+  let resolved: URL;
+  try {
+    resolved = new URL(location, base);
+  } catch {
+    return stripUserinfoFromText(location);
+  }
+  if (!hasUrlCredentials(resolved)) return location;
+  resolved.username = '';
+  resolved.password = '';
+  return resolved.toString();
+}
+
 /**
  * Sequential rate limiter enforcing a minimum spacing between request start
  * times. The first acquire() returns immediately.

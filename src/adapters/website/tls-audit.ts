@@ -27,6 +27,12 @@ import { assertHostInScope } from './scope.js';
 const HANDSHAKE_OBSERVATION_ID = 'website_tls_audit:obs:handshake';
 const MAX_SNIPPET_LENGTH = 1024;
 const MAX_EVIDENCE_ERROR_LENGTH = 300;
+/** Maximum length of a formatted certificate subject/issuer DN. */
+export const MAX_DN_LENGTH = 512;
+/** Maximum length of one subjectAltName entry. */
+export const MAX_SAN_ENTRY_LENGTH = 255;
+/** Maximum number of subjectAltName entries retained. */
+export const MAX_SAN_ENTRIES = 64;
 
 const LEGACY_PROTOCOLS = [
   { protocol: 'TLSv1', idSuffix: 'legacy-tlsv1' },
@@ -52,9 +58,11 @@ type HandshakeSnapshot = {
   hostnameValid: boolean;
   hostnameError: string | null;
   certificate: CertificateSnapshot | null;
+  certificateTruncated: boolean;
 };
 
-function formatDn(value: unknown): string {
+/** Build an unbounded DN string from a certificate subject/issuer record. */
+function formatDnRaw(value: unknown): string {
   if (typeof value !== 'object' || value === null) return '(unknown)';
   const record = value as Record<string, unknown>;
   const entries: string[] = [];
@@ -73,12 +81,37 @@ function formatDn(value: unknown): string {
   return entries.length > 0 ? entries.join(', ') : '(unknown)';
 }
 
-function parseSubjectAltNames(value: string | undefined): string[] {
-  if (value === undefined || value.trim().length === 0) return [];
-  return value
+/** Format a certificate DN bounded to MAX_DN_LENGTH characters. */
+export function formatDn(value: unknown): string {
+  return boundText(formatDnRaw(value), MAX_DN_LENGTH);
+}
+
+export interface SubjectAltNameSummary {
+  entries: string[];
+  truncated: boolean;
+}
+
+/**
+ * Parse and bound a subjectAltName string: each entry is capped at
+ * MAX_SAN_ENTRY_LENGTH characters and at most MAX_SAN_ENTRIES entries are
+ * retained. Truncated values end with an ellipsis.
+ */
+export function parseSubjectAltNames(value: string | undefined): SubjectAltNameSummary {
+  if (value === undefined || value.trim().length === 0) {
+    return { entries: [], truncated: false };
+  }
+  const rawEntries = value
     .split(',')
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
+  const retained = rawEntries.slice(0, MAX_SAN_ENTRIES);
+  const truncated =
+    rawEntries.length > MAX_SAN_ENTRIES ||
+    retained.some((entry) => entry.length > MAX_SAN_ENTRY_LENGTH);
+  return {
+    entries: retained.map((entry) => boundText(entry, MAX_SAN_ENTRY_LENGTH)),
+    truncated,
+  };
 }
 
 function toIsoTimestamp(value: string | undefined): string {
@@ -91,7 +124,9 @@ function normalizeFingerprint(value: string | undefined): string {
   return (value ?? '').replace(/:/g, '').toLowerCase();
 }
 
-function extractCertificate(cert: tls.PeerCertificate): CertificateSnapshot | null {
+function extractCertificate(
+  cert: tls.PeerCertificate,
+): { certificate: CertificateSnapshot; truncated: boolean } | null {
   const record = cert as unknown as Record<string, unknown>;
   if (record === null || typeof record !== 'object' || Object.keys(record).length === 0) {
     return null;
@@ -105,13 +140,22 @@ function extractCertificate(cert: tls.PeerCertificate): CertificateSnapshot | nu
   ) {
     return null;
   }
+  const rawSubject = formatDnRaw(cert.subject);
+  const rawIssuer = formatDnRaw(cert.issuer);
+  const subject = boundText(rawSubject, MAX_DN_LENGTH);
+  const issuer = boundText(rawIssuer, MAX_DN_LENGTH);
+  const san = parseSubjectAltNames(cert.subjectaltname);
+  const truncated = subject !== rawSubject || issuer !== rawIssuer || san.truncated;
   return {
-    subject: formatDn(cert.subject),
-    issuer: formatDn(cert.issuer),
-    san: parseSubjectAltNames(cert.subjectaltname),
-    validFrom: toIsoTimestamp(cert.valid_from),
-    validTo: toIsoTimestamp(cert.valid_to),
-    fingerprintSha256: fingerprint,
+    certificate: {
+      subject,
+      issuer,
+      san: san.entries,
+      validFrom: toIsoTimestamp(cert.valid_from),
+      validTo: toIsoTimestamp(cert.valid_to),
+      fingerprintSha256: fingerprint,
+    },
+    truncated,
   };
 }
 
@@ -173,7 +217,9 @@ function performHandshake(
             ? String(rawAuthorizationError)
             : null;
         const cert = socket?.getPeerCertificate(true) as tls.PeerCertificate | undefined;
-        const certificate = cert === undefined ? null : extractCertificate(cert);
+        const extracted = cert === undefined ? null : extractCertificate(cert);
+        const certificate = extracted?.certificate ?? null;
+        const certificateTruncated = extracted?.truncated ?? false;
         let hostnameValid = false;
         let hostnameError: string | null = null;
         if (cert !== undefined) {
@@ -199,6 +245,7 @@ function performHandshake(
           hostnameValid,
           hostnameError,
           certificate,
+          certificateTruncated,
         };
         if (settled) return;
         settled = true;
@@ -498,9 +545,16 @@ export async function executeWebsiteTlsAudit(context: ToolContext): Promise<Tool
     rulesMatched: engine.rulesMatched,
   };
 
+  const runLimitations = [LEGACY_PROBE_CAVEAT];
+  if (snapshot.certificateTruncated) {
+    runLimitations.push(
+      `Certificate details were truncated for output: subject/issuer are limited to ${MAX_DN_LENGTH} characters, each SAN entry to ${MAX_SAN_ENTRY_LENGTH} characters and at most ${MAX_SAN_ENTRIES} SAN entries are retained (truncated values end with "...").`,
+    );
+  }
+
   return {
     findings,
-    limitations: [LEGACY_PROBE_CAVEAT],
+    limitations: runLimitations,
     summary,
     data,
   };
