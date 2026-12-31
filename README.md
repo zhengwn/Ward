@@ -1,5 +1,7 @@
 # Ward
 
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
 **Ward — a security analysis toolkit for coding agents (MCP server + CLI).**
 
 Ward is "REA for security": an extensible, evidence-first analysis toolkit for authorized security research, teaching, interoperability work, CTF challenges and debugging software you own. It gives coding agents and humans the same tools through two entry points — an MCP stdio server and a `ward` CLI — backed by one core runner and one verifiable result contract.
@@ -18,7 +20,7 @@ Ward is organized in three layers:
 
 Ward **does not support or endorse** bypassing DRM, license or authorization checks, anti-cheat systems, or gaining unauthorized access to systems or data. Do not use it for those purposes. **You must ensure you have authorization** for every target you analyze; if authorization is unclear, stop and ask the target owner. Ward's Phase 1 tools are read-only and never modify the target.
 
-Ward is released under the [MIT License](LICENSE).
+Ward is source-available under the [MIT + No Capture License (MITNC-1.1)](LICENSE) © 2026 zhengwn. It is **not OSI open source** (GitHub classifies it as "Other"); the canonical license text is [the-shop/mitnc v1.1](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE).
 
 ## Status (Phase 1)
 
@@ -253,4 +255,6 @@ test/              vitest specs
 
 ## License
 
-[MIT](LICENSE) © 2026 zhengwn
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
+Ward is **source-available** under the [MIT + No Capture License (MITNC-1.1)](LICENSE) © 2026 zhengwn — **not OSI open source** (GitHub shows "Other"). The canonical text is [the-shop/mitnc v1.1](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE); the repository `LICENSE` is identical except for the copyright holder line.
