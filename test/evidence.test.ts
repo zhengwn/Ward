@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { WardError } from '../src/core/errors.js';
 import {
+  SEVERITIES,
   canonicalJson,
   deserializeResult,
   serializeResult,
@@ -302,5 +303,168 @@ describe('validateToolRunResult', () => {
   it('rejects non-object JSON in deserializeResult', () => {
     expect(() => deserializeResult('null')).toThrow(WardError);
     expect(() => deserializeResult('[]')).toThrow(WardError);
+  });
+});
+
+function makeRuleResult(): ToolRunResult {
+  const result = makeResult();
+  const finding = result.findings[0]!;
+  finding.id = 'example_tool:rule:web.headers.missing-hsts';
+  finding.findingType = 'conclusion';
+  finding.kind = 'web.header.missing';
+  finding.title = 'HSTS header is missing';
+  finding.confidence = 0.95;
+  finding.cwe = ['CWE-319'];
+  finding.tags = ['web', 'headers'];
+  finding.verification = { status: 'verified', method: 'GET response headers inspected.' };
+  finding.references = ['example_tool:1'];
+  finding.severity = 'medium';
+  finding.remediation = {
+    summary: 'Send Strict-Transport-Security on every HTTPS response.',
+    steps: ['Add Strict-Transport-Security to HTTPS responses.'],
+    links: ['https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security'],
+  };
+  finding.rule = { id: 'web.headers.missing-hsts', pack: 'website', version: '1.0.0' };
+  finding.evidence = [
+    {
+      kind: 'http',
+      source: 'https://example.com/',
+      snippet: 'HTTP/1.1 200 OK',
+      note: 'Root response headers.',
+      extra: { status: 200 },
+    },
+    {
+      kind: 'tls',
+      source: 'example.com:443',
+      snippet: 'TLSv1.3, cipher TLS_AES_256_GCM_SHA384',
+    },
+  ];
+  return result;
+}
+
+describe('validateToolRunResult Phase 2 extensions', () => {
+  it('exports the severity enum', () => {
+    expect(SEVERITIES).toEqual(['info', 'low', 'medium', 'high', 'critical']);
+  });
+
+  it('accepts a valid rule-backed conclusion with http and tls evidence and round-trips it', () => {
+    const result = makeRuleResult();
+    expect(validateToolRunResult(result)).toEqual(result);
+    const roundTrip = deserializeResult(serializeResult(result));
+    expect(roundTrip).toEqual(result);
+    expect(roundTrip.findings[0]!.rule).toEqual({
+      id: 'web.headers.missing-hsts',
+      pack: 'website',
+      version: '1.0.0',
+    });
+  });
+
+  it('accepts optional severity and remediation on observations and agent conclusions', () => {
+    const withExtras = makeResult();
+    withExtras.findings[0]!.severity = 'low';
+    withExtras.findings[0]!.remediation = { summary: 'Review the embedded value.' };
+    expect(validateToolRunResult(withExtras)).toEqual(withExtras);
+
+    const conclusion = makeResult();
+    const finding = conclusion.findings[0]!;
+    finding.findingType = 'conclusion';
+    finding.confidence = 0.7;
+    finding.references = ['example_tool:1'];
+    finding.severity = 'high';
+    finding.remediation = { summary: 'Rotate the credential.', steps: ['Revoke the old key.'] };
+    expect(validateToolRunResult(conclusion)).toEqual(conclusion);
+  });
+
+  it('rejects an invalid severity', () => {
+    const result = makeResult();
+    (result.findings[0] as unknown as Record<string, unknown>)['severity'] = 'urgent';
+    const error = expectResultInvalid(result);
+    expect(String(error.details?.['issues'])).toContain('severity');
+  });
+
+  it('validates remediation shape', () => {
+    const cases: Array<(remediation: Record<string, unknown>) => void> = [
+      (remediation) => {
+        delete remediation['summary'];
+      },
+      (remediation) => {
+        remediation['summary'] = '   ';
+      },
+      (remediation) => {
+        remediation['steps'] = [];
+      },
+      (remediation) => {
+        remediation['steps'] = ['ok', '   '];
+      },
+      (remediation) => {
+        remediation['links'] = [];
+      },
+      (remediation) => {
+        remediation['links'] = ['  '];
+      },
+      (remediation) => {
+        remediation['extra'] = true;
+      },
+    ];
+    for (const mutate of cases) {
+      const result = makeResult();
+      const remediation: Record<string, unknown> = { summary: 'Fix it.', steps: ['Do this.'] };
+      mutate(remediation);
+      (result.findings[0] as unknown as Record<string, unknown>)['remediation'] = remediation;
+      expectResultInvalid(result);
+    }
+  });
+
+  it('validates rule metadata shape', () => {
+    const goodRule = { id: 'web.headers.missing-hsts', pack: 'website', version: '1.0.0' };
+    for (const field of ['id', 'pack', 'version']) {
+      const result = makeRuleResult();
+      const rule = { ...goodRule } as Record<string, unknown>;
+      delete rule[field];
+      (result.findings[0] as unknown as Record<string, unknown>)['rule'] = rule;
+      const error = expectResultInvalid(result);
+      expect(String(error.details?.['issues'])).toContain('rule.' + field);
+    }
+    const withUnknown = makeRuleResult();
+    (withUnknown.findings[0] as unknown as Record<string, unknown>)['rule'] = {
+      ...goodRule,
+      extra: 'nope',
+    };
+    expect(String(expectResultInvalid(withUnknown).details?.['issues'])).toContain(
+      'rule.extra: unexpected property',
+    );
+    const blank = makeRuleResult();
+    (blank.findings[0] as unknown as Record<string, unknown>)['rule'] = { ...goodRule, id: '  ' };
+    expectResultInvalid(blank);
+  });
+
+  it('rejects rule metadata on an observation', () => {
+    const result = makeResult();
+    const finding = result.findings[0]!;
+    finding.rule = { id: 'web.headers.missing-hsts', pack: 'website', version: '1.0.0' };
+    const error = expectResultInvalid(result);
+    const issues = String(error.details?.['issues']);
+    expect(issues).toContain('rule conclusions require findingType "conclusion"');
+  });
+
+  it('rejects rule conclusions missing required semantic fields', () => {
+    for (const field of ['cwe', 'severity', 'remediation', 'verification'] as const) {
+      const result = makeRuleResult();
+      delete (result.findings[0] as unknown as Record<string, unknown>)[field];
+      const error = expectResultInvalid(result);
+      const issues = String(error.details?.['issues']);
+      expect(issues).toContain(field);
+      expect(issues).toContain('rule conclusions require');
+    }
+  });
+
+  it('rejects a rule conclusion without confidence or references', () => {
+    const noConfidence = makeRuleResult();
+    delete noConfidence.findings[0]!.confidence;
+    expect(String(expectResultInvalid(noConfidence).details?.['issues'])).toContain('confidence');
+
+    const noReferences = makeRuleResult();
+    delete noReferences.findings[0]!.references;
+    expect(String(expectResultInvalid(noReferences).details?.['issues'])).toContain('references');
   });
 });

@@ -449,3 +449,69 @@ describe('resolveForPath', () => {
     });
   });
 });
+
+describe('TargetKind source', () => {
+  it('accepts and preserves file, directory and url sources', () => {
+    const registry = createRegistry({
+      adapters: [
+        makeAdapter('web', {
+          targetKinds: [
+            { id: 'website', label: 'Website', description: 'Web target', source: 'url' },
+          ],
+        }),
+        makeAdapter('dir', {
+          targetKinds: [
+            { id: 'frontend', label: 'Frontend', description: 'Directory', source: 'directory' },
+          ],
+        }),
+        makeAdapter('explicit-file', {
+          targetKinds: [
+            { id: 'explicit-file-kind', label: 'File', description: 'File', source: 'file' },
+          ],
+        }),
+      ],
+    });
+    expect(registry.getTargetKind('website')?.kind).toEqual({
+      id: 'website',
+      label: 'Website',
+      description: 'Web target',
+      source: 'url',
+    });
+    expect(registry.getTargetKind('frontend')?.kind.source).toBe('directory');
+    expect(registry.getTargetKind('explicit-file-kind')?.kind.source).toBe('file');
+  });
+
+  it('omits source by default so existing catalog output is unchanged', () => {
+    const registry = createRegistry({ adapters: [makeAdapter('alpha')] });
+    const record = registry.listTargetKinds()[0]!;
+    expect('source' in record.kind).toBe(false);
+    expect(listTargets(registry)[0]!.kind).toEqual({
+      id: 'alpha-kind',
+      label: 'Kind alpha',
+      description: 'Kind for alpha',
+    });
+  });
+
+  it('rejects an invalid source with INVALID_ARGUMENT and leaves the registry unchanged', () => {
+    const registry = createRegistry();
+    const error = expectInvalid(() =>
+      registry.register(
+        makeAdapter('bad', {
+          targetKinds: [
+            {
+              id: 'bad-kind',
+              label: 'Bad',
+              description: 'Bad kind',
+              source: 'socket' as unknown as TargetKind['source'],
+            },
+          ],
+        }),
+      ),
+    );
+    expect(error.message).toContain('source');
+    expect(error.hint).toContain('file');
+    expect(error.hint).toContain('url');
+    expect(error.details?.['source']).toBe('socket');
+    expect(registry.listAdapters()).toHaveLength(0);
+  });
+});

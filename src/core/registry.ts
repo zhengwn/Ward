@@ -14,6 +14,7 @@ import type {
 } from './types.js';
 
 const ADAPTER_ID_PATTERN = /^[a-z0-9-]+$/;
+const TARGET_KIND_SOURCES = ['file', 'directory', 'url'] as const;
 const TARGET_KIND_PATTERN = /^[a-z0-9-]+$/;
 const TOOL_NAME_PATTERN = /^[a-z0-9_]+$/;
 
@@ -101,7 +102,7 @@ class Registry implements AdapterRegistry {
     if (!Array.isArray(targetKinds) || targetKinds.length === 0) {
       throw registryError(
         `Adapter "${id}" must declare at least one target kind`,
-        'Add at least one { id, label, description } entry to TargetAdapter.targetKinds.',
+        'Add at least one { id, label, description, source? } entry to TargetAdapter.targetKinds (source is optional: file, directory or url).',
         { adapter: id },
       );
     }
@@ -111,7 +112,7 @@ class Registry implements AdapterRegistry {
       if (!isRecord(kind)) {
         throw registryError(
           `Adapter "${id}" has a target kind that is not an object`,
-          'Each target kind must be { id, label, description } with id matching /^[a-z0-9-]+$/.',
+          'Each target kind must be { id, label, description, source? } with id matching /^[a-z0-9-]+$/ (source is optional: file, directory or url).',
           { adapter: id },
         );
       }
@@ -128,6 +129,17 @@ class Registry implements AdapterRegistry {
           `Target kind "${kindId}" must have a non-empty label and description`,
           'Provide TargetKind.label and TargetKind.description so listings are self-explanatory.',
           { adapter: id, kind: kindId },
+        );
+      }
+      const source = kind['source'];
+      if (
+        source !== undefined &&
+        (typeof source !== 'string' || !(TARGET_KIND_SOURCES as readonly string[]).includes(source))
+      ) {
+        throw registryError(
+          `Target kind "${kindId}" has an invalid source "${String(source)}"`,
+          'TargetKind.source must be "file", "directory" or "url" when provided; omit it for regular file targets.',
+          { adapter: id, kind: kindId, source: String(source) },
         );
       }
       if (seenKinds.has(kindId)) {
@@ -147,7 +159,12 @@ class Registry implements AdapterRegistry {
         );
       }
       pendingKinds.push({
-        kind: { id: kindId, label: kind['label'], description: kind['description'] },
+        kind: {
+          id: kindId,
+          label: kind['label'],
+          description: kind['description'],
+          ...(source !== undefined ? { source: source as 'file' | 'directory' | 'url' } : {}),
+        },
         adapter,
         tools: [],
         externalTools: [],
