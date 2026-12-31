@@ -132,6 +132,54 @@ const conclusionFinding: Finding = {
   },
 };
 
+const ruleConclusionFinding: Finding = {
+  id: 'example_tool:rule:web.headers.missing-hsts',
+  findingType: 'conclusion',
+  kind: 'web.header.missing',
+  title: 'Strict-Transport-Security header is missing',
+  summary: 'The HTTPS response does not send Strict-Transport-Security.',
+  data: { url: 'https://example.com/', header: 'strict-transport-security' },
+  evidence: [
+    {
+      kind: 'http',
+      source: 'https://example.com/',
+      snippet: 'HTTP/1.1 200 OK\ncontent-type: text/html',
+      note: 'Response headers for the root document.',
+      extra: { method: 'GET', status: 200 },
+    },
+    {
+      kind: 'tls',
+      source: 'example.com:443',
+      snippet: 'TLSv1.3, cipher TLS_AES_256_GCM_SHA384',
+      extra: { protocol: 'TLSv1.3' },
+    },
+  ],
+  limitations: ['Checked only on the fetched HTTPS root response.'],
+  confidence: 0.95,
+  cwe: ['CWE-319'],
+  tags: ['web', 'headers', 'tls'],
+  verification: {
+    status: 'verified',
+    method: 'GET https://example.com/ response headers inspected directly.',
+  },
+  references: ['example_tool:1'],
+  severity: 'medium',
+  remediation: {
+    summary: 'Send Strict-Transport-Security on every HTTPS response.',
+    steps: [
+      'Emit Strict-Transport-Security: max-age=31536000; includeSubDomains after verifying subdomains.',
+    ],
+    links: ['https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security'],
+  },
+  rule: { id: 'web.headers.missing-hsts', pack: 'website', version: '1.0.0' },
+  meta: {
+    target,
+    tool: 'example_tool',
+    adapter: 'example-adapter',
+    timestamp: FIXED_TIME,
+  },
+};
+
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
@@ -152,6 +200,24 @@ describe('schema/ward-result.schema.json and validateToolRunResult agreement', (
     expect(serializeResult(makeResult([conclusionFinding]))).toContain(
       '"findingType":"conclusion"',
     );
+  });
+
+  it('accepts valid rule-backed conclusions and http/tls evidence', () => {
+    const result = makeResult([observationFinding, clone(ruleConclusionFinding)]);
+    expect(schemaAccepts(result)).toBe(true);
+    expect(validatorAccepts(result)).toBe(true);
+    const serialized = serializeResult(result);
+    expect(serialized).toContain('"rule":{"id":"web.headers.missing-hsts"');
+    expect(serialized).toContain('"severity":"medium"');
+    expect(deserializeResult(serialized)).toEqual(result);
+  });
+
+  it('accepts optional severity and remediation on observations', () => {
+    const result = makeResult();
+    result.findings[0]!.severity = 'low';
+    result.findings[0]!.remediation = { summary: 'Inspect the value.', steps: ['Open in hex.'] };
+    expect(schemaAccepts(result)).toBe(true);
+    expect(validatorAccepts(result)).toBe(true);
   });
 
   const invalidCases: Array<[string, (result: ToolRunResult) => void]> = [
@@ -287,6 +353,149 @@ describe('schema/ward-result.schema.json and validateToolRunResult agreement', (
       'wrong schemaVersion',
       (result) => {
         (result as unknown as Record<string, unknown>)['schemaVersion'] = 2;
+      },
+    ],
+    [
+      'observation carrying rule metadata',
+      (result) => {
+        const draft = clone(observationFinding);
+        draft.rule = { id: 'web.headers.missing-hsts', pack: 'website', version: '1.0.0' };
+        result.findings = [draft];
+      },
+    ],
+    [
+      'rule conclusion without cwe',
+      (result) => {
+        const draft = clone(ruleConclusionFinding);
+        delete draft.cwe;
+        result.findings = [draft];
+      },
+    ],
+    [
+      'rule conclusion without severity',
+      (result) => {
+        const draft = clone(ruleConclusionFinding);
+        delete draft.severity;
+        result.findings = [draft];
+      },
+    ],
+    [
+      'rule conclusion without remediation',
+      (result) => {
+        const draft = clone(ruleConclusionFinding);
+        delete draft.remediation;
+        result.findings = [draft];
+      },
+    ],
+    [
+      'rule conclusion without verification',
+      (result) => {
+        const draft = clone(ruleConclusionFinding);
+        delete draft.verification;
+        result.findings = [draft];
+      },
+    ],
+    [
+      'rule conclusion without confidence',
+      (result) => {
+        const draft = clone(ruleConclusionFinding);
+        delete draft.confidence;
+        result.findings = [draft];
+      },
+    ],
+    [
+      'rule conclusion without references',
+      (result) => {
+        const draft = clone(ruleConclusionFinding);
+        delete draft.references;
+        result.findings = [draft];
+      },
+    ],
+    [
+      'invalid severity',
+      (result) => {
+        (result.findings[0] as unknown as Record<string, unknown>)['severity'] = 'urgent';
+      },
+    ],
+    [
+      'invalid severity on rule conclusion',
+      (result) => {
+        const draft = clone(ruleConclusionFinding);
+        (draft as unknown as Record<string, unknown>)['severity'] = 'urgent';
+        result.findings = [draft];
+      },
+    ],
+    [
+      'remediation missing summary',
+      (result) => {
+        result.findings[0]!.remediation = {
+          steps: ['Do this.'],
+        } as unknown as Finding['remediation'];
+      },
+    ],
+    [
+      'remediation with whitespace summary',
+      (result) => {
+        result.findings[0]!.remediation = { summary: '   ' };
+      },
+    ],
+    [
+      'remediation with empty steps',
+      (result) => {
+        result.findings[0]!.remediation = { summary: 'Fix it.', steps: [] };
+      },
+    ],
+    [
+      'remediation with empty links',
+      (result) => {
+        result.findings[0]!.remediation = { summary: 'Fix it.', links: [] };
+      },
+    ],
+    [
+      'remediation with whitespace step',
+      (result) => {
+        result.findings[0]!.remediation = { summary: 'Fix it.', steps: ['  '] };
+      },
+    ],
+    [
+      'remediation with unknown property',
+      (result) => {
+        result.findings[0]!.remediation = {
+          summary: 'Fix it.',
+          extra: true,
+        } as unknown as Finding['remediation'];
+      },
+    ],
+    [
+      'rule missing id',
+      (result) => {
+        const draft = clone(ruleConclusionFinding);
+        delete (draft.rule as unknown as Record<string, unknown>)['id'];
+        result.findings = [draft];
+      },
+    ],
+    [
+      'rule missing pack',
+      (result) => {
+        const draft = clone(ruleConclusionFinding);
+        delete (draft.rule as unknown as Record<string, unknown>)['pack'];
+        result.findings = [draft];
+      },
+    ],
+    [
+      'rule missing version',
+      (result) => {
+        const draft = clone(ruleConclusionFinding);
+        delete (draft.rule as unknown as Record<string, unknown>)['version'];
+        result.findings = [draft];
+      },
+    ],
+    [
+      'rule with unknown property',
+      (result) => {
+        const draft = clone(ruleConclusionFinding);
+        (draft.rule as unknown as Record<string, unknown>)['extra'] = 'no';
+        result.findings = [draft];
       },
     ],
   ];
@@ -446,6 +655,56 @@ describe('runTool security semantics', () => {
     expect(finding.limitations).toEqual(['Finding-specific limitation.']);
     const roundTrip = deserializeResult(serializeResult(result));
     expect(roundTrip).toEqual(result);
+  });
+
+  it('passes through severity, remediation and rule on rule-backed conclusions', async () => {
+    const result = await run((sourcePath) => {
+      const output = baseOutput(sourcePath, { header: 'strict-transport-security' });
+      const draft = output.findings[0]!;
+      draft.id = 'security_tool:rule:web.headers.missing-hsts';
+      draft.findingType = 'conclusion';
+      draft.kind = 'web.header.missing';
+      draft.confidence = 0.95;
+      draft.cwe = ['CWE-319'];
+      draft.tags = ['web', 'headers'];
+      draft.verification = { status: 'verified', method: 'GET headers inspected.' };
+      draft.references = ['security_tool:1'];
+      draft.severity = 'medium';
+      draft.remediation = {
+        summary: 'Send Strict-Transport-Security on every HTTPS response.',
+        steps: ['Add the header.'],
+        links: [
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security',
+        ],
+      };
+      draft.rule = { id: 'web.headers.missing-hsts', pack: 'website', version: '1.0.0' };
+      return output;
+    });
+    const finding = result.findings[0]!;
+    expect(finding.severity).toBe('medium');
+    expect(finding.remediation).toEqual({
+      summary: 'Send Strict-Transport-Security on every HTTPS response.',
+      steps: ['Add the header.'],
+      links: [
+        'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security',
+      ],
+    });
+    expect(finding.rule).toEqual({
+      id: 'web.headers.missing-hsts',
+      pack: 'website',
+      version: '1.0.0',
+    });
+    expect(deserializeResult(serializeResult(result))).toEqual(result);
+  });
+
+  it('rejects an observation carrying rule metadata as RESULT_INVALID', async () => {
+    await expect(
+      run((sourcePath) => {
+        const output = baseOutput(sourcePath);
+        output.findings[0]!.rule = { id: 'x.y', pack: 'p', version: '1' };
+        return output;
+      }),
+    ).rejects.toMatchObject({ code: 'RESULT_INVALID' });
   });
 
   it('rejects a conclusion without confidence and references as RESULT_INVALID', async () => {

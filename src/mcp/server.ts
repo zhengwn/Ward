@@ -32,18 +32,24 @@ export interface WardMcpServerOptions {
 export const WARD_MCP_INSTRUCTIONS = [
   'Ward is an evidence-first security analysis toolkit for authorized security research, teaching, interoperability work, CTF challenges and debugging software you own.',
   'Use Ward only on systems and files you are authorized to analyze; never use it to bypass DRM, license checks, anti-cheat or to gain unauthorized access.',
-  'Every Ward tool analyzes one target file and returns a Ward ToolRunResult as canonical single-line JSON (also provided as structuredContent) containing meta (target, tool, adapter, timestamp), findings with evidence and limitations, run-level limitations and optional data.',
+  'Every Ward tool analyzes one target (a file, directory or URL depending on the target kind) and returns a Ward ToolRunResult as canonical single-line JSON (also provided as structuredContent) containing meta (target, tool, adapter, timestamp), findings with evidence and limitations, run-level limitations and optional data.',
   'Standard workflow (see the Ward skill, skills/ward/SKILL.md): confirm scope and authorization, identify the target kind, select the right tool, collect evidence, cross-verify findings, keep observations separate from conclusions, cite finding id + evidence for every conclusion, and report limitations.',
-  'Tool arguments: "target" (required) is the path to the file to analyze (absolute, or relative to the server process working directory); "kind" (optional) overrides target auto-detection. Remaining arguments are validated against the tool inputSchema.',
+  'Tool arguments: "target" (required) is the path to the file or directory to analyze (absolute, or relative to the server process working directory) or the URL for URL target kinds; "kind" (optional) overrides target auto-detection. Remaining arguments are validated against the tool inputSchema.',
   'Tool failures are returned as isError results whose text is a canonical JSON error payload with code, message, hint and details so you can correct the call.',
 ].join('\n');
 
 const TARGET_ARG_DESCRIPTION =
-  'Path to the target file to analyze (absolute, or relative to the ward server process working directory).';
+  'Path to the target file or directory to analyze (absolute, or relative to the ward server process working directory), or the URL for URL target kinds.';
 const KIND_ARG_DESCRIPTION =
   'Optional target kind id override (e.g. "generic-file"); auto-detected when omitted.';
 const TARGET_ARGUMENTS_NOTE =
-  'Target arguments: "target" (required) is the path to the file to analyze (absolute, or relative to the ward server process working directory); "kind" (optional) overrides target auto-detection.';
+  'Target arguments: "target" (required) is the path to the file or directory to analyze (absolute, or relative to the ward server process working directory), or the URL for URL target kinds; "kind" (optional) overrides target auto-detection.';
+
+/**
+ * Tools whose adapter makes outbound network requests against external hosts
+ * (open world). Local file/directory tools remain closed world.
+ */
+const OPEN_WORLD_TOOL_NAMES: ReadonlySet<string> = new Set(['website_audit', 'website_tls_audit']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -152,7 +158,7 @@ function toMcpTool(entry: ToolCatalogEntry): Tool {
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
-      openWorldHint: false,
+      openWorldHint: OPEN_WORLD_TOOL_NAMES.has(entry.tool.name),
     },
   };
 }
@@ -186,8 +192,8 @@ function extractCall(params: CallToolRequest['params']): ExtractedCall {
   const target = argumentsRecord['target'];
   if (typeof target !== 'string' || target.trim().length === 0) {
     throw invalidArgument(
-      'Missing required "target" argument: provide the path to the file to analyze',
-      'Pass arguments as {"target":"<path to the file>", ...tool arguments}; "target" must be a non-empty string.',
+      'Missing required "target" argument: provide the path or URL of the target to analyze',
+      'Pass arguments as {"target":"<path or URL>", ...tool arguments}; "target" must be a non-empty string.',
       { field: 'target', tool: params.name },
     );
   }

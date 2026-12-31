@@ -3,9 +3,18 @@ import type { JsonValue, ToolRunResult } from './types.js';
 
 export const RESULT_SCHEMA_VERSION = 1 as const;
 
-export const EVIDENCE_KINDS = ['file', 'string', 'address', 'json', 'location'] as const;
+export const EVIDENCE_KINDS = [
+  'file',
+  'string',
+  'address',
+  'json',
+  'location',
+  'http',
+  'tls',
+] as const;
 export const FINDING_TYPES = ['observation', 'conclusion'] as const;
 export const VERIFICATION_STATUSES = ['unverified', 'verified', 'refuted'] as const;
+export const SEVERITIES = ['info', 'low', 'medium', 'high', 'critical'] as const;
 export const CWE_ID_PATTERN = /^CWE-[1-9][0-9]*$/;
 
 /**
@@ -64,6 +73,8 @@ const EVIDENCE_KEYS = [
 ] as const;
 const LOCATION_KEYS = ['line', 'column'] as const;
 const VERIFICATION_KEYS = ['status', 'method', 'notes'] as const;
+const REMEDIATION_KEYS = ['summary', 'steps', 'links'] as const;
+const RULE_KEYS = ['id', 'pack', 'version'] as const;
 const FINDING_KEYS = [
   'id',
   'findingType',
@@ -78,6 +89,9 @@ const FINDING_KEYS = [
   'tags',
   'verification',
   'references',
+  'severity',
+  'remediation',
+  'rule',
   'meta',
 ] as const;
 const RESULT_KEYS = [
@@ -274,6 +288,38 @@ function validateVerification(value: unknown, path: string, issues: string[]): v
   }
 }
 
+function validateRemediation(value: unknown, path: string, issues: string[]): void {
+  if (!isRecord(value)) {
+    issues.push(path + ': expected object');
+    return;
+  }
+  checkKeys(value, REMEDIATION_KEYS, path, issues);
+  if (!isNonEmptyString(value['summary'])) {
+    issues.push(path + '.summary: expected non-empty string');
+  }
+  const steps = value['steps'];
+  if (steps !== undefined && !isNonEmptyStringArray(steps)) {
+    issues.push(path + '.steps: expected non-empty array of non-empty strings');
+  }
+  const links = value['links'];
+  if (links !== undefined && !isNonEmptyStringArray(links)) {
+    issues.push(path + '.links: expected non-empty array of non-empty strings');
+  }
+}
+
+function validateRuleRef(value: unknown, path: string, issues: string[]): void {
+  if (!isRecord(value)) {
+    issues.push(path + ': expected object');
+    return;
+  }
+  checkKeys(value, RULE_KEYS, path, issues);
+  for (const key of RULE_KEYS) {
+    if (!isNonEmptyString(value[key])) {
+      issues.push(path + '.' + key + ': expected non-empty string');
+    }
+  }
+}
+
 function validateFinding(value: unknown, path: string, issues: string[]): void {
   if (!isRecord(value)) {
     issues.push(path + ': expected object');
@@ -347,12 +393,44 @@ function validateFinding(value: unknown, path: string, issues: string[]): void {
   if (references !== undefined && !isNonEmptyStringArray(references)) {
     issues.push(path + '.references: expected non-empty array of finding ids');
   }
+  const severity = value['severity'];
+  if (
+    severity !== undefined &&
+    (typeof severity !== 'string' || !(SEVERITIES as readonly string[]).includes(severity))
+  ) {
+    issues.push(path + '.severity: expected one of ' + SEVERITIES.join(', '));
+  }
+  const remediation = value['remediation'];
+  if (remediation !== undefined) {
+    validateRemediation(remediation, path + '.remediation', issues);
+  }
+  const rule = value['rule'];
+  if (rule !== undefined) {
+    validateRuleRef(rule, path + '.rule', issues);
+  }
   if (findingType === 'conclusion') {
     if (confidence === undefined) {
       issues.push(path + '.confidence: required when findingType is "conclusion"');
     }
     if (references === undefined) {
       issues.push(path + '.references: required when findingType is "conclusion"');
+    }
+  }
+  if (rule !== undefined) {
+    if (findingType !== 'conclusion') {
+      issues.push(path + '.findingType: rule conclusions require findingType "conclusion"');
+    }
+    if (severity === undefined) {
+      issues.push(path + '.severity: rule conclusions require severity');
+    }
+    if (cwe === undefined) {
+      issues.push(path + '.cwe: rule conclusions require cwe');
+    }
+    if (remediation === undefined) {
+      issues.push(path + '.remediation: rule conclusions require remediation');
+    }
+    if (verification === undefined) {
+      issues.push(path + '.verification: rule conclusions require verification');
     }
   }
   validateMetaFields(value['meta'], path + '.meta', issues, false);
