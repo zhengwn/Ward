@@ -358,7 +358,8 @@ function analyzeService(
   // 3. plaintext-secret (one per directive line).
   for (const entry of serviceEntries) {
     if (!SECRET_DIRECTIVES.has(entry.lowerKey)) continue;
-    const match = findPlaintextSecretInText(entry.value);
+    const context = entry.lowerKey === 'environment' ? 'environment' : 'shell';
+    const match = findPlaintextSecretInText(entry.value, { context });
     if (match === null) continue;
     const keyDisplay = match.keyName ?? 'secret';
     addFinding(

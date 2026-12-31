@@ -484,7 +484,7 @@ function writeCleanDir(): string {
 }
 
 describe('phase 4 acceptance: registration, catalog and descriptor', () => {
-  it('registers the server-config adapter last with 7 tools, 7 kinds, 4 packs and 120 rules', () => {
+  it('registers the server-config adapter last with 8 tools, 7 kinds, 4 packs and 120 rules', () => {
     expect(builtinAdapters.map((adapter) => adapter.id)).toEqual([
       'generic-strings',
       'website',
@@ -517,11 +517,12 @@ describe('phase 4 acceptance: registration, catalog and descriptor', () => {
     expect(targetEntry.tools).toEqual([SERVER_CONFIG_TOOL]);
 
     const tools = listTools();
-    expect(tools).toHaveLength(7);
+    expect(tools).toHaveLength(8);
     expect(tools.map((entry) => entry.tool.name)).toEqual([
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
+      'generic_secret_scan',
       'generic_strings_extract',
       'server_config_audit',
       'website_audit',
@@ -1517,7 +1518,9 @@ describe('phase 4 acceptance: directory guardrails, caps and target errors', () 
     expect(wrongKind.code).toBe('TOOL_NOT_FOUND');
     expect(wrongKind.message).toContain('server_config_audit');
     expect(wrongKind.message).toContain('not available');
-    expect(wrongKind.hint).toContain('Available tools for generic-file: generic_strings_extract.');
+    expect(wrongKind.hint).toContain(
+      'Available tools for generic-file: generic_secret_scan, generic_strings_extract.',
+    );
   });
 
   it('partially reads an oversize single file up to min(maxFileSizeBytes, maxTotalBytes)', async () => {
@@ -2012,7 +2015,7 @@ function collectEnums(value: JsonValue, enums: string[][]): void {
 }
 
 describe('phase 4 acceptance: CLI end to end', () => {
-  it('lists 7 tools and 7 target kinds showing server-config and server_config_audit', async () => {
+  it('lists 8 tools and 7 target kinds showing server-config and server_config_audit', async () => {
     const toolsHuman = await runCli(['tools']);
     expect(toolsHuman.status).toBe(0);
     expect(toolsHuman.stderr).toBe('');
@@ -2020,6 +2023,7 @@ describe('phase 4 acceptance: CLI end to end', () => {
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
+      'generic_secret_scan',
       'generic_strings_extract',
       'server_config_audit',
       'website_audit',
@@ -2048,11 +2052,12 @@ describe('phase 4 acceptance: CLI end to end', () => {
         };
       }>;
     };
-    expect(parsedTools.tools).toHaveLength(7);
+    expect(parsedTools.tools).toHaveLength(8);
     expect(parsedTools.tools.map((entry) => entry.tool.name)).toEqual([
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
+      'generic_secret_scan',
       'generic_strings_extract',
       'server_config_audit',
       'website_audit',
@@ -2382,7 +2387,8 @@ describe('phase 4 acceptance: CLI end to end', () => {
         ],
         exitCode: ERROR_EXIT_CODES.TOOL_NOT_FOUND,
         code: 'TOOL_NOT_FOUND',
-        hintContains: 'Available tools for generic-file: generic_strings_extract.',
+        hintContains:
+          'Available tools for generic-file: generic_secret_scan, generic_strings_extract.',
       },
     ];
     for (const testCase of cases) {
@@ -2520,14 +2526,15 @@ describe('phase 4 acceptance: MCP stdio end to end', () => {
     return payload;
   }
 
-  it('lists all 7 tools dynamically and marks server_config_audit closed-world', async () => {
+  it('lists all 8 tools dynamically and marks server_config_audit closed-world', async () => {
     const listed = await client.listTools();
     const names = listed.tools.map((tool) => tool.name);
-    expect(names).toHaveLength(7);
+    expect(names).toHaveLength(8);
     expect([...names].sort()).toEqual([
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
+      'generic_secret_scan',
       'generic_strings_extract',
       'server_config_audit',
       'website_audit',
@@ -2730,7 +2737,7 @@ describe('phase 4 acceptance: MCP stdio end to end', () => {
     });
     const wrongKindPayload = expectMcpError(wrongKind, 'TOOL_NOT_FOUND');
     expect(wrongKindPayload.error.hint).toContain(
-      'Available tools for generic-file: generic_strings_extract.',
+      'Available tools for generic-file: generic_secret_scan, generic_strings_extract.',
     );
 
     const malformedDir = createTempDir();

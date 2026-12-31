@@ -851,12 +851,13 @@ describe('phase 4 docs consistency', () => {
 
     const toolNames = tools.map((entry) => entry.tool.name);
     const kindIds = targets.map((entry) => entry.kind.id);
-    expect(toolNames).toHaveLength(7);
+    expect(toolNames).toHaveLength(8);
     expect(kindIds).toHaveLength(7);
     expect([...toolNames].sort()).toEqual([
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
+      'generic_secret_scan',
       'generic_strings_extract',
       'server_config_audit',
       'website_audit',
@@ -876,7 +877,7 @@ describe('phase 4 docs consistency', () => {
       'Phase 4 (Option C, shipped)',
       'Shipped (Phase 4 Option C)',
       'Built-in rule packs total 120 rules',
-      'there are 7 built-in tools, 7 target kinds and 28 ' + cs('FACT_KINDS') + ' constants',
+      'there are 8 built-in tools, 7 target kinds and 28 ' + cs('FACT_KINDS') + ' constants',
       'server_config_audit',
       cs('server-config') + ' adapter',
       OBSERVATION_PREFIX,
@@ -884,7 +885,7 @@ describe('phase 4 docs consistency', () => {
     expectNeedles('docs/design.md', design, [
       'Phase 4 Option C (shipped)',
       'Built-in rule packs total 120 rules',
-      'built-in tools total 7 across 7 target kinds, and ' +
+      'built-in tools total 8 across 7 target kinds, and ' +
         cs('FACT_KINDS') +
         ' holds 28 constants',
       '### Phase 4 Option C — ' + cs('server-config') + ' adapter',
@@ -896,7 +897,7 @@ describe('phase 4 docs consistency', () => {
       'Phase 4 Option C',
       '均已实现',
       '内置共 120 条规则',
-      '7 个工具、7 个 target kind、28 种 fact kind',
+      '8 个工具、7 个 target kind、28 种 fact kind',
       'server_config_audit',
       cs('server-config'),
       OBSERVATION_PREFIX,

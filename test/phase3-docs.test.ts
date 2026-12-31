@@ -263,12 +263,13 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
     return descriptor;
   }
 
-  it('documents all 7 tools and 7 target kinds and marks Phase 3 and Phase 4 as shipped', () => {
+  it('documents all 8 tools and 7 target kinds and marks Phase 3, Phase 4 and Phase 5 item #26 as shipped', () => {
     const toolNames = tools.map((entry) => entry.tool.name);
     expect(toolNames).toEqual([
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
+      'generic_secret_scan',
       'generic_strings_extract',
       'server_config_audit',
       'website_audit',

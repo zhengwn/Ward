@@ -471,6 +471,7 @@ describe('phase 3 acceptance: builtin registration and catalog', () => {
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
+      'generic_secret_scan',
       'generic_strings_extract',
       'server_config_audit',
       'website_audit',
@@ -506,6 +507,11 @@ describe('phase 3 acceptance: builtin registration and catalog', () => {
       'electron_audit',
     ]);
     expect(listTools(registry, 'generic-strings').map((entry) => entry.tool.name)).toEqual([
+      'generic_secret_scan',
+      'generic_strings_extract',
+    ]);
+    expect(listTools(registry, 'generic-file').map((entry) => entry.tool.name)).toEqual([
+      'generic_secret_scan',
       'generic_strings_extract',
     ]);
     expect(listTools(registry, 'website').map((entry) => entry.tool.name)).toEqual([
@@ -546,6 +552,10 @@ describe('phase 3 acceptance: builtin registration and catalog', () => {
     });
     expect(targetById.get('website')?.kind.source).toBe('url');
     expect(targetById.get('generic-file')?.kind.source ?? 'file').toBe('file');
+    expect(targetById.get('generic-file')?.tools).toEqual([
+      'generic_secret_scan',
+      'generic_strings_extract',
+    ]);
 
     const catalog = listTools(registry);
     const frontendAuditEntry = catalog.find((entry) => entry.tool.name === 'frontend_audit');
@@ -2369,7 +2379,7 @@ function cliResultFromJson(stdout: string): ToolRunResult {
 }
 
 describe('phase 3 acceptance: CLI end to end', () => {
-  it('lists all 7 tools and 7 target kinds through tools/targets human and JSON output', async () => {
+  it('lists all 8 tools and 7 target kinds through tools/targets human and JSON output', async () => {
     const toolsHuman = await runCli(['tools']);
     expect(toolsHuman.status).toBe(0);
     expect(toolsHuman.stderr).toBe('');
@@ -2377,6 +2387,7 @@ describe('phase 3 acceptance: CLI end to end', () => {
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
+      'generic_secret_scan',
       'generic_strings_extract',
       'server_config_audit',
       'website_audit',
@@ -2401,6 +2412,7 @@ describe('phase 3 acceptance: CLI end to end', () => {
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
+      'generic_secret_scan',
       'generic_strings_extract',
       'server_config_audit',
       'website_audit',
@@ -2869,14 +2881,15 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
     return payload;
   }
 
-  it('tools/list includes all 7 tools dynamically with consistent descriptors and annotations', async () => {
+  it('tools/list includes all 8 tools dynamically with consistent descriptors and annotations', async () => {
     const listed = await client.listTools();
     const names = listed.tools.map((tool) => tool.name);
-    expect(names).toHaveLength(7);
+    expect(names).toHaveLength(8);
     expect([...names].sort()).toEqual([
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
+      'generic_secret_scan',
       'generic_strings_extract',
       'server_config_audit',
       'website_audit',

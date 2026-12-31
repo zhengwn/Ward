@@ -455,14 +455,55 @@ function findLineEnd(text: string, start: number): number {
   return text.length;
 }
 
-// Shell command separators/terminators that can trail an unquoted assignment
-// value (`KEY=value; cmd`, `KEY=value && cmd`, `KEY=value|cmd`). They are
-// syntax, not part of the secret, so they must not leak into maskedValue.
-// Closing braces/parens are deliberately not trimmed so env references such
-// as `${DB_PASSWORD}` and `$(cmd)` keep their placeholder detection.
-const SHELL_TRAILING_PUNCTUATION_REGEX = /[;,&|]+$/;
+/**
+ * Context in which an assignment value is read. Shell punctuation trimming is
+ * deliberately context-specific so it never corrupts values in other formats
+ * or directives:
+ * - `shell`: unquoted shell assignments in systemd `ExecStart*` directives and
+ *   Dockerfile `RUN`/`CMD`/`ENTRYPOINT` instructions where trailing `;`, `&`,
+ *   `|` and `,` can be command syntax (`KEY=value; cmd`, `KEY=value && cmd`,
+ *   `KEY=value|cmd`).
+ * - `environment`: systemd `Environment=` assignments, where `;`, `&` and `|`
+ *   can trail a value but a comma `,` may separate entries or belong to the
+ *   value and is never trimmed.
+ * - `none` (default): every other format/directive keeps literal trailing
+ *   punctuation.
+ */
+export type PlaintextSecretContext = 'none' | 'shell' | 'environment';
 
-function readAssignmentValue(text: string, start: number): string | null {
+/** Options for findPlaintextSecretInText(). */
+export interface PlaintextSecretOptions {
+  /** Assignment parsing context; defaults to `none` (no punctuation trimming). */
+  context?: PlaintextSecretContext;
+}
+
+// Shell command separators/terminators that can trail an unquoted assignment
+// value (`KEY=value; cmd`, `KEY=value && cmd`, `KEY=value|cmd`) in shell
+// command contexts. They are syntax, not part of the secret, so they must not
+// leak into maskedValue. Closing braces/parens are deliberately not trimmed so
+// env references such as `${DB_PASSWORD}` and `$(cmd)` keep their placeholder
+// detection.
+const SHELL_TRAILING_PUNCTUATION_REGEX = /[;,&|]+$/;
+// systemd `Environment=` values can contain commas (and comma-separated
+// entries), so only the shell terminators are trimmed there; commas stay.
+const ENVIRONMENT_TRAILING_PUNCTUATION_REGEX = /[;&|]+$/;
+
+function trimTrailingPunctuation(value: string, context: PlaintextSecretContext): string {
+  switch (context) {
+    case 'shell':
+      return value.replace(SHELL_TRAILING_PUNCTUATION_REGEX, '');
+    case 'environment':
+      return value.replace(ENVIRONMENT_TRAILING_PUNCTUATION_REGEX, '');
+    case 'none':
+      return value;
+  }
+}
+
+function readAssignmentValue(
+  text: string,
+  start: number,
+  context: PlaintextSecretContext,
+): string | null {
   if (start >= text.length) return null;
   const first = text[start];
   if (first === '"' || first === "'") {
@@ -494,7 +535,7 @@ function readAssignmentValue(text: string, start: number): string | null {
     end += 1;
   }
   if (end === start) return null;
-  return text.slice(start, end).replace(SHELL_TRAILING_PUNCTUATION_REGEX, '');
+  return trimTrailingPunctuation(text.slice(start, end), context);
 }
 
 interface SecretCandidate {
@@ -514,9 +555,10 @@ interface SecretCandidate {
  */
 export function findPlaintextSecretInText(
   text: string,
-  _options?: unknown,
+  options: PlaintextSecretOptions = {},
 ): PlaintextSecretMatch | null {
   if (text.length === 0) return null;
+  const context = options.context ?? 'none';
   const bestHolder: { value: SecretCandidate | null } = { value: null };
   const consider = (candidate: SecretCandidate): void => {
     const current = bestHolder.value;
@@ -539,7 +581,7 @@ export function findPlaintextSecretInText(
     }
     const key = found[1] ?? '';
     if (!isSensitiveKey(key)) continue;
-    const rawValue = readAssignmentValue(text, keyRegex.lastIndex);
+    const rawValue = readAssignmentValue(text, keyRegex.lastIndex, context);
     if (rawValue === null) continue;
     const trimmedValue = stripSurroundingQuotes(rawValue.trim()).trim();
     if (trimmedValue.length === 0) continue;

@@ -1,0 +1,764 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { genericStringsAdapter } from '../src/adapters/generic-strings/index.js';
+import { WardError } from '../src/core/errors.js';
+import {
+  canonicalJson,
+  deserializeResult,
+  serializeResult,
+  validateToolRunResult,
+} from '../src/core/evidence.js';
+import { listTargets, listTools } from '../src/core/catalog.js';
+import { runTool } from '../src/core/runner.js';
+import type { JsonObject, JsonValue, ToolRunResult } from '../src/core/types.js';
+import { FACT_KINDS, getBuiltinRulePacks } from '../src/rules/index.js';
+
+const distCli = fileURLToPath(new URL('../dist/cli/main.js', import.meta.url));
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function readDoc(relativePath: string): string {
+  return readFileSync(path.join(repoRoot, relativePath), 'utf8');
+}
+
+const AWS_KEY = 'AKIAZ7Q2W8N4R6T1Y3UP';
+const GITHUB_TOKEN = 'ghp_FAKEFIXTURE0123456789abcdefgh';
+const GENERIC_VALUE = 'FAKEVALUE_1234567890';
+const PEM_HEADER = '-----BEGIN RSA PRIVATE KEY-----';
+const PEM_BODY_LINE = 'MIIEowIBAAKCAQEAfakefakefakefakefakefakefakefake';
+const PEM_BLOCK = PEM_HEADER + '\n' + PEM_BODY_LINE + '\n' + '-----END RSA PRIVATE KEY-----';
+const RAW_SECRETS = [AWS_KEY, GITHUB_TOKEN, GENERIC_VALUE, PEM_BODY_LINE];
+
+async function expectWardError(promise: Promise<unknown>): Promise<WardError> {
+  try {
+    await promise;
+  } catch (error) {
+    expect(error).toBeInstanceOf(WardError);
+    return error as WardError;
+  }
+  throw new Error('Expected runTool to reject with WardError');
+}
+
+function expectNoRawSecrets(result: ToolRunResult, raws: readonly string[] = RAW_SECRETS): void {
+  const serialized = serializeResult(result);
+  for (const raw of raws) {
+    expect(serialized, raw).not.toContain(raw);
+  }
+}
+
+describe('generic_secret_scan', () => {
+  let workDir = '';
+
+  beforeEach(() => {
+    workDir = mkdtempSync(path.join(tmpdir(), 'ward-generic-secrets-'));
+  });
+
+  afterEach(() => {
+    rmSync(workDir, { recursive: true, force: true });
+  });
+
+  function writeTarget(name: string, content: Buffer | string): string {
+    const filePath = path.join(workDir, name);
+    writeFileSync(filePath, content);
+    return filePath;
+  }
+
+  function runScan(
+    filePath: string,
+    args?: JsonObject,
+    options?: Parameters<typeof runTool>[1],
+  ): Promise<ToolRunResult> {
+    return runTool(
+      { tool: 'generic_secret_scan', target: filePath, ...(args ? { args } : {}) },
+      options,
+    );
+  }
+
+  it('registers both generic-file tools without changing generic_strings_extract', () => {
+    expect(genericStringsAdapter.tools.map((tool) => tool.name)).toEqual([
+      'generic_strings_extract',
+      'generic_secret_scan',
+    ]);
+    const extract = genericStringsAdapter.tools[0]!;
+    expect(extract.name).toBe('generic_strings_extract');
+    expect(extract.readOnly).toBe(true);
+    const secretScan = genericStringsAdapter.tools[1]!;
+    expect(secretScan.name).toBe('generic_secret_scan');
+    expect(secretScan.readOnly).toBe(true);
+    expect(secretScan.inputSchema['additionalProperties']).toBe(false);
+    expect(
+      Object.keys(secretScan.inputSchema['properties'] as Record<string, unknown>).sort(),
+    ).toEqual(['limit', 'maxBytes', 'maxResults', 'minLength', 'offset']);
+  });
+
+  it('scans text/JSON-like files and emits masked location evidence with line and byte offsets', async () => {
+    const content = [
+      'aws = "' + AWS_KEY + '"',
+      'const credentials = {',
+      '  api_key: "' + GENERIC_VALUE + '",',
+      '};',
+      'github token ' + GITHUB_TOKEN,
+      PEM_BLOCK,
+      '',
+    ].join('\n');
+    const targetPath = writeTarget('config.json', content);
+    const result = await runScan(targetPath);
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(result.meta).toMatchObject({
+      tool: 'generic_secret_scan',
+      adapter: 'generic-strings',
+      target: {
+        path: targetPath,
+        kind: 'generic-file',
+        adapter: 'generic-strings',
+        sizeBytes: Buffer.byteLength(content),
+        sha256: createHash('sha256').update(content).digest('hex'),
+      },
+    });
+    expect(result.data).toEqual({
+      scannedBytes: Buffer.byteLength(content),
+      returned: 4,
+      truncated: false,
+      offset: 0,
+      maxResults: 1000,
+      maxBytes: 16777216,
+      minLength: 4,
+      binary: false,
+    });
+    expect(result.summary).toBe(
+      '4 masked secret match(es) found in ' +
+        String(Buffer.byteLength(content)) +
+        ' scanned byte(s).',
+    );
+    expect(result.findings).toHaveLength(4);
+
+    const awsOffset = content.indexOf(AWS_KEY);
+    const genericOffset = content.indexOf('api_key');
+    const githubOffset = content.indexOf(GITHUB_TOKEN);
+    const pemOffset = content.indexOf(PEM_HEADER);
+
+    const expected = [
+      {
+        patternId: 'aws-access-key',
+        category: 'cloud-key',
+        keyName: undefined,
+        maskedValue: 'AKIA\u2026UP',
+        offset: awsOffset,
+        length: AWS_KEY.length,
+        line: 1,
+        column: awsOffset - content.lastIndexOf('\n', awsOffset - 1),
+      },
+      {
+        patternId: 'generic-assignment',
+        category: 'generic',
+        keyName: 'api_key',
+        maskedValue: 'FAKE\u202690',
+        offset: genericOffset,
+        length: content.indexOf('",', genericOffset) + 1 - genericOffset,
+        line: 3,
+        column: 3,
+      },
+      {
+        patternId: 'github-token',
+        category: 'token',
+        keyName: undefined,
+        maskedValue: 'ghp_\u2026gh',
+        offset: githubOffset,
+        length: GITHUB_TOKEN.length,
+        line: 5,
+        column: 'github token '.length + 1,
+      },
+      {
+        patternId: 'private-key',
+        category: 'private-key',
+        keyName: undefined,
+        maskedValue: PEM_HEADER + ' <redacted>',
+        offset: pemOffset,
+        length: PEM_BLOCK.length,
+        line: 6,
+        column: 1,
+      },
+    ];
+
+    result.findings.forEach((finding, index) => {
+      const spec = expected[index]!;
+      expect(finding.id).toBe('generic_secret_scan:' + String(index + 1));
+      expect(finding.findingType).toBe('observation');
+      expect(finding.kind).toBe('secret.match');
+      expect(finding.verification?.status).toBe('unverified');
+      expect(finding.limitations.length).toBeGreaterThan(0);
+      expect(finding.meta.tool).toBe('generic_secret_scan');
+      expect(finding.meta.target.path).toBe(targetPath);
+      expect(finding.data).toMatchObject({
+        patternId: spec.patternId,
+        category: spec.category,
+        maskedValue: spec.maskedValue,
+        offset: spec.offset,
+        length: spec.length,
+        line: spec.line,
+        column: spec.column,
+        binary: false,
+      });
+      if (spec.keyName !== undefined) {
+        expect((finding.data as JsonObject)['keyName']).toBe(spec.keyName);
+      } else {
+        expect('keyName' in (finding.data as JsonObject)).toBe(false);
+      }
+      const evidence = finding.evidence[0]!;
+      expect(evidence.kind).toBe('location');
+      expect(evidence.source).toBe(targetPath);
+      expect(evidence.offset).toBe(spec.offset);
+      expect(evidence.length).toBe(spec.length);
+      expect(evidence.location).toEqual({ line: spec.line, column: spec.column });
+      expect((evidence.snippet ?? '').length).toBeLessThanOrEqual(200);
+      expect(evidence.snippet).not.toContain(AWS_KEY);
+      expect(evidence.snippet).not.toContain(GITHUB_TOKEN);
+      expect(evidence.snippet).not.toContain(GENERIC_VALUE);
+      expect(evidence.snippet).not.toContain(PEM_BODY_LINE);
+    });
+
+    expectNoRawSecrets(result);
+    expect(serializeResult(result)).not.toContain('-----END RSA PRIVATE KEY-----');
+    const serialized = serializeResult(result);
+    expect(deserializeResult(serialized)).toEqual(result);
+    expect(serializeResult(deserializeResult(serialized))).toBe(serialized);
+  });
+
+  it('scans binary files and emits printable string evidence with byte offsets', async () => {
+    const content = Buffer.concat([
+      Buffer.from([0x00, 0x01, 0x02]),
+      Buffer.from('bin ' + AWS_KEY + ' '),
+      Buffer.from([0x00, 0xff]),
+      Buffer.from('token ' + GITHUB_TOKEN),
+      Buffer.from([0x00]),
+    ]);
+    const targetPath = writeTarget('dump.bin', content);
+    const result = await runScan(targetPath);
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(result.data).toEqual({
+      scannedBytes: content.length,
+      returned: 2,
+      truncated: false,
+      offset: 0,
+      maxResults: 1000,
+      maxBytes: 16777216,
+      minLength: 4,
+      binary: true,
+    });
+    expect(result.findings).toHaveLength(2);
+    const awsOffset = content.indexOf(Buffer.from(AWS_KEY));
+    const githubOffset = content.indexOf(Buffer.from(GITHUB_TOKEN));
+    const expected = [
+      {
+        patternId: 'aws-access-key',
+        offset: awsOffset,
+        length: AWS_KEY.length,
+        mask: 'AKIA\u2026UP',
+      },
+      {
+        patternId: 'github-token',
+        offset: githubOffset,
+        length: GITHUB_TOKEN.length,
+        mask: 'ghp_\u2026gh',
+      },
+    ];
+    result.findings.forEach((finding, index) => {
+      const spec = expected[index]!;
+      expect(finding.findingType).toBe('observation');
+      expect(finding.kind).toBe('secret.match');
+      expect(finding.verification?.status).toBe('unverified');
+      expect(finding.data).toEqual({
+        patternId: spec.patternId,
+        category: spec.patternId === 'aws-access-key' ? 'cloud-key' : 'token',
+        label: spec.patternId === 'aws-access-key' ? 'AWS access key id' : 'GitHub token',
+        maskedValue: spec.mask,
+        offset: spec.offset,
+        length: spec.length,
+        binary: true,
+      });
+      const evidence = finding.evidence[0]!;
+      expect(evidence.kind).toBe('string');
+      expect(evidence.offset).toBe(spec.offset);
+      expect(evidence.length).toBe(spec.length);
+      expect(evidence.location).toBeUndefined();
+      expect((evidence.snippet ?? '').length).toBeLessThanOrEqual(200);
+      expect(evidence.snippet ?? '').toMatch(/^[\x20-\x7e.…]+$/);
+      expect(evidence.extra).toMatchObject({ patternId: spec.patternId, binary: true });
+    });
+    expectNoRawSecrets(result);
+    expect(deserializeResult(serializeResult(result))).toEqual(result);
+  });
+
+  it('detects secrets and PEM blocks straddling the 64 KiB chunk boundary without false truncation', async () => {
+    const padding = 'x'.repeat(65536 - 10) + '\n';
+    const content =
+      padding + AWS_KEY + '\n' + 'api_key: "' + GENERIC_VALUE + '"\n' + PEM_BLOCK + '\n';
+    const targetPath = writeTarget('boundary.txt', content);
+    const result = await runScan(targetPath);
+
+    expect(AWS_KEY.length).toBe(20);
+    expect(content.indexOf(AWS_KEY)).toBeLessThan(65536);
+    expect(content.indexOf(AWS_KEY) + AWS_KEY.length).toBeGreaterThan(65536);
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(result.data).toMatchObject({
+      scannedBytes: Buffer.byteLength(content),
+      returned: 3,
+      truncated: false,
+      binary: false,
+    });
+    expect(result.findings.map((finding) => (finding.data as JsonObject)['patternId'])).toEqual([
+      'aws-access-key',
+      'generic-assignment',
+      'private-key',
+    ]);
+    expect(result.findings[0]!.data).toMatchObject({
+      offset: content.indexOf(AWS_KEY),
+      length: AWS_KEY.length,
+      maskedValue: 'AKIA\u2026UP',
+      line: 2,
+      column: 1,
+    });
+    expect(result.findings[1]!.data).toMatchObject({
+      offset: content.indexOf('api_key'),
+      keyName: 'api_key',
+      maskedValue: 'FAKE\u202690',
+      line: 3,
+      column: 1,
+    });
+    const pemFinding = result.findings[2]!;
+    expect(pemFinding.data).toMatchObject({
+      offset: content.indexOf(PEM_HEADER),
+      length: PEM_BLOCK.length,
+      maskedValue: PEM_HEADER + ' <redacted>',
+      line: 4,
+      column: 1,
+    });
+    expect((pemFinding.evidence[0]!.snippet ?? '').length).toBeLessThanOrEqual(200);
+    expectNoRawSecrets(result);
+    expect(serializeResult(result)).not.toContain('-----END RSA PRIVATE KEY-----');
+  });
+
+  it('detects a PEM header split across the chunk boundary', async () => {
+    const offsetBeforeBoundary = 16;
+    const padding = 'y'.repeat(65536 - offsetBeforeBoundary) + '\n';
+    const content = padding + PEM_BLOCK + '\n';
+    const targetPath = writeTarget('boundary-pem.txt', content);
+    const result = await runScan(targetPath);
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(result.data).toMatchObject({ returned: 1, truncated: false, binary: false });
+    const finding = result.findings[0]!;
+    expect(finding.data).toMatchObject({
+      patternId: 'private-key',
+      offset: content.indexOf(PEM_HEADER),
+      length: PEM_BLOCK.length,
+      maskedValue: PEM_HEADER + ' <redacted>',
+      line: 2,
+      column: 1,
+    });
+    expectNoRawSecrets(result);
+  });
+
+  it('reports multiple PEM blocks and merges adjacent unterminated headers with truncation', async () => {
+    const ecBlock =
+      '-----BEGIN EC PRIVATE KEY-----\nZZZZfakebodyline\n-----END EC PRIVATE KEY-----';
+    const targetPath = writeTarget('keys.txt', PEM_BLOCK + '\n' + ecBlock + '\n');
+    const result = await runScan(targetPath);
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(result.findings).toHaveLength(2);
+    expect(result.findings[0]!.data).toMatchObject({
+      patternId: 'private-key',
+      offset: 0,
+      length: PEM_BLOCK.length,
+      maskedValue: PEM_HEADER + ' <redacted>',
+    });
+    expect(result.findings[1]!.data).toMatchObject({
+      patternId: 'private-key',
+      offset: PEM_BLOCK.length + 1,
+      length: ecBlock.length,
+      maskedValue: '-----BEGIN EC PRIVATE KEY----- <redacted>',
+    });
+    expectNoRawSecrets(result, [...RAW_SECRETS, 'ZZZZfakebodyline']);
+
+    const unterminated = [
+      '-----BEGIN PRIVATE KEY-----',
+      '-----BEGIN RSA PRIVATE KEY-----',
+      'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=',
+      '',
+    ].join('\n');
+    const mergedPath = writeTarget('merged.pem', unterminated);
+    const merged = await runScan(mergedPath);
+    expect(validateToolRunResult(merged)).toEqual(merged);
+    expect(merged.findings).toHaveLength(1);
+    expect(merged.data?.['truncated']).toBe(true);
+    expect(merged.limitations.join('\n')).toContain(
+      'Adjacent unterminated private-key headers were merged',
+    );
+    expect(serializeResult(merged)).not.toContain('QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=');
+  });
+
+  it('honours offset, limit and maxBytes with truncation limitations and continuation offsets', async () => {
+    const content =
+      'first ' + AWS_KEY + '\n' + 'z'.repeat(200) + '\n' + 'second ' + GITHUB_TOKEN + '\n';
+    const firstOffset = content.indexOf(AWS_KEY);
+    const secondOffset = content.indexOf(GITHUB_TOKEN);
+
+    const full = await runScan(writeTarget('caps.txt', content));
+    expect(full.data).toMatchObject({ truncated: false, returned: 2 });
+    expect(full.findings[0]!.data).toMatchObject({
+      offset: firstOffset,
+      length: AWS_KEY.length,
+      line: 1,
+      column: 7,
+    });
+    expect(full.findings[1]!.data).toMatchObject({
+      offset: secondOffset,
+      length: GITHUB_TOKEN.length,
+      line: 3,
+      column: 8,
+    });
+
+    const slicedPath = writeTarget('slice.txt', content);
+    const sliced = await runScan(slicedPath, { offset: firstOffset, limit: 25 });
+    expect(sliced.data).toMatchObject({ truncated: true, returned: 1, offset: firstOffset });
+    expect(sliced.findings[0]!.data).toMatchObject({ offset: firstOffset, line: 1, column: 7 });
+    expect(sliced.limitations.join('\n')).toContain('limit=25');
+    expect(sliced.limitations.join('\n')).toContain('Use offset=' + String(firstOffset + 25));
+    expectNoRawSecrets(sliced);
+
+    const completeSlice = await runScan(slicedPath, { offset: firstOffset, limit: 500 });
+    expect(completeSlice.data?.['truncated']).toBe(false);
+    expect(completeSlice.data?.['returned']).toBe(2);
+
+    const maxBytesValue = firstOffset + AWS_KEY.length + 10;
+    expect(maxBytesValue).toBeLessThan(secondOffset);
+    const capped = await runScan(slicedPath, { maxBytes: maxBytesValue });
+    expect(capped.data).toMatchObject({ truncated: true, returned: 1 });
+    expect(capped.limitations.join('\n')).toContain('maxBytes=' + String(maxBytesValue));
+    const maxBytesMatch = /Use offset=(\d+)/.exec(capped.limitations.join('\n'));
+    expect(maxBytesMatch).not.toBeNull();
+    const nextOffset = Number(maxBytesMatch![1]);
+    expect(nextOffset).toBe(maxBytesValue);
+    const followUp = await runScan(slicedPath, { offset: nextOffset });
+    expect(followUp.findings.map((finding) => (finding.data as JsonObject)['patternId'])).toEqual([
+      'github-token',
+    ]);
+    expect((followUp.findings[0]!.data as JsonObject)['line']).toBe(3);
+  });
+
+  it('caps results at maxResults and continues from the reported offset', async () => {
+    const content = [AWS_KEY, GITHUB_TOKEN, 'AKIAZ7Q2W8N4R6T1Y3UQ', ''].join('\n');
+    const targetPath = writeTarget('many.txt', content);
+    const capped = await runScan(targetPath, { maxResults: 2 });
+
+    expect(validateToolRunResult(capped)).toEqual(capped);
+    expect(capped.data).toMatchObject({ truncated: true, returned: 2, maxResults: 2 });
+    expect(capped.findings).toHaveLength(2);
+    expect(capped.findings[0]!.data).toMatchObject({ maskedValue: 'AKIA\u2026UP' });
+    expect(capped.findings[1]!.data).toMatchObject({ maskedValue: 'ghp_\u2026gh' });
+    const limitation = capped.limitations.join('\n');
+    expect(limitation).toContain('maxResults=2');
+    const offsetMatch = /Use offset=(\d+)/.exec(limitation);
+    expect(offsetMatch).not.toBeNull();
+    const followUp = await runScan(targetPath, { offset: Number(offsetMatch![1]) });
+    expect(followUp.findings).toHaveLength(1);
+    expect(followUp.findings[0]!.data).toMatchObject({ maskedValue: 'AKIA\u2026UQ' });
+    expectNoRawSecrets(capped, [AWS_KEY, GITHUB_TOKEN, 'AKIAZ7Q2W8N4R6T1Y3UQ']);
+
+    const exact = await runScan(targetPath, { maxResults: 3 });
+    expect(exact.data).toMatchObject({ truncated: false, returned: 3 });
+    expect(exact.limitations.join('\n')).not.toContain('Secret findings were capped at maxResults');
+  });
+
+  it('filters matches shorter than minLength', async () => {
+    const content = AWS_KEY + '\napi_key: "' + GENERIC_VALUE + '"\n';
+    const targetPath = writeTarget('minlength.txt', content);
+    const result = await runScan(targetPath, { minLength: 25 });
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]!.data).toMatchObject({
+      patternId: 'generic-assignment',
+      keyName: 'api_key',
+    });
+    expect(result.data?.['minLength']).toBe(25);
+  });
+
+  it('detects extended sensitive-key assignments including unquoted API_TOKEN values', async () => {
+    const content = [
+      'API_TOKEN=super-secret-token-1',
+      'password: "hunter2secret"',
+      "aws_secret_key = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYFAKEFIXTURE'",
+      'MAX_TOKENS=4096',
+      'author: "audit-author-value"',
+      'token = "short"',
+      '',
+    ].join('\n');
+    const targetPath = writeTarget('assignments.ini', content);
+    const result = await runScan(targetPath);
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(result.findings).toHaveLength(3);
+    expect(
+      result.findings.map((finding) => {
+        const data = finding.data as JsonObject;
+        return [data['keyName'], data['patternId'], data['maskedValue']];
+      }),
+    ).toEqual([
+      ['API_TOKEN', 'generic-assignment', 'supe\u2026-1'],
+      ['password', 'generic-assignment', 'hunt\u2026et'],
+      ['aws_secret_key', 'generic-assignment', 'wJal\u2026RE'],
+    ]);
+    expect(result.findings[0]!.data).toMatchObject({
+      offset: 0,
+      length: 'API_TOKEN=super-secret-token-1'.length,
+      line: 1,
+      column: 1,
+    });
+    expect(result.findings[1]!.data).toMatchObject({
+      offset: content.indexOf('password'),
+      line: 2,
+      column: 1,
+    });
+    expect(result.findings[2]!.data).toMatchObject({
+      offset: content.indexOf('aws_secret_key'),
+      line: 3,
+      column: 1,
+    });
+    for (const finding of result.findings) {
+      const snippet = finding.evidence[0]!.snippet ?? '';
+      expect(snippet).not.toContain('super-secret-token-1');
+      expect(snippet).not.toContain('hunter2secret');
+      expect(snippet).not.toContain('wJalrXUtnFEMI');
+    }
+    expectNoRawSecrets(result, [
+      'super-secret-token-1',
+      'hunter2secret',
+      'wJalrXUtnFEMI/K7MDENG/bPxRfiCYFAKEFIXTURE',
+    ]);
+  });
+
+  it('returns a valid empty result for empty files and offsets beyond EOF', async () => {
+    const emptyPath = writeTarget('empty.txt', '');
+    const empty = await runScan(emptyPath);
+    expect(validateToolRunResult(empty)).toEqual(empty);
+    expect(empty.findings).toEqual([]);
+    expect(empty.data).toEqual({
+      scannedBytes: 0,
+      returned: 0,
+      truncated: false,
+      offset: 0,
+      maxResults: 1000,
+      maxBytes: 16777216,
+      minLength: 4,
+      binary: false,
+    });
+    expect(empty.summary).toBe('0 masked secret match(es) found in 0 scanned byte(s).');
+    expect(empty.limitations).toEqual(genericStringsAdapter.tools[1]!.limitations);
+    expect(deserializeResult(serializeResult(empty))).toEqual(empty);
+
+    const beyond = await runScan(writeTarget('beyond.txt', 'nothing here'), { offset: 100 });
+    expect(beyond.findings).toEqual([]);
+    expect(beyond.data).toMatchObject({ scannedBytes: 0, returned: 0, truncated: false });
+  });
+
+  it('redacts secret-like target path labels in meta and evidence', async () => {
+    const dir = path.join(workDir, 'secret-name');
+    mkdirSync(dir);
+    const targetPath = path.join(dir, AWS_KEY + '.log');
+    writeFileSync(targetPath, 'api_key: "' + GENERIC_VALUE + '"\n');
+    const result = await runScan(targetPath);
+    const expectedPath = path.join(dir, 'AKIA\u2026UP.log');
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(result.meta.target.path).toBe(expectedPath);
+    expect(result.findings[0]!.meta.target.path).toBe(expectedPath);
+    expect(result.findings[0]!.evidence[0]!.source).toBe(expectedPath);
+    expectNoRawSecrets(result);
+  });
+
+  it('rejects invalid arguments with INVALID_ARGUMENT and actionable details', async () => {
+    const targetPath = writeTarget('args.txt', 'nothing');
+    for (const args of [
+      { unknownOption: true },
+      { maxResults: 0 },
+      { maxResults: 1001 },
+      { maxBytes: 0 },
+      { offset: -1 },
+      { limit: 0 },
+      { minLength: 0 },
+    ]) {
+      const error = await expectWardError(runScan(targetPath, args));
+      expect(error.code).toBe('INVALID_ARGUMENT');
+      expect(error.hint).toBeTruthy();
+      expect(error.details?.['tool']).toBe('generic_secret_scan');
+    }
+  });
+
+  it('reports missing, non-file and unreadable targets with the shared WardError codes', async () => {
+    const missing = path.join(workDir, 'missing.txt');
+    const missingError = await expectWardError(runScan(missing));
+    expect(missingError.code).toBe('TARGET_NOT_FOUND');
+    expect(missingError.hint).toBe('Check the path and try again.');
+
+    const dirPath = path.join(workDir, 'a-directory');
+    mkdirSync(dirPath);
+    const dirError = await expectWardError(runScan(dirPath));
+    expect(dirError.code).toBe('TARGET_NOT_A_FILE');
+    expect(dirError.hint).toBe('Pass a path to a regular file.');
+
+    const lockedPath = writeTarget('locked.txt', 'api_key: "' + GENERIC_VALUE + '"');
+    chmodSync(lockedPath, 0o000);
+    try {
+      const lockedError = await expectWardError(runScan(lockedPath));
+      expect(lockedError.code).toBe('TARGET_REJECTED');
+      expect(lockedError.hint).toBeTruthy();
+      expect(serializeError(lockedError)).not.toContain(GENERIC_VALUE);
+    } finally {
+      chmodSync(lockedPath, 0o644);
+    }
+  });
+
+  it('runs through the CLI with canonical JSON, human output and tool listing', async () => {
+    const content = 'aws = "' + AWS_KEY + '"\napi_key: "' + GENERIC_VALUE + '"\n';
+    const targetPath = writeTarget('cli-secret.txt', content);
+
+    const json = spawnSync(
+      process.execPath,
+      [distCli, 'run', 'generic_secret_scan', '--target', targetPath, '--json'],
+      { encoding: 'utf8' },
+    );
+    expect(json.status).toBe(0);
+    expect(json.stderr).toBe('');
+    expect(json.stdout.endsWith('\n')).toBe(true);
+    expect(json.stdout.slice(0, -1)).not.toContain('\n');
+    const parsed = deserializeResult(json.stdout.trim());
+    expect(json.stdout.trim()).toBe(canonicalJson(parsed as unknown as JsonValue));
+    expect(parsed.meta.tool).toBe('generic_secret_scan');
+    expect(parsed.findings).toHaveLength(2);
+    expect(json.stdout).not.toContain(AWS_KEY);
+    expect(json.stdout).not.toContain(GENERIC_VALUE);
+
+    const human = spawnSync(
+      process.execPath,
+      [distCli, 'run', 'generic_secret_scan', '--target', targetPath],
+      { encoding: 'utf8' },
+    );
+    expect(human.status).toBe(0);
+    expect(human.stderr).toBe('');
+    expect(human.stdout).toContain('Tool: generic_secret_scan');
+    expect(human.stdout).toContain('secret.match');
+    expect(human.stdout).toContain('AKIA\u2026UP');
+    expect(human.stdout).not.toContain(AWS_KEY);
+    expect(human.stdout).not.toContain(GENERIC_VALUE);
+
+    const targets = spawnSync(process.execPath, [distCli, 'targets', '--json'], {
+      encoding: 'utf8',
+    });
+    expect(targets.status).toBe(0);
+    const targetCatalog = JSON.parse(targets.stdout) as {
+      targets: Array<{ kind: { id: string }; tools: string[] }>;
+    };
+    const genericFile = targetCatalog.targets.find((entry) => entry.kind.id === 'generic-file');
+    expect(genericFile?.tools).toEqual(['generic_secret_scan', 'generic_strings_extract']);
+
+    const tools = spawnSync(process.execPath, [distCli, 'tools', 'generic-file', '--json'], {
+      encoding: 'utf8',
+    });
+    expect(tools.status).toBe(0);
+    const toolCatalog = JSON.parse(tools.stdout) as {
+      tools: Array<{ tool: { name: string } }>;
+    };
+    expect(toolCatalog.tools.map((entry) => entry.tool.name)).toEqual([
+      'generic_secret_scan',
+      'generic_strings_extract',
+    ]);
+    const humanTools = spawnSync(process.execPath, [distCli, 'tools'], { encoding: 'utf8' });
+    expect(humanTools.status).toBe(0);
+    expect(humanTools.stdout).toContain('generic_secret_scan');
+  });
+});
+
+function serializeError(error: WardError): string {
+  return JSON.stringify({
+    code: error.code,
+    message: error.message,
+    hint: error.hint,
+    details: error.details,
+  });
+}
+
+describe('Phase 5 item #26 docs and catalog consistency', () => {
+  it('keeps rule-layer counts unchanged and registers generic_secret_scan on generic-file', () => {
+    const packs = getBuiltinRulePacks();
+    expect(packs.map((pack) => pack.id)).toEqual([
+      'website',
+      'frontend',
+      'electron',
+      'server-config',
+    ]);
+    expect(packs.map((pack) => pack.rules.length)).toEqual([25, 17, 25, 53]);
+    expect(packs.reduce((sum, pack) => sum + pack.rules.length, 0)).toBe(120);
+    expect(Object.values(FACT_KINDS)).toHaveLength(28);
+
+    const tools = listTools();
+    expect(tools).toHaveLength(8);
+    expect(tools.map((entry) => entry.tool.name)).toContain('generic_secret_scan');
+    const secretScan = tools.find((entry) => entry.tool.name === 'generic_secret_scan');
+    expect(secretScan?.adapterId).toBe('generic-strings');
+    expect(secretScan?.targetKinds.map((kind) => kind.id)).toEqual(['generic-file']);
+
+    const targets = listTargets();
+    expect(targets).toHaveLength(7);
+    const genericFile = targets.find((entry) => entry.kind.id === 'generic-file');
+    expect(genericFile?.tools).toEqual(['generic_secret_scan', 'generic_strings_extract']);
+  });
+
+  it('documents Phase 5 item #26, QA-1 punctuation rules and the generic secret scan workflow', () => {
+    const readme = readDoc('README.md');
+    const agents = readDoc('AGENTS.md');
+    const design = readDoc('docs/design.md');
+    const contract = readDoc('docs/evidence-contract.md');
+    const skill = readDoc('skills/ward/SKILL.md');
+    const workflows = readDoc('skills/ward/references/workflows.md');
+    const skillContract = readDoc('skills/ward/references/evidence-contract.md');
+
+    for (const [name, doc] of [
+      ['README.md', readme],
+      ['AGENTS.md', agents],
+      ['docs/design.md', design],
+      ['docs/evidence-contract.md', contract],
+      ['skills/ward/SKILL.md', skill],
+      ['skills/ward/references/workflows.md', workflows],
+      ['skills/ward/references/evidence-contract.md', skillContract],
+    ] as Array<[string, string]>) {
+      expect(doc.includes('generic_secret_scan'), name).toBe(true);
+    }
+    for (const needle of [
+      'Phase 5 item #26',
+      'extendedAssignments',
+      'preserves trailing commas',
+      '8 built-in tools',
+      '### Phase 5 item #26',
+      '## 16. Generic file secret scan conventions (Phase 5 item #26)',
+      '15. **Generic secret scan',
+      '## I. Generic file secret scan',
+      '### 4.3 Phase 5 本地 generic secret scan evidence 约定',
+    ]) {
+      const haystack = [readme, agents, design, contract, skill, workflows, skillContract].join(
+        '\n',
+      );
+      expect(haystack.includes(needle), needle).toBe(true);
+    }
+    expect(contract).toContain('preserves trailing commas');
+    expect(contract).toContain('extendedAssignments');
+    expect(workflows).toContain('## I. Generic file secret scan');
+    expect(skillContract).toContain('### 4.3 Phase 5 本地 generic secret scan evidence 约定');
+  });
+});

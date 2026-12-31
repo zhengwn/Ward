@@ -241,7 +241,7 @@ function detectInstructionSecret(
     return findPlaintextSecretInText(args);
   }
   if (instruction === 'run' || instruction === 'cmd' || instruction === 'entrypoint') {
-    return findPlaintextSecretInText(args);
+    return findPlaintextSecretInText(args, { context: 'shell' });
   }
   return null;
 }

@@ -78,23 +78,52 @@ describe('item #24: meta.target.path redaction in core runner', () => {
 });
 
 describe('item #24: shell assignment maskedValue trailing punctuation', () => {
-  it('trims trailing shell punctuation from unquoted assignment values', () => {
-    expect(findPlaintextSecretInText('DB_PASSWORD=hunter2secret; echo done')).toEqual({
+  it('trims trailing shell punctuation only in explicit shell contexts', () => {
+    const shell = { context: 'shell' } as const;
+    expect(findPlaintextSecretInText('DB_PASSWORD=hunter2secret; echo done', shell)).toEqual({
       keyName: 'DB_PASSWORD',
       maskedValue: 'hunt\u2026et',
     });
-    expect(findPlaintextSecretInText('DB_PASSWORD=hunter2secret;|&,')).toEqual({
+    expect(findPlaintextSecretInText('DB_PASSWORD=hunter2secret;|&,', shell)).toEqual({
       keyName: 'DB_PASSWORD',
       maskedValue: 'hunt\u2026et',
     });
-    expect(findPlaintextSecretInText('DB_PASSWORD=${DB_PASSWORD}')).toBeNull();
-    expect(findPlaintextSecretInText('DB_PASSWORD=$(cat)')).toBeNull();
-    expect(findPlaintextSecretInText('DB_PASSWORD=changeme; echo done')).toBeNull();
-    // Quoted values keep literal punctuation.
-    expect(findPlaintextSecretInText('DB_PASSWORD="hunter2secret;"')).toEqual({
+    expect(findPlaintextSecretInText('DB_PASSWORD=${DB_PASSWORD}', shell)).toBeNull();
+    expect(findPlaintextSecretInText('DB_PASSWORD=$(cat)', shell)).toBeNull();
+    expect(findPlaintextSecretInText('DB_PASSWORD=changeme; echo done', shell)).toBeNull();
+    // Quoted values keep literal punctuation even in shell contexts.
+    expect(findPlaintextSecretInText('DB_PASSWORD="hunter2secret;"', shell)).toEqual({
       keyName: 'DB_PASSWORD',
       maskedValue: 'hunt\u2026t;',
     });
+  });
+
+  it('keeps trailing punctuation in non-shell contexts and preserves environment commas', () => {
+    expect(findPlaintextSecretInText('DB_PASSWORD=hunter2secret; echo done')).toEqual({
+      keyName: 'DB_PASSWORD',
+      maskedValue: 'hunt\u2026t;',
+    });
+    expect(findPlaintextSecretInText('DB_PASSWORD=hunter2secret,')).toEqual({
+      keyName: 'DB_PASSWORD',
+      maskedValue: 'hunt\u2026t,',
+    });
+    const environment = { context: 'environment' } as const;
+    expect(
+      findPlaintextSecretInText('Environment=DB_PASSWORD=hunter2secret,', environment),
+    ).toEqual({ keyName: 'DB_PASSWORD', maskedValue: 'hunt\u2026t,' });
+    expect(
+      findPlaintextSecretInText('Environment=DB_PASSWORD=hunter2secret, ', environment),
+    ).toEqual({ keyName: 'DB_PASSWORD', maskedValue: 'hunt\u2026t,' });
+    expect(
+      findPlaintextSecretInText('Environment=DB_PASSWORD="hunter2secret,"', environment),
+    ).toEqual({ keyName: 'DB_PASSWORD', maskedValue: 'hunt\u2026t,' });
+    expect(
+      findPlaintextSecretInText('Environment=DB_PASSWORD=${DB_PASSWORD},', environment),
+    ).toBeNull();
+    expect(findPlaintextSecretInText('Environment=DB_PASSWORD=$(cat)', environment)).toBeNull();
+    expect(
+      findPlaintextSecretInText('Environment=DB_PASSWORD=hunter2secret;', environment),
+    ).toEqual({ keyName: 'DB_PASSWORD', maskedValue: 'hunt\u2026et' });
   });
 
   it('does not leak semicolons into systemd ExecStart maskedValue', async () => {
@@ -120,12 +149,17 @@ describe('item #24: shell assignment maskedValue trailing punctuation', () => {
     expect(serializeResult(result)).not.toContain('super-secret-token-1');
   });
 
-  it('does not leak semicolons into Dockerfile RUN maskedValue', async () => {
+  it('preserves trailing commas in systemd Environment maskedValue', async () => {
     const dir = makeTempDir();
     const targetPath = writeFixtureFile(
       dir,
-      'Dockerfile',
-      ['FROM alpine:3.19', 'USER 10001', 'RUN DB_PASSWORD=hunter2secret; echo done', ''].join('\n'),
+      'env.service',
+      [
+        '[Service]',
+        'User=10001',
+        'Environment=API_TOKEN=super-secret-token-1, OTHER=value',
+        '',
+      ].join('\n'),
     );
 
     const result = await runAudit(targetPath);
@@ -133,8 +167,72 @@ describe('item #24: shell assignment maskedValue trailing punctuation', () => {
 
     expect(validateToolRunResult(result)).toEqual(result);
     expect(secrets).toHaveLength(1);
+    expect(secrets[0]?.['keyName']).toBe('API_TOKEN');
+    expect(secrets[0]?.['maskedValue']).toBe('supe\u20261,');
+    expect(serializeResult(result)).not.toContain('super-secret-token-1');
+  });
+
+  it('does not leak semicolons into Dockerfile RUN/CMD/ENTRYPOINT maskedValue', async () => {
+    const dir = makeTempDir();
+    const targetPath = writeFixtureFile(
+      dir,
+      'Dockerfile',
+      [
+        'FROM alpine:3.19',
+        'USER 10001',
+        'RUN DB_PASSWORD=hunter2secret; echo done',
+        'CMD API_TOKEN=super-secret-token-1; echo done',
+        'ENTRYPOINT AUTH_TOKEN=another-secret-token-2&& echo done',
+        '',
+      ].join('\n'),
+    );
+
+    const result = await runAudit(targetPath);
+    const secrets = plaintextSecretFindings(result);
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(secrets).toHaveLength(3);
+    expect(secrets.map((data) => data['keyName'])).toEqual([
+      'DB_PASSWORD',
+      'API_TOKEN',
+      'AUTH_TOKEN',
+    ]);
+    expect(secrets.map((data) => data['maskedValue'])).toEqual([
+      'hunt\u2026et',
+      'supe\u2026-1',
+      'anot\u2026-2',
+    ]);
+    const serialized = serializeResult(result);
+    expect(serialized).not.toContain('hunter2secret');
+    expect(serialized).not.toContain('super-secret-token-1');
+    expect(serialized).not.toContain('another-secret-token-2');
+  });
+
+  it('preserves trailing punctuation in Dockerfile ENV/ARG maskedValue', async () => {
+    const dir = makeTempDir();
+    const targetPath = writeFixtureFile(
+      dir,
+      'Dockerfile',
+      [
+        'FROM alpine:3.19',
+        'USER 10001',
+        'ENV DB_PASSWORD=hunter2secret,',
+        'ARG API_TOKEN=super-secret-token-1;',
+        '',
+      ].join('\n'),
+    );
+
+    const result = await runAudit(targetPath);
+    const secrets = plaintextSecretFindings(result);
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(secrets).toHaveLength(2);
     expect(secrets[0]?.['keyName']).toBe('DB_PASSWORD');
-    expect(secrets[0]?.['maskedValue']).toBe('hunt\u2026et');
-    expect(serializeResult(result)).not.toContain('hunter2secret');
+    expect(secrets[0]?.['maskedValue']).toBe('hunt\u2026t,');
+    expect(secrets[1]?.['keyName']).toBe('API_TOKEN');
+    expect(secrets[1]?.['maskedValue']).toBe('supe\u20261;');
+    const serialized = serializeResult(result);
+    expect(serialized).not.toContain('hunter2secret');
+    expect(serialized).not.toContain('super-secret-token-1');
   });
 });

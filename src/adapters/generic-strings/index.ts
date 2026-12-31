@@ -12,9 +12,12 @@ import type {
   ToolDescriptor,
   ToolOutput,
 } from '../../core/types.js';
+import { redactSecretsInText } from '../shared/secrets.js';
+import { executeSecretScan, secretScanTool } from './secret-scan.js';
 
 const ADAPTER_ID = 'generic-strings';
 const TOOL_NAME = 'generic_strings_extract';
+const SECRET_SCAN_TOOL_NAME = 'generic_secret_scan';
 const TARGET_KIND = 'generic-file';
 const CHUNK_SIZE = 64 * 1024;
 const TITLE_VALUE_LIMIT = 60;
@@ -418,7 +421,7 @@ export const genericStringsAdapter: TargetAdapter = {
   id: ADAPTER_ID,
   name: 'Generic Strings',
   description:
-    'Extracts printable strings from any regular file by scanning raw bytes, attaching byte-offset evidence to every match.',
+    'Extracts printable strings and scans for masked secrets from any regular file by scanning raw bytes, attaching byte-offset evidence to every match.',
   targetKinds: [
     {
       id: TARGET_KIND,
@@ -427,33 +430,34 @@ export const genericStringsAdapter: TargetAdapter = {
     },
   ],
   externalTools: [],
-  tools: [extractTool],
+  tools: [extractTool, secretScanTool],
   detect: () => 0.1,
   async validateTarget(input: TargetInput): Promise<TargetValidation> {
     try {
       await fs.access(input.path, fsConstants.R_OK);
       return { ok: true };
     } catch {
+      const rawLabel = redactSecretsInText(input.raw);
+      const pathLabel = redactSecretsInText(input.path);
       return {
         ok: false,
         error: new WardError({
           code: 'TARGET_REJECTED',
-          message: `Target "${input.raw}" is not readable`,
+          message: `Target "${rawLabel}" is not readable`,
           hint: 'Check the file permissions and try again.',
-          details: { path: input.path },
+          details: { path: pathLabel },
         }),
       };
     }
   },
   async execute(tool: string, context: ToolContext): Promise<ToolOutput> {
-    if (tool !== TOOL_NAME) {
-      throw new WardError({
-        code: 'TOOL_NOT_FOUND',
-        message: `Adapter "${ADAPTER_ID}" does not provide tool "${tool}"`,
-        hint: `Available tools for this adapter: ${TOOL_NAME}.`,
-        details: { tool, adapter: ADAPTER_ID },
-      });
-    }
-    return executeExtract(context);
+    if (tool === TOOL_NAME) return executeExtract(context);
+    if (tool === SECRET_SCAN_TOOL_NAME) return executeSecretScan(context);
+    throw new WardError({
+      code: 'TOOL_NOT_FOUND',
+      message: `Adapter "${ADAPTER_ID}" does not provide tool "${tool}"`,
+      hint: `Available tools for this adapter: ${SECRET_SCAN_TOOL_NAME}, ${TOOL_NAME}.`,
+      details: { tool, adapter: ADAPTER_ID },
+    });
   },
 };
