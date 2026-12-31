@@ -105,6 +105,15 @@ function isNonEmptyStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.length > 0 && value.every((item) => isNonEmptyString(item));
 }
 
+/** Deep JSON equality via canonical serialization; non-JSON values never compare equal. */
+function canonicalEquals(a: unknown, b: unknown): boolean {
+  try {
+    return canonicalJson(a as JsonValue) === canonicalJson(b as JsonValue);
+  } catch {
+    return false;
+  }
+}
+
 const ISO_TIMESTAMP = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,3})?Z$/;
 
 function isTimestamp(value: unknown): value is string {
@@ -353,8 +362,10 @@ function validateFinding(value: unknown, path: string, issues: string[]): void {
  * Validate an unknown value against the result contract. Throws WardError
  * (RESULT_INVALID) listing every violated invariant; returns the value typed
  * as ToolRunResult otherwise. The structural rules mirror
- * schema/ward-result.schema.json; finding ids must additionally be unique
- * (a semantic rule JSON Schema cannot express).
+ * schema/ward-result.schema.json; the validator additionally enforces the
+ * semantic rules JSON Schema cannot express: unique finding ids,
+ * meta.target.adapter === meta.adapter, and every finding's meta matching the
+ * result meta (target, tool, adapter, timestamp).
  */
 export function validateToolRunResult(value: unknown): ToolRunResult {
   const issues: string[] = [];
@@ -366,6 +377,22 @@ export function validateToolRunResult(value: unknown): ToolRunResult {
     issues.push('schemaVersion: expected ' + RESULT_SCHEMA_VERSION);
   }
   validateMetaFields(value['meta'], 'meta', issues, true);
+  const resultMeta = value['meta'];
+  if (
+    isRecord(resultMeta) &&
+    isRecord(resultMeta['target']) &&
+    isNonEmptyString(resultMeta['target']['adapter']) &&
+    isNonEmptyString(resultMeta['adapter']) &&
+    resultMeta['target']['adapter'] !== resultMeta['adapter']
+  ) {
+    issues.push(
+      'meta.target.adapter: must equal meta.adapter ("' +
+        resultMeta['target']['adapter'] +
+        '" != "' +
+        resultMeta['adapter'] +
+        '")',
+    );
+  }
   const findings = value['findings'];
   if (!Array.isArray(findings)) {
     issues.push('findings: expected array');
@@ -375,6 +402,27 @@ export function validateToolRunResult(value: unknown): ToolRunResult {
       const path = 'findings[' + index + ']';
       const before = issues.length;
       validateFinding(finding, path, issues);
+      if (isRecord(resultMeta) && isRecord(finding) && isRecord(finding['meta'])) {
+        const findingMeta = finding['meta'];
+        const resultTarget = resultMeta['target'];
+        const findingTarget = findingMeta['target'];
+        if (
+          isRecord(resultTarget) &&
+          isRecord(findingTarget) &&
+          !canonicalEquals(resultTarget, findingTarget)
+        ) {
+          issues.push(path + '.meta.target: must equal meta.target');
+        }
+        if (findingMeta['tool'] !== resultMeta['tool']) {
+          issues.push(path + '.meta.tool: must equal meta.tool');
+        }
+        if (findingMeta['adapter'] !== resultMeta['adapter']) {
+          issues.push(path + '.meta.adapter: must equal meta.adapter');
+        }
+        if (findingMeta['timestamp'] !== resultMeta['timestamp']) {
+          issues.push(path + '.meta.timestamp: must equal meta.timestamp');
+        }
+      }
       if (issues.length === before && isRecord(finding) && typeof finding['id'] === 'string') {
         const id = finding['id'];
         if (seen.has(id)) issues.push(path + '.id: duplicate finding id "' + id + '"');

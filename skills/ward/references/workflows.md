@@ -32,7 +32,7 @@
    ```
    MCP 示例：`{ "name": "generic_strings_extract", "arguments": { "target": "/abs/path/sample.bin", "pattern": "flag\\{[^}]+\\}" } }`。
 4. **如果 `data.truncated: true` 或想覆盖非 ASCII 线索**：
-   - 读取 `limitations` 中给出的提示（`additional matching strings may exist after byte offset 0x...`），用 `offset` + `limit` 继续：
+   - 读取 `limitations` 中给出的提示（`additional matching strings may exist after byte offset 0x...`）：其中的 `0x...` 是**绝对文件字节偏移**，用 `offset = 该偏移 + 1` 配合 `limit` 继续（`data.scannedBytes` 只是本次请求范围内扫描的字节数，不是绝对位置）。例如提示为 `after byte offset 0xfff` 时从 `offset: 4096` 继续：
      ```sh
      node dist/cli/main.js run generic_strings_extract --target ./sample.bin --args '{"offset":4096,"limit":65536,"maxResults":500}' --json
      ```
@@ -82,7 +82,7 @@
    - 错误信息/内部路径：`--args '{"pattern":"(error|exception|failed|panic).{0,120}"}'`
    - 私钥/证书标记：`--args '{"pattern":"-----BEGIN [A-Z ]+-----"}'`
    - 注意：`generic_strings_extract` 的 `pattern` 是 JavaScript 正则且不带 flags；如需大小写不敏感，使用等价字符类（如 `[Aa][Pp][Ii]`）而不是 `(?i)`。
-5. 处理截断（`truncated: true`）：根据 `limitations` 的字节提示用 `offset`/`limit` 分段重扫，避免遗漏高 offset 区域；必要时用 `encoding: "utf16le"` 再扫一次。
+5. 处理截断（`truncated: true`）：`limitations` 的字节提示是绝对文件偏移，把它 + 1 作为 `offset` 并用 `limit` 分段重扫，避免遗漏高 offset 区域；必要时用 `encoding: "utf16le"` 再扫一次。
 6. 交叉验证：对每个凭据/endpoint 候选，按 `offset`/`length` 用 `xxd` 回读上下文（例如前后 256 字节）确认它确实是赋值/配置，而不是误报的随机字符串；记录 `verification.method`。
 7. 生成 conclusion（每个风险点一条），引用对应 observation id，给出 `cwe`（如硬编码凭据 `CWE-798`）、`tags`、`confidence`（静态支持但未运行时确认通常 0.6–0.9）与 `verification: { status: "unverified", method: "..." }`；按模板报告（Summary / Scope & authorization / Target metadata / Observations / Conclusions / Verification / Limitations / Next steps）。
 
@@ -115,7 +115,7 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
 
 **其他需要处理的情况**
 
-- **`data.truncated: true`**：不是错误，但结果不完整 → 用 `offset`/`limit` 或更高 `maxResults` / 更窄 `pattern` 跟进，并在报告中标注截断。
+- **`data.truncated: true`**：不是错误，但结果不完整 → 用 `limitations` 给出的绝对字节偏移 + 1 作为 `offset`（配合 `limit`），或更高 `maxResults` / 更窄 `pattern` 跟进，并在报告中标注截断。
 - **无匹配（`returned: 0`）**：结果仍合法（`findings: []`），不能据此断言"文件中没有相关字符串"——可能被 `minLength`/`pattern`/`encoding`/`limit` 过滤或文件被压缩/加密；换个参数再扫或说明未覆盖的原因。
 
 ---

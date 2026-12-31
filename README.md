@@ -8,7 +8,7 @@ Ward is organized in three layers:
 
 | Layer                    | What it is                                                                                                                                                     | Where it lives                                                                                             |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| **1. MCP tool surface**  | Target adapters expose read-only tools with agent-guiding descriptions, JSON Schema arguments and static limitations.                                          | `src/core/`, `src/adapters/`, CLI `dist/cli/main.js`, MCP server `dist/mcp/server.js`                      |
+| **1. MCP tool surface**  | Target adapters expose read-only tools with agent-guiding descriptions, JSON Schema draft 2020-12 arguments and static limitations.                            | `src/core/`, `src/adapters/`, CLI `dist/cli/main.js`, MCP server `dist/mcp/server.js`                      |
 | **2. Skill methodology** | Agent instructions for when and how to use Ward: scope & authorization, tool selection, evidence collection, cross-verification, reporting and citation rules. | `skills/ward/SKILL.md` + `skills/ward/references/`                                                         |
 | **3. Evidence contract** | One shared `ToolRunResult` model (observations vs conclusions, evidence, limitations, meta) with a public JSON Schema.                                         | `src/core/types.ts`, `src/core/evidence.ts`, `schema/ward-result.schema.json`, `docs/evidence-contract.md` |
 
@@ -203,7 +203,7 @@ Every Ward tool returns a `ToolRunResult`:
 ```
 
 - **Observations vs conclusions in two sentences:** tool output is always `findingType: "observation"` — a verifiable fact (e.g. an ASCII string at byte offset 0x120, backed by `evidence`). A `findingType: "conclusion"` is an analyst/agent vulnerability or risk claim derived from observations; it **must** carry `confidence` (0..1), non-empty `references` to the observation finding ids it relies on, and at least one `evidence` entry.
-- Every finding must have at least one `evidence` entry, a non-empty `limitations` list and `meta` (target, tool, adapter, timestamp); finding ids are unique within a result; unknown properties are rejected.
+- Every finding must have at least one `evidence` entry, a non-empty `limitations` list and `meta` (target, tool, adapter, timestamp); finding ids are unique within a result, `meta.target.adapter` equals `meta.adapter`, and every finding `meta` equals the result `meta` (target/tool/adapter/timestamp); unknown properties are rejected.
 - The normative prose is [docs/evidence-contract.md](docs/evidence-contract.md); the structural contract is [schema/ward-result.schema.json](schema/ward-result.schema.json) (JSON Schema 2020-12).
 
 Validate a result against the schema with Ajv 2020-12:
@@ -218,7 +218,7 @@ const ok = validate(JSON.parse(resultText));
 if (!ok) console.error(validate.errors);
 ```
 
-Or use the built library, which also enforces the one semantic rule JSON Schema cannot express (finding ids must be unique) and checks timestamp validity:
+Or use the built library, which also enforces the semantic rules JSON Schema cannot express (unique finding ids, `meta.target.adapter === meta.adapter`, and every finding `meta` equal to the result `meta`) and checks timestamp validity:
 
 ```js
 import { deserializeResult } from './dist/index.js';

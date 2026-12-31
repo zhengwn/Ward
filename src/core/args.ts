@@ -1,4 +1,4 @@
-import { Ajv } from 'ajv';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ErrorObject, ValidateFunction } from 'ajv';
 import { WardError } from './errors.js';
 import type { JsonObject, JsonSchema, ToolDescriptor } from './types.js';
@@ -9,7 +9,7 @@ export interface ArgumentIssue {
   message: string;
 }
 
-const ajv = new Ajv({ allErrors: true, useDefaults: true, strict: true });
+const ajv = new Ajv2020({ allErrors: true, useDefaults: true, strict: true });
 
 const validatorCache = new WeakMap<ToolDescriptor, ValidateFunction>();
 
@@ -47,7 +47,7 @@ export function getToolValidator(tool: ToolDescriptor): ValidateFunction {
     throw new WardError({
       code: 'INVALID_ARGUMENT',
       message: `Tool "${tool.name}" has an invalid inputSchema: ${error instanceof Error ? error.message : String(error)}`,
-      hint: 'Fix the JSON Schema declared by the adapter so it compiles with Ajv.',
+      hint: 'Fix the JSON Schema (draft 2020-12) declared by the adapter so it compiles with Ajv 2020-12.',
       details: { tool: tool.name },
     });
   }

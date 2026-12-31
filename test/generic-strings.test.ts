@@ -21,6 +21,14 @@ async function expectWardError(promise: Promise<unknown>): Promise<WardError> {
 
 const toolLimitations = genericStringsAdapter.tools[0]!.limitations;
 
+function truncationOffset(result: ToolRunResult): number {
+  const line = result.limitations.find((candidate) => candidate.includes('maxResults='));
+  if (line === undefined) throw new Error('Expected a truncation limitation');
+  const match = /after byte offset 0x([0-9a-f]+)\./.exec(line);
+  if (match === null) throw new Error(`Unexpected truncation limitation: ${line}`);
+  return parseInt(match[1]!, 16);
+}
+
 describe('generic-strings adapter', () => {
   let workDir: string;
 
@@ -398,6 +406,92 @@ describe('generic-strings adapter', () => {
     const text = serializeResult(result);
     expect(deserializeResult(text)).toEqual(result);
     expect(serializeResult(deserializeResult(text))).toBe(text);
+  });
+
+  it('reports the absolute file byte offset in the truncation hint when offset > 0 (ascii)', async () => {
+    const content = Buffer.alloc(1200, 0);
+    Buffer.from('STR_ONE_AAAAA\0STR_TWO_BBBBB\0STR_THREE_CCC\0', 'latin1').copy(content, 1000);
+    const targetPath = writeTarget('offset-ascii.bin', content);
+
+    const result = await runExtract(targetPath, { offset: 1000, maxResults: 1 });
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]!.data).toMatchObject({ value: 'STR_ONE_AAAAA', offset: 1000 });
+    expect(result.data).toMatchObject({ truncated: true, scannedBytes: 13 });
+
+    const scanned = result.data?.['scannedBytes'] as number;
+    const expectedHint = 1000 + scanned - 1;
+    expect(expectedHint).toBe(0x3f4);
+    expect(truncationOffset(result)).toBe(expectedHint);
+    expect(result.limitations).toContain(
+      `Output truncated at maxResults=1; additional matching strings may exist after byte offset 0x${expectedHint.toString(16)}.`,
+    );
+    const truncationLine = result.limitations.find((line) => line.includes('maxResults=1'));
+    expect(truncationLine).toContain('0x3f4.');
+    expect(truncationLine).not.toContain('0xc.');
+
+    // Follow-up from the absolute hint + 1 yields the next string, not the first again.
+    const followUp = await runExtract(targetPath, {
+      offset: truncationOffset(result) + 1,
+      maxResults: 1,
+    });
+    expect(followUp.findings).toHaveLength(1);
+    expect(followUp.findings[0]!.data).toMatchObject({ value: 'STR_TWO_BBBBB', offset: 1014 });
+    expect((followUp.findings[0]!.data as { offset: number }).offset).toBeGreaterThan(1000);
+
+    // Starting at the reported last scanned byte (0x3f4 = 1012) also advances.
+    const fromHint = await runExtract(targetPath, {
+      offset: truncationOffset(result),
+      maxResults: 1,
+    });
+    expect(fromHint.findings[0]!.data).toMatchObject({ value: 'STR_TWO_BBBBB', offset: 1014 });
+
+    // Control: a full-range scan from offset 0 reports the same absolute hint.
+    const control = await runExtract(targetPath, { maxResults: 1 });
+    expect(control.findings[0]!.data).toMatchObject({ value: 'STR_ONE_AAAAA', offset: 1000 });
+    expect(control.limitations).toContain(
+      'Output truncated at maxResults=1; additional matching strings may exist after byte offset 0x3f4.',
+    );
+    expect(truncationOffset(control)).toBe(1012);
+  });
+
+  it('reports the absolute file byte offset in the truncation hint when offset > 0 (utf16le)', async () => {
+    const content = Buffer.alloc(1200, 0);
+    Buffer.from('UONE_AAAA', 'utf16le').copy(content, 1000);
+    Buffer.from('UTWO_BBBB', 'utf16le').copy(content, 1020);
+    const targetPath = writeTarget('offset-utf16.bin', content);
+
+    const result = await runExtract(targetPath, {
+      offset: 1000,
+      encoding: 'utf16le',
+      maxResults: 1,
+    });
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]!.data).toEqual({
+      value: 'UONE_AAAA',
+      offset: 1000,
+      length: 18,
+      encoding: 'utf16le',
+    });
+    const scanned = result.data?.['scannedBytes'] as number;
+    expect(scanned).toBe(18);
+    const expectedHint = 1000 + scanned - 1;
+    expect(expectedHint).toBe(0x3f9);
+    expect(truncationOffset(result)).toBe(expectedHint);
+    expect(truncationOffset(result)).toBeGreaterThanOrEqual(1000);
+    expect(result.limitations).toContain(
+      `Output truncated at maxResults=1; additional matching strings may exist after byte offset 0x${expectedHint.toString(16)}.`,
+    );
+
+    const followOffset = truncationOffset(result) + 1;
+    expect(followOffset % 2).toBe(0);
+    const followUp = await runExtract(targetPath, {
+      offset: followOffset,
+      encoding: 'utf16le',
+      maxResults: 1,
+    });
+    expect(followUp.findings).toHaveLength(1);
+    expect(followUp.findings[0]!.data).toMatchObject({ value: 'UTWO_BBBB', offset: 1020 });
+    expect((followUp.findings[0]!.data as { offset: number }).offset).toBeGreaterThan(1000);
   });
 
   it('reports TARGET_NOT_FOUND for a missing target', async () => {

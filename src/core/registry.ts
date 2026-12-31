@@ -255,7 +255,7 @@ class Registry implements AdapterRegistry {
       if (schemaError !== null) {
         throw registryError(
           `Tool "${toolName}" has an invalid inputSchema: ${schemaError}`,
-          'Fix the JSON Schema declared in ToolDescriptor.inputSchema so it compiles with Ajv.',
+          'Fix the JSON Schema (JSON Schema draft 2020-12, Ajv 2020-12) declared in ToolDescriptor.inputSchema so it compiles. Omit "$schema" or set "https://json-schema.org/draft/2020-12/schema"; other dialects such as draft-07 are rejected.',
           { adapter: id, tool: toolName },
         );
       }

@@ -75,7 +75,8 @@ Ward is a **security analysis toolkit for coding agents** — an MCP server plus
   Layer 3 — Evidence contract spans every output above:
   ToolRunResult (src/core/types.ts, src/core/evidence.ts)
   → serializeResult() canonical JSON → schema/ward-result.schema.json
-  → validateToolRunResult() / validateToolRunResult() mirrors schema + unique finding ids
+  → validateToolRunResult() mirrors schema + semantic rules
+    (unique finding ids, meta.target.adapter === meta.adapter, finding meta === result meta)
 ```
 
 The **catalog** (`src/core/catalog.ts`) turns the registry into the JSON shapes served by `ward targets --json`, `ward tools --json` and MCP `tools/list`. The **runner** (`src/core/runner.ts`) is the only path from a tool request to a `ToolRunResult`.
@@ -113,14 +114,14 @@ The **catalog** (`src/core/catalog.ts`) turns the registry into the JSON shapes 
 
 #### `ToolDescriptor`
 
-| Field         | Type         | Requirement                                                                                           |
-| ------------- | ------------ | ----------------------------------------------------------------------------------------------------- |
-| `name`        | `string`     | MCP-safe `/^[a-z0-9_]+$/`, unique across all adapters (e.g. `generic_strings_extract`).               |
-| `description` | `string`     | Non-empty, agent-guiding: purpose + when to use.                                                      |
-| `returns`     | `string`     | Non-empty: finding `data` shape, `output.data` fields and `summary`.                                  |
-| `inputSchema` | `JsonSchema` | JSON Schema object with `type: "object"`; must compile with Ajv; must NOT declare `target` or `kind`. |
-| `limitations` | `string[]`   | Non-empty array of non-empty strings; always appended to the result.                                  |
-| `readOnly`    | `boolean`    | Must be `true` in Phase 1.                                                                            |
+| Field         | Type         | Requirement                                                                                                                                                                                                                   |
+| ------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`        | `string`     | MCP-safe `/^[a-z0-9_]+$/`, unique across all adapters (e.g. `generic_strings_extract`).                                                                                                                                       |
+| `description` | `string`     | Non-empty, agent-guiding: purpose + when to use.                                                                                                                                                                              |
+| `returns`     | `string`     | Non-empty: finding `data` shape, `output.data` fields and `summary`.                                                                                                                                                          |
+| `inputSchema` | `JsonSchema` | JSON Schema **draft 2020-12** object with `type: "object"`; must compile with Ajv 2020-12 (omit `$schema` or set the 2020-12 meta-schema; other dialects such as draft-07 are rejected); must NOT declare `target` or `kind`. |
+| `limitations` | `string[]`   | Non-empty array of non-empty strings; always appended to the result.                                                                                                                                                          |
+| `readOnly`    | `boolean`    | Must be `true` in Phase 1.                                                                                                                                                                                                    |
 
 #### Supporting types
 
@@ -144,7 +145,7 @@ These are the exact payloads behind `ward targets --json` (`{ "targets": [...] }
 ### 3.3 Registry semantics (`src/core/registry.ts`)
 
 - **Static built-in registration:** `src/adapters/index.ts` exports `builtinAdapters` (currently `[genericStringsAdapter]`), `createBuiltinRegistry()` and the lazily created process-wide `getDefaultRegistry()`. `createRegistry({ adapters?, loaders? })` builds an isolated registry for tests or plugins.
-- **Registration is validated and atomic.** `register(adapter)` validates adapter id/name/description, ≥ 1 target kind with valid unique kind ids, label and description, ≥ 1 tool with valid name, description, returns, `readOnly: true`, non-empty limitations, an object `inputSchema` that compiles with Ajv and does not declare reserved properties `target`/`kind`, and `externalTools` entries with name/purpose/installHint and boolean `required`, with no duplicate names. All checks pass before anything is committed; violations throw `INVALID_ARGUMENT` with a hint and details.
+- **Registration is validated and atomic.** `register(adapter)` validates adapter id/name/description, ≥ 1 target kind with valid unique kind ids, label and description, ≥ 1 tool with valid name, description, returns, `readOnly: true`, non-empty limitations, an object `inputSchema` that compiles with Ajv 2020-12 (JSON Schema draft 2020-12) and does not declare reserved properties `target`/`kind`, and `externalTools` entries with name/purpose/installHint and boolean `required`, with no duplicate names. All checks pass before anything is committed; violations throw `INVALID_ARGUMENT` with a hint and details.
 - **Sorting:** adapters by id, target kinds by kind id, tools by tool name.
 - **Catalog selectors:** `listTools(selector?)` returns all tools when no selector is given. A selector matching a **target kind id takes precedence** over an adapter id; otherwise an adapter id selects that adapter's tools. An unknown selector throws `INVALID_ARGUMENT` listing available kinds and adapters.
 - **Dynamic plugin hook:** `registerLoader(loader)` validates `{ id, load() }` and unique loader ids; `loadPlugins()` runs each registered loader **once** (a completed loader is skipped, a running one is awaited, a failed one rethrows its stored error), expects an array of adapters and registers them. Loader failures are wrapped as `INTERNAL_ERROR` (with the loader id in details) unless they are already a `WardError`. Phase 1 does not auto-discover plugins; the hook is the extension point.
@@ -165,7 +166,7 @@ These are the exact payloads behind `ward targets --json` (`{ "targets": [...] }
 5. **`adapter.validateTarget({ path, kind, raw })`:** `ok: false` propagates its `WardError` (or `TARGET_REJECTED` if it wasn't one); a thrown `WardError` is rethrown, any other throw becomes `TARGET_REJECTED` with the adapter id.
 6. **Tool lookup on the resolved adapter:** if the adapter does not expose `request.tool`, throw `TOOL_NOT_FOUND` — message distinguishes "not available for target kind ..." (tool registered elsewhere) from "Unknown tool ..."; hint lists the adapter's available tools and suggests `ward tools <kind>`.
 7. **Required external tools probe:** for each `adapter.externalTools` with `required === true`, call the probe (`hasExternalTool(name)`). Probe failure → `INTERNAL_ERROR`. Not found → `MISSING_EXTERNAL_TOOL` with `hint = installHint` and details `{ tool, purpose, installHint, adapter, requestedTool }`. **Never fall back** to a degraded mode.
-8. **Argument validation** (`src/core/args.ts`): raw `args` (default `{}`) are JSON-cloned, validated with Ajv (`allErrors`, `useDefaults`, `strict`); schema defaults are applied to the clone. Invalid → `INVALID_ARGUMENT` with `details: { tool, issues: [{ path, message }] }` and hint to run `ward tools`.
+8. **Argument validation** (`src/core/args.ts`): raw `args` (default `{}`) are JSON-cloned, validated with Ajv 2020-12 (`allErrors`, `useDefaults`, `strict`; JSON Schema draft 2020-12); schema defaults are applied to the clone. A tool `inputSchema` that declares another `$schema` dialect (e.g. draft-07) is rejected at registration with `INVALID_ARGUMENT` and an actionable hint. Invalid args → `INVALID_ARGUMENT` with `details: { tool, issues: [{ path, message }] }` and hint to run `ward tools`.
 9. **Target digest:** stream the file through SHA-256 (`computeSha256`); read failures → `TARGET_REJECTED`. Build `TargetRef { path, kind, adapter, sizeBytes, sha256 }`.
 10. **`adapter.execute(tool, { target, args, timestamp })`:** `timestamp = now()`; a thrown `WardError` propagates; any other error becomes `TOOL_EXECUTION_FAILED` with `{ tool, adapter, cause }`.
 11. **Finalize + validate:** `finalizeResult` checks `output` is a plain object with a `findings` array (`RESULT_INVALID`). Limitations = tool static limitations (in order, deduplicated) followed by `output.limitations`. Each draft: evidence must be a non-empty array and `data` must be present (`RESULT_INVALID`); `id` defaults to `<tool>:<index+1>`, explicit/duplicate ids are checked (`RESULT_INVALID`); `findingType` defaults to `observation`; finding limitations use the draft's non-empty limitations or fall back to the tool's static limitations; `meta` is stamped `{ target, tool, adapter, timestamp }`. Result `meta` = `{ target, tool, adapter, timestamp, wardVersion, durationMs }` (`durationMs` = rounded non-negative wall clock). Optional `summary`/`data` are copied from output. Finally `validateToolRunResult(result)` enforces the evidence contract.
@@ -244,8 +245,8 @@ Entry: `dist/mcp/server.js`, started with `node dist/mcp/server.js`, transport s
   1. raw bytes only — compressed/encrypted/custom-encoded strings are not decoded;
   2. ASCII printable runs and UTF-16LE ASCII runs only — UTF-8 multibyte and other encodings are not decoded into Unicode;
   3. no semantic, cross-reference or disassembly analysis — raw string matches only.
-- **Output:** `summary = "<returned> string(s) extracted from <scannedBytes> scanned byte(s) (encoding: <encoding>)." (+ " Output truncated.")`; `data = { scannedBytes, returned, truncated, encoding, minLength }`.
-- **Truncation semantics:** scanning stops as soon as `maxResults` matching strings have been collected; `scannedBytes` records how far the scan got, `truncated = true` when scanning stopped before the end of the requested range, and an extra run-level limitation is added: `Output truncated at maxResults=<maxResults>; additional matching strings may exist after byte offset 0x<lastScannedByte>` (where `lastScannedByte = max(0, scannedBytes - 1)`). Callers must follow up with a higher `maxResults` and/or an `offset` / `pattern` rather than assuming completeness.
+- **Output:** `summary = "<returned> string(s) extracted from <scannedBytes> scanned byte(s) (encoding: <encoding>)." (+ " Output truncated.")`; `data = { scannedBytes, returned, truncated, encoding, minLength }`. `output.data.scannedBytes` is the number of bytes scanned inside the requested range (`offset..offset+limit`), **not** an absolute file position.
+- **Truncation semantics:** scanning stops as soon as `maxResults` matching strings have been collected; `scannedBytes` records how far the scan got within the requested range, `truncated = true` when scanning stopped before the end of that range, and an extra run-level limitation is added: `Output truncated at maxResults=<maxResults>; additional matching strings may exist after byte offset 0x<lastScannedByte>`, where `lastScannedByte = rangeStart + scannedBytes - 1` is an **absolute** file byte offset (`rangeStart = min(offset, fileSize)`). Callers follow up with a higher `maxResults` and/or `offset = lastScannedByte + 1` / `pattern` rather than assuming completeness.
 - **Errors:** non-string/invalid `pattern` → `INVALID_ARGUMENT` (`details.pattern`); odd `offset` with `utf16le` → `INVALID_ARGUMENT` (`details.offset`); unreadable file → `TARGET_REJECTED`; direct `execute` with another tool name → `TOOL_NOT_FOUND`.
 
 ### 3.9 Phase 1 scope and extension hooks
@@ -319,7 +320,7 @@ ToolRunResult {
 - A `findingType: "conclusion"` is a vulnerability/risk claim derived from observations. It **must** carry `confidence` (number 0..1) and non-empty `references` (observation finding ids — `Finding.references` is optional for observations).
 - Every finding **must** have ≥ 1 `evidence` entry and ≥ 1 limitation (finding `limitations` non-empty; the runner falls back to the tool's static limitations). Result-level `limitations` must also be non-empty.
 - No tool in Phase 1 emits conclusions; conclusions are authored by analysts/agents using the same `Finding` shape (wrapped in a `ToolRunResult` envelope so the same validator/schema apply).
-- Semantic rule beyond JSON Schema: finding `id`s must be unique within a result; the validator enforces it (`RESULT_INVALID`).
+- Semantic rules beyond JSON Schema: finding `id`s must be unique within a result, `meta.target.adapter` must equal `meta.adapter`, and every finding `meta` must match the result `meta` (target, tool, adapter, timestamp); the validator enforces them (`RESULT_INVALID`).
 
 ### 5.3 Evidence kinds
 
@@ -338,8 +339,8 @@ ToolRunResult {
 - **`canonicalJson(value)`** (`src/core/evidence.ts`): object keys sorted lexicographically at every depth, array order preserved, no whitespace, `undefined` properties skipped, JSON values only.
 - **`serializeResult(result)`**: validates the result first (throws `RESULT_INVALID`), then returns canonical JSON. CLI `--json` and MCP `content[0].text`/structured payload use this form.
 - **`deserializeResult(text)`**: parses and validates; invalid JSON or contract violations throw `WardError` `RESULT_INVALID` with `details.issues`. Round-trip: `deserializeResult(serializeResult(r))` deep-equals `r` for valid results.
-- **`validateToolRunResult(value)`**: mirrors `schema/ward-result.schema.json` structurally (strict: unknown properties rejected at every level) and adds the one semantic rule JSON Schema cannot express (unique finding ids) plus timestamp validity via `Date.parse`. Tests assert schema/validator agreement (`test/contract-security.test.ts`, `test/evidence.test.ts`).
-- **`schema/ward-result.schema.json`**: public structural contract (JSON Schema 2020-12, `$id`, `additionalProperties: false`, `if/then` requiring `confidence` + `references` when `findingType` is `conclusion`). `docs/evidence-contract.md` is the normative prose.
+- **`validateToolRunResult(value)`**: mirrors `schema/ward-result.schema.json` structurally (strict: unknown properties rejected at every level) and adds the semantic rules JSON Schema cannot express: unique finding ids, `meta.target.adapter === meta.adapter`, every finding `meta` equal to the result `meta` for target/tool/adapter/timestamp, plus timestamp validity via `Date.parse`. Tests assert schema/validator agreement (`test/contract-security.test.ts`, `test/evidence.test.ts`), with validator-only tests for the semantic rules.
+- **`schema/ward-result.schema.json`**: public structural contract (JSON Schema 2020-12, `$id`, `additionalProperties: false`, `if/then` requiring `confidence` + `references` when `findingType` is `conclusion`). The JSON Schema alone is structural; the semantic rules above are enforced by `validateToolRunResult`. `docs/evidence-contract.md` is the normative prose. Tool argument schemas (`ToolDescriptor.inputSchema`) are separate JSON Schema draft 2020-12 contracts validated with Ajv 2020-12.
 - **`schemaVersion: 1`** is the unreleased Phase 1 contract; the security fields (`findingType`, `confidence`, `cwe`, `tags`, `verification`, `references`) are finalized now. Future breaking changes bump `schemaVersion`.
 
 ### 5.5 Phase 1 scope and roadmap
@@ -368,7 +369,7 @@ Phase 1 ships `generic-strings` as the reference adapter. Recommended order for 
 
 ### 7.1 Adding a built-in adapter
 
-1. Create `src/adapters/<name>/index.ts` exporting a `TargetAdapter`: `id`, `name`, `description`, `targetKinds`, `externalTools`, `tools` (agent-guiding `description`, `returns`, JSON Schema `inputSchema` with property descriptions, non-empty static `limitations`), `detect`, `validateTarget`, `execute`. Remember: no `target`/`kind` properties in `inputSchema` (reserved by CLI/MCP); tool names `[a-z0-9_]+` unique; kind ids `[a-z0-9-]+` unique.
+1. Create `src/adapters/<name>/index.ts` exporting a `TargetAdapter`: `id`, `name`, `description`, `targetKinds`, `externalTools`, `tools` (agent-guiding `description`, `returns`, JSON Schema **draft 2020-12** `inputSchema` with property descriptions, non-empty static `limitations`), `detect`, `validateTarget`, `execute`. Remember: `inputSchema` must omit `$schema` or set `https://json-schema.org/draft/2020-12/schema` (other dialects such as draft-07 are rejected with `INVALID_ARGUMENT`); no `target`/`kind` properties in `inputSchema` (reserved by CLI/MCP); tool names `[a-z0-9_]+` unique; kind ids `[a-z0-9-]+` unique.
 2. Register it in `src/adapters/index.ts` (`builtinAdapters`).
 3. Keep tool logic in the adapter; never in CLI/MCP. Throw `WardError` for expected failures with actionable hints; never silently degrade.
 4. Emit observations; never conclusions. Attach `evidence` (≥ 1), `limitations` (or rely on tool static fallback), `data`; use `FindingDraft` without `meta` (runner stamps it).

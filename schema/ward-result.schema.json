@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/zhengwn/Ward/main/schema/ward-result.schema.json",
   "title": "Ward ToolRunResult",
-  "description": "Result produced by a Ward analysis tool (CLI --json, MCP tools/call, or the library). Every finding is independently verifiable: evidence + limitations + meta, with optional security semantics (findingType, confidence, cwe, tags, verification, references). Finding ids must be unique within findings (semantic rule not expressible in JSON Schema).",
+  "description": "Result produced by a Ward analysis tool (CLI --json, MCP tools/call, or the library). Every finding is independently verifiable: evidence + limitations + meta, with optional security semantics (findingType, confidence, cwe, tags, verification, references). This schema enforces the structural rules only; validateToolRunResult additionally enforces semantic rules JSON Schema cannot express: finding ids must be unique within findings, meta.target.adapter must equal meta.adapter, and every finding.meta must equal the result meta for target, tool, adapter and timestamp.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "meta", "findings", "limitations"],
