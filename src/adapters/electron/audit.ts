@@ -124,6 +124,7 @@ export async function executeElectronAudit(context: ToolContext): Promise<ToolOu
     let binarySkipped = 0;
     let oversizeSkipped = 0;
     let outOfBoundsSkipped = 0;
+    let unpackedSkipped = 0;
     let remainingAfterCap = 0;
     let examined = 0;
     for (let index = 0; index < header.entries.length; index += 1) {
@@ -144,6 +145,11 @@ export async function executeElectronAudit(context: ToolContext): Promise<ToolOu
       if (hasNodeModulesSegment(entry.path)) {
         skipped += 1;
         nodeModulesSkipped += 1;
+        continue;
+      }
+      if (entry.unpacked) {
+        skipped += 1;
+        unpackedSkipped += 1;
         continue;
       }
       if (!defaultTextLikeFile(entry.path)) {
@@ -207,6 +213,13 @@ export async function executeElectronAudit(context: ToolContext): Promise<ToolOu
         'Skipped ' +
           String(linksSkipped) +
           ' ASAR link entry(ies); symbolic links are not followed.',
+      );
+    }
+    if (unpackedSkipped > 0) {
+      runLimitations.push(
+        'Skipped ' +
+          String(unpackedSkipped) +
+          ' unpacked ASAR entry(ies); app.asar.unpacked content is outside the archive and is not scanned.',
       );
     }
     if (nonTextSkipped > 0) {

@@ -1,13 +1,13 @@
 import { chmodSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { builtinAdapters } from '../src/adapters/index.js';
 import { collectFrontendArtifacts } from '../src/adapters/frontend/collect.js';
 import {
   frontendAdapter,
   frontendAuditTool,
   frontendSecretScanTool,
 } from '../src/adapters/frontend/index.js';
+import { genericStringsAdapter } from '../src/adapters/generic-strings/index.js';
 import { checkSchemaCompiles } from '../src/core/args.js';
 import { WardError } from '../src/core/errors.js';
 import { deserializeResult, serializeResult, validateToolRunResult } from '../src/core/evidence.js';
@@ -41,7 +41,7 @@ import {
 const FIXED_NOW = '2028-01-01T00:00:00.000Z';
 const ARROW = ' → ';
 
-const registry = createRegistry({ adapters: [...builtinAdapters, frontendAdapter] });
+const registry = createRegistry({ adapters: [genericStringsAdapter, frontendAdapter] });
 
 function runWith(request: RunRequest): Promise<ToolRunResult> {
   return runTool(request, { registry, now: () => FIXED_NOW, version: WARD_VERSION });
