@@ -1,0 +1,450 @@
+import { createHash } from 'node:crypto';
+import type { Stats } from 'node:fs';
+import {
+  accessSync,
+  constants as fsConstants,
+  createReadStream,
+  promises as fs,
+  statSync,
+} from 'node:fs';
+import path from 'node:path';
+import { getDefaultRegistry } from '../adapters/index.js';
+import { validateToolArgs } from './args.js';
+import { WardError, isWardError } from './errors.js';
+import { validateToolRunResult } from './evidence.js';
+import type {
+  Evidence,
+  Finding,
+  FindingDraft,
+  FindingMeta,
+  JsonObject,
+  ResultMeta,
+  RunOptions,
+  RunRequest,
+  TargetAdapter,
+  TargetKind,
+  TargetRef,
+  ToolDescriptor,
+  ToolOutput,
+  ToolRunResult,
+} from './types.js';
+import { WARD_VERSION } from './version.js';
+
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function isPlainObject(value: unknown): value is JsonObject {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Default external-tool probe: look for an executable file named `name` in
+ * each directory of PATH. Limitations: no shell aliases, functions or
+ * builtins; no Windows PATHEXT case folding beyond trying the raw name and
+ * common extensions; PATH entries are not expanded (~ is left as-is). This
+ * stays dependency-free and good enough for the external CLIs Ward checks.
+ */
+export function hasExecutableOnPath(name: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (name.length === 0) return false;
+  const pathValue = env['PATH'];
+  if (typeof pathValue !== 'string' || pathValue.length === 0) return false;
+  const directories = pathValue.split(path.delimiter).filter((entry) => entry.length > 0);
+  const extensions =
+    process.platform === 'win32'
+      ? (env['PATHEXT'] ?? '.EXE;.CMD;.BAT;.COM').split(';').filter((entry) => entry.length > 0)
+      : [''];
+  for (const directory of directories) {
+    for (const extension of extensions) {
+      const candidates =
+        extension === ''
+          ? [name]
+          : [name, name + extension.toLowerCase(), name + extension.toUpperCase()];
+      for (const candidateName of candidates) {
+        const candidate = path.join(directory, candidateName);
+        try {
+          const stats = statSync(candidate);
+          if (!stats.isFile()) continue;
+          accessSync(candidate, fsConstants.X_OK);
+          return true;
+        } catch {
+          // Try the next candidate.
+        }
+      }
+    }
+  }
+  return false;
+}
+
+async function computeSha256(filePath: string, rawTarget: string): Promise<string> {
+  const hash = createHash('sha256');
+  const stream = createReadStream(filePath);
+  try {
+    for await (const chunk of stream) {
+      hash.update(chunk as Uint8Array);
+    }
+  } catch (error) {
+    throw new WardError({
+      code: 'TARGET_REJECTED',
+      message: `Target "${rawTarget}" could not be read: ${errorMessage(error)}`,
+      hint: 'Check the file permissions and try again.',
+      details: { target: rawTarget, path: filePath },
+      cause: error,
+    });
+  }
+  return hash.digest('hex');
+}
+
+interface FinalizeParams {
+  output: ToolOutput;
+  tool: ToolDescriptor;
+  adapter: TargetAdapter;
+  target: TargetRef;
+  timestamp: string;
+  durationMs: number;
+  version: string;
+}
+
+function resultInvalid(message: string, hint: string, details: JsonObject): WardError {
+  return new WardError({ code: 'RESULT_INVALID', message, hint, details });
+}
+
+function finalizeResult(params: FinalizeParams): ToolRunResult {
+  const { output, tool, adapter, target, timestamp, durationMs, version } = params;
+  if (!isPlainObject(output) || !Array.isArray(output.findings)) {
+    throw resultInvalid(
+      `Tool "${tool.name}" returned an invalid output: expected an object with a findings array`,
+      `Fix adapter "${adapter.id}" so execute() returns a ToolOutput with a findings array.`,
+      { tool: tool.name, adapter: adapter.id },
+    );
+  }
+
+  const limitations: string[] = [];
+  const seenLimitations = new Set<string>();
+  const pushLimitation = (text: unknown): void => {
+    if (typeof text === 'string' && text.trim().length > 0 && !seenLimitations.has(text)) {
+      seenLimitations.add(text);
+      limitations.push(text);
+    }
+  };
+  for (const text of tool.limitations) pushLimitation(text);
+  if (Array.isArray(output.limitations)) {
+    for (const text of output.limitations) pushLimitation(text);
+  }
+
+  const findings: Finding[] = [];
+  const usedIds = new Set<string>();
+  const baseMeta: FindingMeta = { target, tool: tool.name, adapter: adapter.id, timestamp };
+  const drafts: unknown[] = output.findings;
+  drafts.forEach((rawDraft, index) => {
+    const positional = `#${index + 1}`;
+    if (!isPlainObject(rawDraft)) {
+      throw resultInvalid(
+        `Tool "${tool.name}" produced a malformed finding at position ${positional}`,
+        `Fix adapter "${adapter.id}" so every finding draft is an object.`,
+        { tool: tool.name, finding: positional },
+      );
+    }
+    const draft = rawDraft as unknown as FindingDraft;
+    const label =
+      typeof draft.id === 'string' && draft.id.trim().length > 0 ? draft.id : positional;
+    if (!Array.isArray(draft.evidence) || draft.evidence.length === 0) {
+      throw resultInvalid(
+        `Tool "${tool.name}" produced finding ${label} without evidence`,
+        `Every finding must carry at least one evidence entry; fix adapter "${adapter.id}".`,
+        { tool: tool.name, finding: label },
+      );
+    }
+    if (draft.data === undefined) {
+      throw resultInvalid(
+        `Tool "${tool.name}" produced finding ${label} without data`,
+        `Every finding must include a data payload; fix adapter "${adapter.id}".`,
+        { tool: tool.name, finding: label },
+      );
+    }
+
+    let id: string;
+    if (draft.id !== undefined) {
+      if (typeof draft.id !== 'string' || draft.id.trim().length === 0) {
+        throw resultInvalid(
+          `Tool "${tool.name}" produced a finding with an empty or invalid id`,
+          `Finding ids must be non-empty strings; fix adapter "${adapter.id}".`,
+          { tool: tool.name, finding: positional },
+        );
+      }
+      id = draft.id;
+    } else {
+      id = `${tool.name}:${index + 1}`;
+    }
+    if (usedIds.has(id)) {
+      throw resultInvalid(
+        `Tool "${tool.name}" produced duplicate finding id "${id}"`,
+        `Finding ids must be unique within a result; fix adapter "${adapter.id}".`,
+        { tool: tool.name, finding: id },
+      );
+    }
+    usedIds.add(id);
+
+    const customLimitations = Array.isArray(draft.limitations)
+      ? draft.limitations.filter(
+          (text): text is string => typeof text === 'string' && text.trim().length > 0,
+        )
+      : [];
+    const findingLimitations =
+      customLimitations.length > 0 ? customLimitations : [...tool.limitations];
+
+    const finding: Finding = {
+      id,
+      kind: draft.kind,
+      title: draft.title,
+      data: draft.data,
+      evidence: draft.evidence as Evidence[],
+      limitations: findingLimitations,
+      meta: { ...baseMeta },
+    };
+    if (draft.summary !== undefined) finding.summary = draft.summary;
+    findings.push(finding);
+  });
+
+  const meta: ResultMeta = {
+    target,
+    tool: tool.name,
+    adapter: adapter.id,
+    timestamp,
+    wardVersion: version,
+    durationMs,
+  };
+  const result: ToolRunResult = {
+    schemaVersion: 1,
+    meta,
+    findings,
+    limitations,
+  };
+  if (output.summary !== undefined) result.summary = output.summary;
+  if (output.data !== undefined) result.data = output.data;
+  return validateToolRunResult(result);
+}
+
+/**
+ * Shared runner used by both the CLI and the MCP server. Resolves the target,
+ * picks an adapter, validates arguments, enforces external tool
+ * prerequisites, runs the adapter tool and stamps/validates the final result.
+ */
+export async function runTool(
+  request: RunRequest,
+  options: RunOptions = {},
+): Promise<ToolRunResult> {
+  const startTime = performance.now();
+
+  if (typeof request !== 'object' || request === null) {
+    throw new WardError({
+      code: 'INVALID_ARGUMENT',
+      message: 'Run request must be an object',
+      hint: 'Call runTool with { target, tool, args? }.',
+    });
+  }
+  const rawTarget: unknown = request.target;
+  if (typeof rawTarget !== 'string' || rawTarget.trim().length === 0) {
+    throw new WardError({
+      code: 'INVALID_ARGUMENT',
+      message: 'A non-empty "target" path is required',
+      hint: 'Pass a path to a regular file, for example: ward run <tool> ./sample.bin',
+      details: { field: 'target' },
+    });
+  }
+  const toolName: unknown = request.tool;
+  if (typeof toolName !== 'string' || toolName.trim().length === 0) {
+    throw new WardError({
+      code: 'INVALID_ARGUMENT',
+      message: 'A non-empty "tool" name is required',
+      hint: 'Pass a registered tool name such as generic_strings_extract. Run "ward tools" to list tools.',
+      details: { field: 'tool' },
+    });
+  }
+  const requestedKind: unknown = request.kind;
+  if (
+    requestedKind !== undefined &&
+    (typeof requestedKind !== 'string' || requestedKind.trim().length === 0)
+  ) {
+    throw new WardError({
+      code: 'INVALID_ARGUMENT',
+      message: '"kind" must be a non-empty string when provided',
+      hint: 'Pass a target kind id such as "generic-file", or omit kind to auto-detect.',
+      details: { field: 'kind' },
+    });
+  }
+  const rawArgs: unknown = request.args;
+  if (rawArgs !== undefined && !isPlainObject(rawArgs)) {
+    throw new WardError({
+      code: 'INVALID_ARGUMENT',
+      message: '"args" must be a JSON object',
+      hint: 'Pass tool arguments as a JSON object, for example {"minLength": 4}.',
+      details: { field: 'args' },
+    });
+  }
+
+  const registry = options.registry ?? getDefaultRegistry();
+  const now = options.now ?? (() => new Date().toISOString());
+  const version = options.version ?? WARD_VERSION;
+  const probeExternalTool = options.hasExternalTool ?? hasExecutableOnPath;
+
+  const absPath = path.resolve(rawTarget);
+  let stats: Stats;
+  try {
+    stats = await fs.stat(absPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      throw new WardError({
+        code: 'TARGET_NOT_FOUND',
+        message: `Target "${rawTarget}" does not exist`,
+        hint: 'Check the path and try again.',
+        details: { target: rawTarget, path: absPath },
+      });
+    }
+    throw new WardError({
+      code: 'TARGET_REJECTED',
+      message: `Target "${rawTarget}" could not be inspected: ${errorMessage(error)}`,
+      hint: 'Check the file permissions and try again.',
+      details: { target: rawTarget, path: absPath },
+    });
+  }
+  if (!stats.isFile()) {
+    throw new WardError({
+      code: 'TARGET_NOT_A_FILE',
+      message: `Target "${rawTarget}" is not a regular file`,
+      hint: 'Pass a path to a regular file.',
+      details: { target: rawTarget, path: absPath },
+    });
+  }
+
+  const { adapter, kind } = await registry.resolveForPath({
+    path: absPath,
+    raw: rawTarget,
+    kind: typeof requestedKind === 'string' ? requestedKind : undefined,
+  });
+  const resolvedKind: TargetKind = kind;
+
+  let validation: { ok: true } | { ok: false; error: unknown };
+  try {
+    validation = await adapter.validateTarget({
+      path: absPath,
+      kind: resolvedKind.id,
+      raw: rawTarget,
+    });
+  } catch (error) {
+    if (isWardError(error)) throw error;
+    throw new WardError({
+      code: 'TARGET_REJECTED',
+      message: `Target "${rawTarget}" was rejected by adapter "${adapter.id}": ${errorMessage(error)}`,
+      hint: 'Check that the target is readable and supported by this adapter.',
+      details: { target: rawTarget, path: absPath, adapter: adapter.id },
+      cause: error,
+    });
+  }
+  if (!validation.ok) {
+    if (isWardError(validation.error)) throw validation.error;
+    throw new WardError({
+      code: 'TARGET_REJECTED',
+      message: `Target "${rawTarget}" was rejected by adapter "${adapter.id}"`,
+      hint: 'Check the target and try again.',
+      details: { target: rawTarget, path: absPath, adapter: adapter.id },
+    });
+  }
+
+  const adapterTool = adapter.tools.find((tool) => tool.name === toolName);
+  if (adapterTool === undefined) {
+    const availableTools = adapter.tools.map((tool) => tool.name).sort(compareStrings);
+    const knownElsewhere = registry.findTool(toolName);
+    const message =
+      knownElsewhere !== undefined
+        ? `Tool "${toolName}" is not available for target kind "${resolvedKind.id}"`
+        : `Unknown tool "${toolName}"`;
+    throw new WardError({
+      code: 'TOOL_NOT_FOUND',
+      message,
+      hint: `Available tools for ${resolvedKind.id}: ${availableTools.join(', ')}. Run "ward tools ${resolvedKind.id}".`,
+      details: {
+        tool: toolName,
+        kind: resolvedKind.id,
+        adapter: adapter.id,
+        availableTools,
+      },
+    });
+  }
+
+  for (const external of adapter.externalTools) {
+    if (external.required !== true) continue;
+    let present: boolean;
+    try {
+      present = await probeExternalTool(external.name);
+    } catch (error) {
+      if (isWardError(error)) throw error;
+      throw new WardError({
+        code: 'INTERNAL_ERROR',
+        message: `Failed to probe external tool "${external.name}": ${errorMessage(error)}`,
+        hint: `Check that "${external.name}" is installed and that PATH can be scanned.`,
+        details: { tool: external.name, adapter: adapter.id },
+        cause: error,
+      });
+    }
+    if (!present) {
+      throw new WardError({
+        code: 'MISSING_EXTERNAL_TOOL',
+        message: `Required external tool "${external.name}" was not found on PATH`,
+        hint: external.installHint,
+        details: {
+          tool: external.name,
+          purpose: external.purpose,
+          installHint: external.installHint,
+          adapter: adapter.id,
+          requestedTool: toolName,
+        },
+      });
+    }
+  }
+
+  const validatedArgs = validateToolArgs(adapterTool, rawArgs ?? {});
+  const sha256 = await computeSha256(absPath, rawTarget);
+  const target: TargetRef = {
+    path: absPath,
+    kind: resolvedKind.id,
+    adapter: adapter.id,
+    sizeBytes: stats.size,
+    sha256,
+  };
+  const timestamp = now();
+
+  let output: ToolOutput;
+  try {
+    output = await adapter.execute(adapterTool.name, { target, args: validatedArgs, timestamp });
+  } catch (error) {
+    if (isWardError(error)) throw error;
+    const message = errorMessage(error);
+    throw new WardError({
+      code: 'TOOL_EXECUTION_FAILED',
+      message: `Tool "${adapterTool.name}" failed: ${message}`,
+      hint: `This is likely a bug in adapter "${adapter.id}". Re-run with --json for the error details.`,
+      details: { tool: adapterTool.name, adapter: adapter.id, cause: message },
+      cause: error,
+    });
+  }
+
+  const elapsed = performance.now() - startTime;
+  const durationMs = Number.isFinite(elapsed) ? Math.max(0, Math.round(elapsed)) : 0;
+  return finalizeResult({
+    output,
+    tool: adapterTool,
+    adapter,
+    target,
+    timestamp,
+    durationMs,
+    version,
+  });
+}

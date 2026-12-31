@@ -262,10 +262,12 @@ export function deserializeResult(text: string): ToolRunResult {
   try {
     parsed = JSON.parse(text) as unknown;
   } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
     throw new WardError({
       code: 'RESULT_INVALID',
-      message: `Result is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+      message: `Result is not valid JSON: ${reason}`,
       hint: 'Pass a string produced by serializeResult() or the CLI --json output.',
+      details: { issues: [`result: invalid JSON (${reason})`] },
     });
   }
   return validateToolRunResult(parsed);
