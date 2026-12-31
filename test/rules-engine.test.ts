@@ -480,15 +480,25 @@ describe('evaluateRules', () => {
     expect(JSON.parse(JSON.stringify(input))).toEqual(before);
   });
 
-  it('defaults to the built-in rule packs (empty in the foundation stage)', () => {
+  it('defaults to the built-in rule packs (website pack registered)', () => {
     expect(getBuiltinRulePacks()).toBe(builtinRulePacks);
+    expect(builtinRulePacks.map((pack) => pack.id)).toEqual(['website']);
     const output = evaluateRules({
       toolName: 'website_audit',
       facts: [makeFact()],
       observations: [makeObservation()],
       timestamp: FIXED_TIME,
     });
-    expect(output).toEqual({ conclusions: [], rulePacks: [], rulesEvaluated: 0, rulesMatched: 0 });
+    expect(output.rulePacks).toEqual([{ id: 'website', version: '1.0.0' }]);
+    expect(output.rulesEvaluated).toBe(25);
+    expect(output.rulesMatched).toBe(5);
+    expect(output.conclusions.map((conclusion) => conclusion.id)).toEqual([
+      'website_audit:rule:web.headers.missing-csp',
+      'website_audit:rule:web.headers.missing-nosniff',
+      'website_audit:rule:web.headers.missing-frame-protection',
+      'website_audit:rule:web.headers.missing-referrer-policy',
+      'website_audit:rule:web.transport.https-redirect-missing',
+    ]);
   });
 
   it('produces conclusions the runner accepts and validates end to end', async () => {
