@@ -100,7 +100,7 @@ Website evidence 形如：
 
 ### 4.1 Phase 3 本地前端 / Electron evidence 约定（复用既有 kinds，无新增 kind）
 
-- **`source` 约定**：目录 target（`web-frontend`、`electron-app`）为相对 target root 的正斜杠路径（如 `src/main.js`、`config/.env.production`）；单文件 target（`javascript-bundle`、`asar-archive`）为文件 basename 或归档条目 `source` 的 `<archive basename>:<entry path>` 形式（如 `app.asar:dist/main.js`）；source-map 内嵌源码为 `<map relative path> → <sources[i]>`（有界）。`location` 为 1-based 的 `{ line, column }`，位于该 `source` 内容内。
+- **`source` 约定**：目录 target（`web-frontend`、`electron-app`）为相对 target root 的正斜杠路径（如 `src/main.js`、`config/.env.production`）；单文件 target（`javascript-bundle`、`asar-archive`）为文件 basename 或归档条目 `source` 的 `<archive basename>:<entry path>` 形式（如 `app.asar:dist/main.js`）；source-map 内嵌源码为 `<map relative path> → <sources[i]>`（有界）。`location` 为 1-based 的 `{ line, column }`，位于该 `source` 内容内。所有 label 位置（标题、`data.file`、evidence `source`/note、limitations、summary、ASAR/source-map label）都经 secret 掩码，如 `AKIAZ7Q2XK9MPL4RTUVW.js` 显示为 `AKIA…VW.js`。
 - **`location`**：文本匹配/secret/pattern/SRI/CSP/debug/openExternal 等事实；`snippet` ≤200 字符且经 `redactSecretsInText()` 掩码；`note` 描述检查项；`extra` 极简。
 - **`json`**：`package.json` 依赖等结构化字段，`source` 为相对 `package.json`，`extra` 含 `{ keyPath, ... }`（key 所在行/列已知时带 `location`）。
 - **`file`**：app 级事实（如 Electron navigation/auto-update 姿态、`mainFiles`/`files` 中每个相关文件），`source` 为相对文件路径。
@@ -116,9 +116,9 @@ Website evidence 形如：
 **Secret 掩码策略（强制）**：
 
 - 原始 secret 值**绝不**出现在任何 result 字段：evidence 的 `data`/`snippet`/`note`/`extra`、finding 的 `data`/`summary`/`limitations`、`result.data`、run `limitations` 都不得包含。
-- 只报告 `maskSecret(raw)` 的结果：原始值长度 >= 10 时为**前 4 字符 + `…`（U+2026）+ 后 2 字符**，否则 `<redacted>`（空白值也是 `<redacted>`）；私钥块折叠为 `-----BEGIN ... PRIVATE KEY----- <redacted>`（body 与 END 行不输出）。
-- 所有来自文件文本的 snippet/note/fact 都先经 `src/adapters/shared/secrets.ts` 的 `redactSecretsInText()`；`.env`/`.env.*` 只报告排序去重的 key 名称（最多 50）与 `keyCount`，绝不报告值；source-map 的 `sourcesContent` 作为虚拟源文件扫描并同样掩码；ASAR 条目文本同样扫描/掩码。
-- Curated 检测器只做文本匹配，不验证/不使用 secret，不发起网络请求。Secret findings 保持 `findingType: "observation"`。
+- 只报告 `maskSecret(raw)` 的结果：原始值长度 >= 10 时为**前 4 字符 + `…`（U+2026）+ 后 2 字符**，否则 `<redacted>`（空白值也是 `<redacted>`）；私钥块折叠为 `-----BEGIN ... PRIVATE KEY----- <redacted>`（body 与 END 行不输出，超长单行私钥也完整清除）。
+- 所有来自文件文本的 snippet/note/fact 都先经 `src/adapters/shared/secrets.ts` 的 `redactSecretsInText()`，它同时移除 URL userinfo 并把敏感 query 参数值（`token`/`access_token`/`api_key`/`apikey`/`key`/`secret`/`auth`/`password`/`signature`/`sig`/`credential` 等）替换为 `<redacted>`；`redactUrlCredentials()` 可单独使用；`redactSecretsInJsonValue()` 对输出对象做递归字符串脱敏（标题、`data.file`、evidence `source`/note、limitations、summary、ASAR/源码 map label 也都被脱敏）。`.env`/`.env.*` 只报告排序去重的 key 名称（最多 50）与 `keyCount`，绝不报告值；source-map 的 `sourcesContent` 作为虚拟源文件扫描并同样掩码；ASAR 条目文本同样扫描/掩码。
+- Curated 检测器（`SECRET_PATTERNS`）匹配 private key、AWS access key id、Google API key、Stripe live secret key、GitHub/Slack token、JWT、所列 key 名（含 `token`/`jwt`/`auth`/`credential`/`access_token`/`refresh_token`/`api_key` 等）的引号赋值（值长度 >= 12，跳过明显占位符）以及 `localStorage`/`sessionStorage` 对敏感 key 的 `setItem(key, "value")` 字面量；只做文本匹配，不验证/不使用 secret，不发起网络请求。Secret findings 保持 `findingType: "observation"`。
 
 ## 5. 引用规则（Citation）
 

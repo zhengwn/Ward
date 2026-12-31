@@ -69,12 +69,13 @@ export interface DirectoryWalkResult {
   filesDiscovered: number;
   /** files.length. */
   filesScanned: number;
-  /** Total skipped (large + binary + symlink + other). */
+  /** Total skipped (large + binary + symlink + other + unreadable). */
   filesSkipped: number;
   skippedLarge: number;
   skippedBinary: number;
   skippedSymlink: number;
   skippedOther: number;
+  skippedUnreadable: number;
   bytesRead: number;
   truncated: boolean;
   /** Human-readable deterministic truncation reasons (maxFiles, maxTotalBytes, oversize file skipped). */
@@ -146,7 +147,7 @@ export async function walkTextFiles(
 
   let skippedSymlink = 0;
   let skippedOther = 0;
-  let unreadable = 0;
+  let skippedUnreadable = 0;
   const candidates: CandidateFile[] = [];
 
   const visit = async (absDir: string, relDir: string, isRoot: boolean): Promise<void> => {
@@ -158,8 +159,7 @@ export async function walkTextFiles(
         const message = error instanceof Error ? error.message : String(error);
         throw new Error(`Unable to read directory "${rootAbs}": ${message}`, { cause: error });
       }
-      skippedOther += 1;
-      unreadable += 1;
+      skippedUnreadable += 1;
       return;
     }
     const sorted = [...entries].sort((a, b) => compareStrings(a.name, b.name));
@@ -209,8 +209,7 @@ export async function walkTextFiles(
     try {
       stats = await lstat(candidate.absolutePath);
     } catch {
-      skippedOther += 1;
-      unreadable += 1;
+      skippedUnreadable += 1;
       continue;
     }
     if (stats.isSymbolicLink()) {
@@ -236,8 +235,7 @@ export async function walkTextFiles(
     try {
       buffer = await readFile(candidate.absolutePath);
     } catch {
-      skippedOther += 1;
-      unreadable += 1;
+      skippedUnreadable += 1;
       continue;
     }
     if (isBinaryBuffer(buffer)) {
@@ -269,12 +267,9 @@ export async function walkTextFiles(
       `Stopped scanning after ${bytesRead} byte(s) (maxTotalBytes=${maxTotalBytes} limit); remaining files were not scanned.`,
     );
   }
-  if (unreadable > 0) {
-    truncationReasons.push(`Skipped ${unreadable} unreadable file(s) or director(ies).`);
-  }
-
   const filesScanned = files.length;
-  const filesSkipped = skippedLarge + skippedBinary + skippedSymlink + skippedOther;
+  const filesSkipped =
+    skippedLarge + skippedBinary + skippedSymlink + skippedOther + skippedUnreadable;
 
   return {
     files,
@@ -285,6 +280,7 @@ export async function walkTextFiles(
     skippedBinary,
     skippedSymlink,
     skippedOther,
+    skippedUnreadable,
     bytesRead,
     truncated,
     truncationReasons,
@@ -309,8 +305,11 @@ export function walkLimitations(result: DirectoryWalkResult): string[] {
   }
   if (result.skippedOther > 0) {
     lines.push(
-      `Skipped ${result.skippedOther} other file(s) or entry(ies) excluded by the text-like allowlist or unreadable.`,
+      `Skipped ${result.skippedOther} other file(s) or entry(ies) excluded by the text-like allowlist or unsupported entry type.`,
     );
+  }
+  if (result.skippedUnreadable > 0) {
+    lines.push(`Skipped ${result.skippedUnreadable} unreadable file(s) or director(ies).`);
   }
   for (const reason of result.truncationReasons) lines.push(reason);
   return lines;
