@@ -476,3 +476,33 @@ Phase 1 tools never emit conclusions. An analyst/agent packages a conclusion in 
   "summary": "1 conclusion derived from observation generic_strings_extract:1."
 }
 ```
+
+## 14. Local frontend and Electron tool conventions (Phase 3)
+
+Phase 3 adds local directory and single-file analysis tools (`frontend`: `frontend_audit`, `frontend_secret_scan`; `electron`: `electron_audit`) and their rule packs (`frontend`, `electron`). The contract stays at `schemaVersion: 1`: no new evidence kinds, finding fields or result fields are added; existing kinds are reused with the conventions below.
+
+### Targets
+
+- Directory targets (`web-frontend`, `electron-app`): `TargetRef` carries the absolute resolved `path`, the target `kind` and the owning `adapter`; `sizeBytes` and `sha256` MUST be omitted (there is no single file to hash).
+- Single-file targets (`javascript-bundle`, `asar-archive`): regular file targets, so `TargetRef` includes `sizeBytes` and `sha256` as for any file target.
+- Directory walks skip `.git`, `.hg`, `.svn`, `node_modules`, `.cache`, `.turbo`, `.parcel-cache`, `__pycache__` and `.venv`; symlinks are never followed (counted and reported in a limitation); over-size files are skipped without partial reads; `maxFiles`, `maxFileSizeBytes` and `maxTotalBytes` caps stop the scan with `truncated: true` in `data` plus an explicit run limitation.
+
+### Evidence sources
+
+- `source` is the path relative to the target root with forward slashes (e.g. `src/main.js`, `config/.env.production`); for single-file targets it is the file basename (e.g. `app.js`).
+- ASAR entries use `<archive basename>:<entry path>` (e.g. `app.asar:dist/main.js`); the location is inside the entry content (1-based line/column) and snippets are bounded.
+- Source-map embedded sources use `<map relative path> → <sources[i]>` (bounded); map bodies are never dumped.
+- Existing evidence kinds are reused: `location` for text matches (`location { line, column }` 1-based, bounded secret-redacted `snippet` <= 200 characters, `note` describing the check), `json` for `package.json` facts (`extra.keyPath`), `file` for app-level facts (one entry per relevant file), and `string` where appropriate. No raw source-map body, archive dump or full file content is included in evidence.
+
+### Secret redaction (mandatory)
+
+- Raw secret values MUST NOT appear in any result field: not in `evidence` (`data`/`snippet`/`note`/`extra`), not in finding `data`/`summary`/`limitations`, not in `result.data`, and not in run limitations. All snippets, notes and fact payloads containing file text are passed through `redactSecretsInText()` (`src/adapters/shared/secrets.ts`) before being emitted.
+- Only masked values are reported: `maskSecret(raw)` returns the first 4 characters + `…` (U+2026) + the last 2 characters when the raw value length is >= 10, otherwise `<redacted>`; blank values are `<redacted>`. Private-key blocks collapse to their `-----BEGIN ... PRIVATE KEY-----` header followed by `<redacted>`; the key body and `END` line are never emitted.
+- Curated detectors (`SECRET_PATTERNS`, scanned in order): private-key block, AWS access key id, Google API key, Stripe live secret key, GitHub token, Slack token, JWT, and generic quoted assignments for listed key names with values of length >= 12 (obvious placeholders such as `changeme`, `your_`, `example`, `placeholder`, `<...>`, `redacted`, `undefined`, `null`, `process.env`, `xxx` and `****` are skipped). Overlapping matches keep the higher-priority (earlier) pattern. Detectors only match text; they never validate or use secrets and never make network requests.
+- Secret findings remain observations (`findingType: "observation"`) backed by the matching fact (`frontend.secret` / `electron.secret`) and, when rules are enabled, rule-backed conclusions cite those observation ids and copy the redacted evidence. Output JSON MUST be free of every raw secret value; tests serialize the whole result and assert this.
+
+### Finding data and determinism
+
+- Tool observations use deterministic ids (`<tool>:obs:<group>-<n>`) and normalized facts declared in `src/rules/facts.ts` (`FACT_KINDS.FRONTEND_*`, `FACT_KINDS.ELECTRON_*`).
+- `output.data` reports `targetKind`, `filesScanned`, `filesSkipped`, `bytesRead`, `truncated`, per-group observation counts, selected `rulePacks`, `rulesEvaluated` and `rulesMatched`; Electron ASAR scans additionally report `asarEntriesScanned` / `asarEntriesSkipped` (`null` for directory targets).
+- Local frontend/Electron tools are read-only and offline: no network requests, no JavaScript execution and no archive extraction to disk.
