@@ -38,12 +38,12 @@ Phase 2 起 Ward 包含独立的纯规则层（`src/rules/`）：collection 工�
    - `node dist/cli/main.js targets` — 列出 target kinds（`generic-file`、`website` 等，含 `KIND`、`ADAPTER`、`TOOLS`、`EXTERNAL TOOLS`、`DESCRIPTION`）。
    - `node dist/cli/main.js tools generic-file` — 按 target kind id 或 adapter id（`generic-strings`）筛选工具。
    - `node dist/cli/main.js tools website` — 查看 Phase 2 website adapter 的 `website_audit` / `website_tls_audit`。
-   - `node dist/cli/main.js tools website_audit --json` — 机器可读的 `{"tools": [...]}`，含 `inputSchema`、`returns`、`limitations`。
+   - `node dist/cli/main.js tools website --json` — 机器可读的 `{"tools": [...]}`（含 `website_audit` 与 `website_tls_audit`，字段有 `inputSchema`、`returns`、`limitations`）。
 3. **读描述再调用**：每个工具都有 `description`（用途 + 何时使用）、`returns`（返回字段）、`inputSchema`（参数 JSON Schema draft 2020-12 + 默认值）和 `limitations`（静态限制）。调用前必须读完这三项；不要猜测参数或返回结构。
 4. **外部工具**：Phase 2 已实现的工具（`generic_strings_extract`、`website_audit`、`website_tls_audit`）都不需要外部 executable，也不需要额外 npm 依赖（website 工具用 Node 内建网络能力）。未来 adapter 若依赖外部 executable，缺失时 Ward 会返回 `MISSING_EXTERNAL_TOOL`（带 `installHint`），**绝不伪造结果**，应告知用户安装什么。
 5. **网络边界（仅 website 工具）**：
    - `scope` 是**必填**的授权 host allow-list（1..32 项，精确 hostname 或 `*.example.com` 通配，不含 scheme/port/path）；目标 host 必须在 scope 内，缺失/非法 → `INVALID_ARGUMENT`（exit 2）；目标 host 在 scope 外 → 在任何请求发出前以 `TARGET_REJECTED`（exit 3）拒绝。
-   - 只发只读 `GET`（website tools 只做 GET/TLS 握手探测）；重定向手动跟随、最多 5 跳且只在 scope 内；TLS 证书校验保持开启。
+   - 只发只读 `GET`（website tools 只做 GET/TLS 握手探测）；重定向手动跟随、最多 5 跳且只在 scope 内；`website_audit` 的 TLS 证书校验保持开启，`website_tls_audit` 仅为读取证书与信任事实使用 `rejectUnauthorized=false`（记录 `authorized`/`hostnameValid`，不发送应用数据、不做漏洞利用）。
    - `website_audit` 只探测固定的 curated 暴露路径（`/.git/HEAD`、`/.env`、`/backup.zip`、`/server-status`、`/robots.txt`），不跟随 probe 重定向；响应正文捕获上限 16 KiB；不记录 cookie 值/Authorization；不做 payload/exploitation/auth crawl/fuzzing/CVE matching/port scanning/subdomain enumeration。
    - 限速/限流默认值：`rateLimitPerSecond: 2`（1..10）、`maxRequests: 100`（website_audit，1..100，含根请求+重定向+probe）、`timeoutMs: 10000`（100..30000）。
    - 本地文件工具（`generic_strings_extract`）始终不联网；只有显式传入 scope 的 website 工具会发起网络请求。
@@ -128,7 +128,7 @@ MCP `tools/call` 参数示例（`target` 必填，`kind` 可选，其余为工�
 在形成任何结论之前，先尝试**反驳**它：
 
 - 本地 strings：按报告出的 `offset`/`length` 重新读取目标字节独立核对（例如 `xxd -s <offset> -l <length> ./sample.bin` 或 `dd`），确认 `value`、`offset`、`length` 一致；或运行第二次定向扫描（精确 `pattern`、不同 `encoding`、局部 `offset`/`limit`）确认可复现。
-- Website：逐条复查 `evidence` 的 `snippet` / `note` / `extra`（headers、CORS、redirectChain、probe indicators、TLS certificate/protocol），确认规则结论引用的 observation id 确实存在于同一 result；需要时用特定 rule id 或 `"rules": "none"` 重新运行，对照 observation 事实与规则判断；TLS 可重跑 `website_tls_audit` 对比 certificate fingerprint / protocol / cipher。只允许只读复查：**不要**运行 exploits、payload、暴力破解、认证爬取，不要提交凭据或修改目标。
+- Website：逐条复查 observation 的 `data`（headers、CORS、redirectChain、cookie 属性、probe indicators、TLS certificate/protocol）与 `evidence` 的 `snippet` / `note` / `extra`（CORS/redirectChain、cookie 属性、probe indicators、TLS protocol/cipher/certificate），确认规则结论引用的 observation id 确实存在于同一 result；需要时用特定 rule id 或 `"rules": "none"` 重新运行，对照 observation 事实与规则判断；TLS 可重跑 `website_tls_audit` 对比 certificate fingerprint / protocol / cipher。只允许只读复查：**不要**运行 exploits、payload、暴力破解、认证爬取，不要提交凭据或修改目标。
 - 设置 `verification`：`{ "status": "verified" | "refuted" | "unverified", "method": "...", "notes": "..." }`；`method` 写可复现的步骤。
 - 严格区分**事实**（observation：某响应头缺失、TLS 证书不匹配、某 offset 上有某个字符串）与**解释**（conclusion：这构成某个风险/漏洞）。无法验证的解释必须标为 `unverified` 并降低 `confidence`。
 - **规则结论解读**：规则结论是静态的 deterministic claim（通常 `verification.status: "verified"`，method 为检查的请求/事实）；如存在 heuristic 规则则可能为 `unverified`。不要把规则结论升级为"可利用"或"已入侵"；impact confirmation 需要另行验证并在 limitations 说明。
@@ -170,7 +170,7 @@ MCP `tools/call` 参数示例（`target` 必填，`kind` 可选，其余为工�
    - 已独立验证/可复现（如字节复核一致、rule 的 deterministic fact 检查、`verification.status: "verified"`）：`>= 0.9`；
    - 有较强静态证据支持但未端到端复现（`verification.status: "unverified"`，方法明确）：`0.6–0.9`；
    - 只是假设/推测：`< 0.6`，标 `verification.status: "unverified"`，并在 `limitations` 中明确说明。
-6. **conclusion 模板**（agent conclusion；完整 `ToolRunResult` envelope，便于用 `deserializeResult` 或 `schema/ward-result.schema.json` 直接校验；注意它**不含 `rule`**；rule-backed conclusion 的合法示例见 `skills/ward/references/evidence-contract.md` §8）：
+6. **conclusion 模板**（agent conclusion；完整 `ToolRunResult` envelope，便于用 `deserializeResult` 或 `schema/ward-result.schema.json` 直接校验；注意它**不含 `rule`**；rule-backed conclusion 的合法示例见 `skills/ward/references/evidence-contract.md` §7(b)）：
 
 ```json
 {

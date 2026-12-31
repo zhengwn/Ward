@@ -22,13 +22,12 @@ Ward **does not support or endorse** bypassing DRM, license or authorization che
 
 Ward is source-available under the [MIT + No Capture License (MITNC-1.1)](LICENSE) © 2026 zhengwn. It is **not OSI open source** (GitHub classifies it as "Other"); the canonical license text is [the-shop/mitnc v1.1](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE).
 
-**Phase 2 direction (Option A):** the owner-approved Phase 2 scope is the website audit minimum closed loop plus the reusable rule layer — additive contract extensions (`severity`, `remediation`, `rule`, `http`/`tls` evidence, target sources `file`/`directory`/`url`), the independent rule engine in `src/rules/`, and the `website` adapter (URL target kind; tools `website_audit`, `website_tls_audit`; rule pack `website`). See [docs/phase2-analysis.md](docs/phase2-analysis.md) for the analysis and roadmap; Web frontend/Electron (Phase 3) and server-config (later) are not implemented yet.
+**Phase 2 (Option A, shipped):** the owner-approved Phase 2 scope is the website audit minimum closed loop plus the reusable rule layer — additive contract extensions (`severity`, `remediation`, `rule`, `http`/`tls` evidence, target sources `file`/`directory`/`url`), the independent rule engine in `src/rules/`, and the `website` adapter (URL target kind; tools `website_audit`, `website_tls_audit`; rule pack `website` with 25 rules) plus the website audit workflow in `skills/ward/`. See [docs/phase2-analysis.md](docs/phase2-analysis.md) for the analysis and roadmap; Web frontend/Electron (Phase 3) and server-config (later) are not implemented yet.
 
-## Status (Phase 1 + Phase 2 Option A foundation)
+## Status (Phase 1 + Phase 2 Option A)
 
 - **Shipped (Phase 1):** core framework (types, errors, evidence serialization/validation, registry, runner, catalog), the zero-dependency `generic-strings` adapter (`generic-file`), a CLI (`ward`, `dist/cli/main.js`), an MCP stdio server (`dist/mcp/server.js`), the public evidence contract + JSON Schema (`schema/ward-result.schema.json`) and the agent skill skeleton (`skills/ward/`).
-- **Shipped (Phase 2 Option A foundation):** additive contract extensions (`severity`, `remediation`, `rule`; evidence kinds `http` and `tls`), target sources (`file`/`directory`/`url`) with `TargetKind.source`, and the independent pure rule layer in `src/rules/` (`evaluateRules`, rule-pack/fact types, `FACT_KINDS`).
-- **Landing in the parallel Phase 2 stage:** the `website` adapter (target kind `website` with `source: "url"`; tools `website_audit` and `website_tls_audit`; built-in rule pack `website`) and the website audit workflow in `skills/ward/`. Those tools are not present in this foundation commit yet.
+- **Shipped (Phase 2 Option A):** additive contract extensions (`severity`, `remediation`, `rule`; evidence kinds `http` and `tls`), target sources (`file`/`directory`/`url`) with `TargetKind.source`, the independent pure rule layer in `src/rules/` (`evaluateRules`, rule-pack/fact types, `FACT_KINDS`), the `website` adapter (target kind `website` with `source: "url"`; tools `website_audit` and `website_tls_audit`), the built-in rule pack `website` (version `1.0.0`, 25 rules) and the website audit workflow in `skills/ward/`.
 - **Not yet implemented:** Phase 3 Web frontend/Electron adapters, later server-config baseline, Go/native/APK/.NET adapters (see [docs/design.md](docs/design.md) §6 and [docs/phase2-analysis.md](docs/phase2-analysis.md)), any GUI, and external-tool integrations (no Ghidra / jadx / ilspycmd support yet).
 - **No npm publish.** Build from source and run `node dist/...` directly.
 
@@ -99,7 +98,7 @@ ward run <tool> --target <target> [--kind <kind>] [--args '<json-object>'] [--js
 ```
 
 - `--target` is required; pass a file path, directory path or URL depending on the target kind (file kinds accept regular files; directory kinds are chosen with `--kind`; URL kinds accept `http(s)://` URLs).
-- `--kind` optionally forces a target kind (e.g. `generic-file`, or `website` for the Phase 2 URL kind); otherwise adapters are auto-detected via `detect()`.
+- `--kind` optionally forces a target kind (e.g. `generic-file` or the URL kind `website`); otherwise adapters are auto-detected via `detect()`.
 - `--args` is a JSON object of tool arguments, validated against the tool's `inputSchema` (defaults applied).
 - `ward <command> --help` prints command help.
 
@@ -149,7 +148,7 @@ Always point `args` at the **absolute** path of `dist/mcp/server.js` (run `npm r
 
 ### MCP tools are dynamic
 
-`tools/list` is generated from the registry at startup: **one MCP tool per registered tool**, using the tool's own name (currently `generic_strings_extract`). Each MCP tool:
+`tools/list` is generated from the registry at startup: **one MCP tool per registered tool**, using the tool's own name (currently `generic_strings_extract`, `website_audit`, `website_tls_audit`). Each MCP tool:
 
 - **description** = the tool's `description`, followed by `Returns: ...`, `Limitations: ...` and an explanation of the injected `target` / `kind` arguments;
 - **inputSchema** = the tool's argument schema plus two injected properties:
@@ -236,7 +235,7 @@ const result = deserializeResult(resultText); // throws WardError RESULT_INVALID
 src/
   core/            contracts + runtime: types, errors, evidence (canonical JSON + validation),
                    registry, args (Ajv validation), runner, catalog, version
-  adapters/        built-in target adapters (generic-strings; website in the Phase 2 stage)
+  adapters/        built-in target adapters (generic-strings, website)
   rules/           pure rule layer: types, fact payloads (facts.ts), evaluateRules engine, builtin packs
   cli/             CLI entry (src/cli/main.ts -> dist/cli/main.js, bin "ward")
   mcp/             MCP stdio server (src/mcp/server.ts -> dist/mcp/server.js)
