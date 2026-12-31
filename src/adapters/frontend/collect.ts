@@ -12,9 +12,9 @@ import type {
 } from '../../rules/facts.js';
 import type { RuleFact } from '../../rules/types.js';
 import {
-  findSecretsInText,
   redactSecretsInJsonValue,
   redactSecretsInText,
+  scanSecretsInText,
 } from '../shared/secrets.js';
 import { boundText, lineColumnAt } from '../shared/text.js';
 import { detectDebugIndicators, isEnvFileName, parseEnvKeys } from './env.js';
@@ -64,8 +64,10 @@ export interface FrontendCollection {
   /** Typed facts for the rule engine; each fact.observationId matches an observation. */
   facts: RuleFact[];
   counts: FrontendObservationCounts;
-  /** Run limitations discovered while collecting (parse errors, map failures). */
+  /** Run limitations discovered while collecting (parse errors, map failures, secret caps). */
   limitations: string[];
+  /** True when secret findings hit the per-run cap or adjacent PEM headers were merged. */
+  truncated: boolean;
 }
 
 interface DependencyEntry {
@@ -85,6 +87,8 @@ interface SourceMapObservationInput {
 }
 
 const MAX_MAP_LABEL_LENGTH = 300;
+/** Maximum secret observation findings emitted per frontend tool run. */
+export const MAX_FRONTEND_SECRET_FINDINGS = 1000;
 const MAX_MAP_PARSE_ERROR_LENGTH = 200;
 const MAX_SRI_URL_LENGTH = 256;
 const MAX_CSP_CONTENT_LENGTH = 512;
@@ -127,6 +131,9 @@ export function collectFrontendArtifacts(
   let patternN = 0;
   let sriN = 0;
   let cspN = 0;
+  let secretScanTruncated = false;
+  let mergedPrivateKeyHeaders = 0;
+  let secretCapReported = false;
 
   const byPath = new Map<string, ScannedTextFile>();
   for (const file of files) byPath.set(file.relativePath, file);
@@ -152,7 +159,36 @@ export function collectFrontendArtifacts(
   };
 
   const scanSecrets = (label: string, content: string): void => {
-    for (const match of findSecretsInText(content)) {
+    const remaining = MAX_FRONTEND_SECRET_FINDINGS - counts.secrets;
+    if (remaining <= 0) {
+      secretScanTruncated = true;
+      if (!secretCapReported) {
+        secretCapReported = true;
+        limitations.push(
+          'Secret findings are capped at ' +
+            String(MAX_FRONTEND_SECRET_FINDINGS) +
+            ' per run; remaining secret matches were not emitted (output is marked truncated).',
+        );
+      }
+      return;
+    }
+    const scan = scanSecretsInText(content, { maxMatches: remaining });
+    if (scan.mergedPrivateKeyHeaders > 0) {
+      mergedPrivateKeyHeaders += scan.mergedPrivateKeyHeaders;
+      secretScanTruncated = true;
+    }
+    if (scan.capped) {
+      secretScanTruncated = true;
+      if (!secretCapReported) {
+        secretCapReported = true;
+        limitations.push(
+          'Secret findings are capped at ' +
+            String(MAX_FRONTEND_SECRET_FINDINGS) +
+            ' per run; remaining secret matches were not emitted (output is marked truncated).',
+        );
+      }
+    }
+    for (const match of scan.matches) {
       secretN += 1;
       counts.secrets += 1;
       const observationId = prefix + ':obs:secret-' + secretN;
@@ -676,10 +712,19 @@ export function collectFrontendArtifacts(
     }
   }
 
+  if (mergedPrivateKeyHeaders > 0) {
+    limitations.push(
+      'Merged ' +
+        String(mergedPrivateKeyHeaders) +
+        ' adjacent unterminated private-key header(s) into a single finding during secret scanning; repeated unclosed PEM headers are reported once and output is marked truncated.',
+    );
+  }
+
   return {
     observations: redactSecretsInJsonValue(observations),
     facts: redactSecretsInJsonValue(facts),
     counts,
     limitations: redactSecretsInJsonValue(limitations),
+    truncated: secretScanTruncated,
   };
 }

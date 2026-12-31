@@ -1,5 +1,6 @@
 import { open } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
+import { redactSecretsInText } from '../shared/secrets.js';
 import { boundText } from '../shared/text.js';
 
 /** Maximum accepted ASAR header buffer length (4 MiB). */
@@ -78,6 +79,11 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Bound and secret-redact an entry name/path before including it in errors. */
+function safeLabel(value: string, maxLength: number): string {
+  return boundText(redactSecretsInText(value), maxLength);
+}
+
 async function readExact(handle: FileHandle, buffer: Buffer, position: number): Promise<number> {
   let total = 0;
   while (total < buffer.length) {
@@ -89,16 +95,16 @@ async function readExact(handle: FileHandle, buffer: Buffer, position: number): 
 }
 
 function validateEntryName(name: string, parentPath: string): void {
-  const where = parentPath === '' ? 'archive root' : `"${boundText(parentPath, 120)}"`;
+  const where = parentPath === '' ? 'archive root' : `"${safeLabel(parentPath, 120)}"`;
   if (name.length === 0 || name === '.' || name === '..') {
     throw new AsarFormatError(
-      `ASAR entry name "${boundText(name, 60)}" under ${where} is invalid.`,
+      `ASAR entry name "${safeLabel(name, 60)}" under ${where} is invalid.`,
       'entry-shape',
     );
   }
   if (name.includes('/') || name.includes('\\') || name.includes('\u0000')) {
     throw new AsarFormatError(
-      `ASAR entry name "${boundText(name, 100)}" under ${where} contains a path separator or NUL byte.`,
+      `ASAR entry name "${safeLabel(name, 100)}" under ${where} contains a path separator or NUL byte.`,
       'entry-shape',
     );
   }
@@ -109,7 +115,7 @@ function optionalBoolean(node: Record<string, unknown>, key: string, entryPath: 
   if (value === undefined) return false;
   if (typeof value !== 'boolean') {
     throw new AsarFormatError(
-      `ASAR entry "${boundText(entryPath, 120)}" has a non-boolean "${key}" field.`,
+      `ASAR entry "${safeLabel(entryPath, 120)}" has a non-boolean "${key}" field.`,
       'entry-shape',
     );
   }
@@ -199,7 +205,7 @@ function parseEntries(rootFiles: Record<string, unknown>): {
     const node = frame.nodes[name];
     if (!isRecord(node)) {
       throw new AsarFormatError(
-        `ASAR entry "${boundText(entryPath, 120)}" is not an object.`,
+        `ASAR entry "${safeLabel(entryPath, 120)}" is not an object.`,
         'entry-shape',
       );
     }
@@ -207,13 +213,13 @@ function parseEntries(rootFiles: Record<string, unknown>): {
       const children = node['files'];
       if (!isRecord(children)) {
         throw new AsarFormatError(
-          `ASAR directory entry "${boundText(entryPath, 120)}" has an invalid "files" map.`,
+          `ASAR directory entry "${safeLabel(entryPath, 120)}" has an invalid "files" map.`,
           'entry-shape',
         );
       }
       if (frame.depth + 1 > MAX_ASAR_NESTING_DEPTH) {
         throw new AsarFormatError(
-          `ASAR directory nesting exceeds the maximum supported depth of ${MAX_ASAR_NESTING_DEPTH} at "${boundText(entryPath, 120)}".`,
+          `ASAR directory nesting exceeds the maximum supported depth of ${MAX_ASAR_NESTING_DEPTH} at "${safeLabel(entryPath, 120)}".`,
           'invalid-structure',
         );
       }
@@ -233,14 +239,14 @@ function parseEntries(rootFiles: Record<string, unknown>): {
         Object.prototype.hasOwnProperty.call(node, 'size')
       ) {
         throw new AsarFormatError(
-          `ASAR entry "${boundText(entryPath, 120)}" mixes link and file fields.`,
+          `ASAR entry "${safeLabel(entryPath, 120)}" mixes link and file fields.`,
           'entry-shape',
         );
       }
       const link = node['link'];
       if (typeof link !== 'string' || link.length === 0) {
         throw new AsarFormatError(
-          `ASAR link entry "${boundText(entryPath, 120)}" has an invalid "link" target.`,
+          `ASAR link entry "${safeLabel(entryPath, 120)}" has an invalid "link" target.`,
           'entry-shape',
         );
       }
@@ -252,20 +258,20 @@ function parseEntries(rootFiles: Record<string, unknown>): {
     const rawSize = node['size'];
     if (rawOffset === undefined || rawSize === undefined) {
       throw new AsarFormatError(
-        `ASAR entry "${boundText(entryPath, 120)}" has an unsupported shape (expected a directory with "files", a "link" entry, or a file with "offset" and "size").`,
+        `ASAR entry "${safeLabel(entryPath, 120)}" has an unsupported shape (expected a directory with "files", a "link" entry, or a file with "offset" and "size").`,
         'entry-shape',
       );
     }
     if (typeof rawOffset !== 'string' || !/^\d+$/.test(rawOffset)) {
       throw new AsarFormatError(
-        `ASAR file entry "${boundText(entryPath, 120)}" has an invalid offset (expected a non-negative decimal string).`,
+        `ASAR file entry "${safeLabel(entryPath, 120)}" has an invalid offset (expected a non-negative decimal string).`,
         'entry-shape',
       );
     }
     const offset = Number(rawOffset);
     if (!Number.isSafeInteger(offset) || offset < 0) {
       throw new AsarFormatError(
-        `ASAR file entry "${boundText(entryPath, 120)}" has an out-of-range offset "${boundText(rawOffset, 40)}".`,
+        `ASAR file entry "${safeLabel(entryPath, 120)}" has an out-of-range offset "${boundText(rawOffset, 40)}".`,
         'entry-shape',
       );
     }
@@ -276,7 +282,7 @@ function parseEntries(rootFiles: Record<string, unknown>): {
       rawSize < 0
     ) {
       throw new AsarFormatError(
-        `ASAR file entry "${boundText(entryPath, 120)}" has an invalid size (expected a finite non-negative integer).`,
+        `ASAR file entry "${safeLabel(entryPath, 120)}" has an invalid size (expected a finite non-negative integer).`,
         'entry-shape',
       );
     }
@@ -350,7 +356,7 @@ async function parseAsarHandle(handle: FileHandle, archiveSize: number): Promise
       );
     }
     throw new AsarFormatError(
-      `ASAR header is not valid JSON: ${boundText(errorMessage(error), 160)}`,
+      `ASAR header is not valid JSON: ${redactSecretsInText(boundText(errorMessage(error), 160))}`,
       'invalid-json',
     );
   }
@@ -423,20 +429,20 @@ export async function readAsarEntry(
     entry.size < 0
   ) {
     throw new AsarFormatError(
-      `ASAR entry "${boundText(entry.path, 120)}" has an invalid data range.`,
+      `ASAR entry "${safeLabel(entry.path, 120)}" has an invalid data range.`,
       'out-of-bounds',
     );
   }
   if (entry.size > maxBytes) {
     throw new AsarFormatError(
-      `ASAR entry "${boundText(entry.path, 120)}" size ${entry.size} exceeds maxAsarEntryBytes=${maxBytes}.`,
+      `ASAR entry "${safeLabel(entry.path, 120)}" size ${entry.size} exceeds maxAsarEntryBytes=${maxBytes}.`,
       'entry-too-large',
     );
   }
   const available = header.archiveSize - header.dataOffset;
   if (entry.offset > available || entry.size > available - entry.offset) {
     throw new AsarFormatError(
-      `ASAR entry "${boundText(entry.path, 120)}" data range (offset ${entry.offset}, size ${entry.size}) is outside the archive bounds (${available} data byte(s) available).`,
+      `ASAR entry "${safeLabel(entry.path, 120)}" data range (offset ${entry.offset}, size ${entry.size}) is outside the archive bounds (${available} data byte(s) available).`,
       'out-of-bounds',
     );
   }
@@ -447,7 +453,7 @@ export async function readAsarEntry(
     const read = await readExact(handle, buffer, header.dataOffset + entry.offset);
     if (read < entry.size) {
       throw new AsarFormatError(
-        `ASAR entry "${boundText(entry.path, 120)}" is truncated: expected ${entry.size} byte(s), read ${read}.`,
+        `ASAR entry "${safeLabel(entry.path, 120)}" is truncated: expected ${entry.size} byte(s), read ${read}.`,
         'entry-read-failed',
       );
     }

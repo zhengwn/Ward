@@ -293,6 +293,7 @@ export const frontendRulePack: RulePack = {
       },
       limitations: [
         'Pattern-based detection: any "-----BEGIN ... PRIVATE KEY-----" header is flagged even when the block is an example, a test fixture or a placeholder with no usable key material.',
+        'Adjacent unterminated PEM headers separated only by whitespace are merged into one finding to keep pathological repeated-header inputs linear; the scan is marked truncated and a limitation is added.',
         'The key is never parsed or validated, and only the masked value is reported; real key material could exist without its header in the scanned files.',
         'Only scanned files and source maps are covered; keys injected at build time or kept in a backend secret store are not visible to the scan.',
       ],
@@ -415,12 +416,12 @@ export const frontendRulePack: RulePack = {
       verification: {
         status: 'unverified',
         method:
-          'Matched quoted assignments to secret-like keys with values of 12 or more characters, skipping common placeholders, in scanned frontend text; only the masked value is recorded.',
+          'Matched quoted assignments to secret-like keys with values of 12 or more characters, skipping common placeholders and benign plain lowercase words or dotted identifier-like values (for example authentication or document.cookie), in scanned frontend text; only the masked value is recorded.',
       },
       limitations: [
         'Heuristic pattern with a high false-positive rate: public configuration keys, analytics ids and test strings assigned to secret-like names are flagged too.',
         'Only quoted literal assignments are matched; values built by concatenation, loaded from configuration or minified beyond recognition are not detected.',
-        'The value is masked and never validated against any service, and obvious placeholders (changeme, your_, example, redacted) are skipped by the detector.',
+        'Plain lowercase words and dotted identifier-like values (e.g. authentication, document.cookie, window.location.href) are treated as benign and skipped; the value is masked and never validated against any service, and obvious placeholders (changeme, your_, example, redacted) are skipped by the detector.',
       ],
     },
     {
@@ -849,7 +850,7 @@ export const frontendRulePack: RulePack = {
       id: 'frontend.pattern.token-storage',
       title: 'Token or credential stored in browser storage',
       description:
-        'A token-like value was written to or read from localStorage or sessionStorage. Browser storage is readable by any script on the page, so a single XSS exposes the stored token.',
+        'A token-like value was assigned to or read from localStorage or sessionStorage (setItem, dot or bracket assignment forms). Browser storage is readable by any script on the page, so a single XSS exposes the stored token.',
       kind: 'frontend.pattern.token-storage',
       severity: 'low',
       cwe: ['CWE-922'],
@@ -879,11 +880,12 @@ export const frontendRulePack: RulePack = {
       verification: {
         status: 'unverified',
         method:
-          'Matched localStorage and sessionStorage access using token-like key names or variables in scanned frontend source.',
+          'Matched localStorage and sessionStorage setItem calls, dot properties and bracket assignments using token-like key names in scanned frontend source; quoted literal values are masked in evidence at any length (short values become <redacted>).',
       },
       limitations: [
         'Pattern-based heuristic: storage of non-sensitive preferences with a token-like name can be flagged.',
         'Storage keys built dynamically or obfuscated in minified bundles may not be detected.',
+        'Quoted literal values stored through setItem, dot and bracket forms (including window./globalThis prefixes) are masked at any literal length; non-literal expressions are not masked beyond general secret/URL redaction.',
         'The rule does not check for XSS vulnerabilities that would be required to read the stored value.',
       ],
     },

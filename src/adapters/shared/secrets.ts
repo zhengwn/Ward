@@ -31,13 +31,42 @@ const GENERIC_ASSIGNMENT_REGEX = new RegExp(
 );
 
 /**
- * Literal values stored in browser storage under a sensitive key name, e.g.
- * localStorage.setItem("token", "..."). The value is masked while the call
- * shape and key name are preserved.
+ * Quoted literal values stored in browser storage under a sensitive key name:
+ * localStorage.setItem("token", "..."), localStorage.token = "...",
+ * sessionStorage["authToken"] = "..." and prefixed forms such as
+ * window.localStorage / globalThis.sessionStorage. The stored literal is
+ * masked while the call/assignment shape and key name are preserved. Any
+ * literal length (including short values) is masked.
  */
-const STORAGE_ASSIGNMENT_REGEX =
-  /\b(?:localStorage|sessionStorage)\s*\.\s*setItem\s*\(\s*(['"`])([^'"`\r\n]+)\1\s*,\s*(['"`])((?:(?!\$\{)[^'"`\\\r\n]|\\.){12,})\3/g;
+interface StorageAssignmentPattern {
+  regex: RegExp;
+  keyGroup: number;
+  valueGroup: number;
+}
+
+const STORAGE_ASSIGNMENT_PATTERNS: readonly StorageAssignmentPattern[] = [
+  {
+    regex:
+      /\b(?:localStorage|sessionStorage)\s*\.\s*setItem\s*\(\s*(['"`])([^'"`\r\n]+)\1\s*,\s*(['"`])((?:(?!\$\{)[^'"`\\\r\n]|\\.)*)\3/g,
+    keyGroup: 2,
+    valueGroup: 4,
+  },
+  {
+    regex:
+      /\b(?:localStorage|sessionStorage)\s*\.\s*([A-Za-z_$][\w$]*)\s*=\s*(['"`])((?:(?!\$\{)[^'"`\\\r\n]|\\.)*)\2/g,
+    keyGroup: 1,
+    valueGroup: 3,
+  },
+  {
+    regex:
+      /\b(?:localStorage|sessionStorage)\s*\[\s*(['"`])([^'"`\r\n]+)\1\s*\]\s*=\s*(['"`])((?:(?!\$\{)[^'"`\\\r\n]|\\.)*)\3/g,
+    keyGroup: 2,
+    valueGroup: 4,
+  },
+];
+
 const STORAGE_KEY_REGEX = /(token|jwt|auth|credential|api[-_]?key|secret|password)/i;
+const MASKED_VALUE_PATTERN = /^[\s\S]{4}\u2026[\s\S]{2}$/;
 
 export const SECRET_PATTERNS: readonly SecretPattern[] = [
   {
@@ -128,11 +157,33 @@ const PLACEHOLDER_FRAGMENTS: readonly string[] = [
 ];
 
 const ANGLE_PLACEHOLDER = /^<[^<>]*>$/;
+const PLAIN_LOWERCASE_WORD = /^[a-z]+$/;
+const DOTTED_IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+$/;
+const LOWERCASE_HYPHENATED_WORD = /^[a-z]+(?:-[a-z]+)+$/;
 
 function isPlaceholderValue(value: string): boolean {
   const lower = value.toLowerCase();
   if (PLACEHOLDER_FRAGMENTS.some((fragment) => lower.includes(fragment))) return true;
   return ANGLE_PLACEHOLDER.test(lower.trim());
+}
+
+/**
+ * Plain lowercase words and identifier-like dotted values (for example
+ * "authentication" or "document.cookie") are benign values that generic key
+ * names such as auth/token commonly hold; treat them as non-secrets unless
+ * they carry digits, mixed case or symbol content.
+ */
+function isBenignIdentifierLikeValue(value: string): boolean {
+  const trimmed = value.trim();
+  return (
+    PLAIN_LOWERCASE_WORD.test(trimmed) ||
+    DOTTED_IDENTIFIER.test(trimmed) ||
+    LOWERCASE_HYPHENATED_WORD.test(trimmed)
+  );
+}
+
+function isAlreadyMaskedValue(value: string): boolean {
+  return MASKED_VALUE_PATTERN.test(value);
 }
 
 /**
@@ -173,36 +224,97 @@ function isBase64OrNewline(code: number): boolean {
   );
 }
 
+/** Insert a span into a start-sorted, disjoint span list; reject overlaps. */
+function insertIfNoOverlap(spans: InternalSpan[], span: InternalSpan): boolean {
+  let low = 0;
+  let high = spans.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    const existing = spans[mid];
+    if (existing !== undefined && existing.start < span.start) low = mid + 1;
+    else high = mid;
+  }
+  const previous = low > 0 ? spans[low - 1] : undefined;
+  if (previous !== undefined && previous.end > span.start) return false;
+  const next = low < spans.length ? spans[low] : undefined;
+  if (next !== undefined && next.start < span.end) return false;
+  if (low === spans.length) spans.push(span);
+  else spans.splice(low, 0, span);
+  return true;
+}
+
+interface PrivateKeyScan {
+  spans: InternalSpan[];
+  mergedHeaders: number;
+}
+
 /**
  * Scan private-key blocks manually instead of with a bounded regex so very
  * long or unterminated PEM bodies are scrubbed completely without ReDoS or
- * truncation leftovers. The span runs from the BEGIN header through the END
- * header when present, otherwise through the following base64/newline body.
+ * truncation leftovers. The scan is a linear single pass: END markers are
+ * indexed once and adjacent unterminated BEGIN headers (separated only by
+ * whitespace) are merged into one span so pathological repeated headers stay
+ * linear in time and output size. The span runs from the BEGIN header through
+ * the END header when present, otherwise through the following base64/newline
+ * body.
  */
-function collectPrivateKeySpans(text: string, patternIndex: number): InternalSpan[] {
+function collectPrivateKeySpans(text: string, patternIndex: number): PrivateKeyScan {
   const spans: InternalSpan[] = [];
+  let mergedHeaders = 0;
   const headerRegex = new RegExp(PRIVATE_KEY_REGEX.source, PRIVATE_KEY_REGEX.flags);
   const endRegex = new RegExp(PRIVATE_KEY_END_REGEX.source, PRIVATE_KEY_END_REGEX.flags);
+  const endMatches: Array<{ start: number; end: number }> = [];
+  let endFound: RegExpExecArray | null;
+  while ((endFound = endRegex.exec(text)) !== null) {
+    endMatches.push({ start: endFound.index, end: endFound.index + endFound[0].length });
+  }
+  let endPointer = 0;
+  let lastSpan: InternalSpan | null = null;
+  let lastSpanClosed = false;
+  let lastHeaderEnd = 0;
   let headerMatch: RegExpExecArray | null;
   while ((headerMatch = headerRegex.exec(text)) !== null) {
     const start = headerMatch.index;
     const header = headerMatch[0];
     const headerEnd = start + header.length;
+    while (endPointer < endMatches.length) {
+      const candidate = endMatches[endPointer];
+      if (candidate === undefined || candidate.start >= headerEnd) break;
+      endPointer += 1;
+    }
+    const nextEnd = endMatches[endPointer];
     let end: number;
-    endRegex.lastIndex = headerEnd;
-    const endMatch = endRegex.exec(text);
-    if (endMatch !== null) {
-      end = endMatch.index + endMatch[0].length;
+    let closed = false;
+    if (nextEnd !== undefined) {
+      end = nextEnd.end;
+      closed = true;
     } else if (text.startsWith(' <redacted>', headerEnd)) {
       // Already-masked marker: consume the placeholder so redaction is idempotent.
       end = headerEnd + ' <redacted>'.length;
+      closed = true;
     } else {
       let index = headerEnd;
       while (index < text.length && isBase64OrNewline(text.charCodeAt(index))) index += 1;
       end = index;
     }
+    if (
+      !closed &&
+      lastSpan !== null &&
+      !lastSpanClosed &&
+      start >= lastHeaderEnd &&
+      text.slice(lastHeaderEnd, start).trim().length === 0
+    ) {
+      if (end > lastSpan.end) {
+        lastSpan.end = end;
+        lastSpan.match.length = end - lastSpan.start;
+      }
+      lastHeaderEnd = headerEnd;
+      mergedHeaders += 1;
+      if (end > headerRegex.lastIndex) headerRegex.lastIndex = end;
+      continue;
+    }
     const maskedValue = `${header} <redacted>`;
-    spans.push({
+    const span: InternalSpan = {
       start,
       end,
       replacement: maskedValue,
@@ -215,71 +327,75 @@ function collectPrivateKeySpans(text: string, patternIndex: number): InternalSpa
         length: end - start,
         maskedValue,
       },
-    });
+    };
+    spans.push(span);
+    lastSpan = span;
+    lastSpanClosed = closed;
+    lastHeaderEnd = headerEnd;
     if (end > headerRegex.lastIndex) headerRegex.lastIndex = end;
   }
-  return spans;
+  return { spans, mergedHeaders };
 }
 
-function collectStorageSpans(text: string, accepted: InternalSpan[]): InternalSpan[] {
-  const spans: InternalSpan[] = [];
+function collectStorageSpans(text: string, accepted: InternalSpan[]): void {
   const patternIndex = SECRET_PATTERNS.length;
-  const regex = new RegExp(
-    STORAGE_ASSIGNMENT_REGEX.source,
-    ensureFlags(STORAGE_ASSIGNMENT_REGEX.flags, ['g', 'd']),
-  );
-  let found: RegExpExecArray | null;
-  while ((found = regex.exec(text)) !== null) {
-    const matchedText = found[0];
-    if (matchedText.length === 0) {
-      regex.lastIndex += 1;
-      continue;
+  for (const pattern of STORAGE_ASSIGNMENT_PATTERNS) {
+    const regex = new RegExp(pattern.regex.source, ensureFlags(pattern.regex.flags, ['g', 'd']));
+    let found: RegExpExecArray | null;
+    while ((found = regex.exec(text)) !== null) {
+      const matchedText = found[0];
+      if (matchedText.length === 0) {
+        regex.lastIndex += 1;
+        continue;
+      }
+      const keyName = found[pattern.keyGroup];
+      const rawValue = found[pattern.valueGroup];
+      if (keyName === undefined || rawValue === undefined) continue;
+      if (!STORAGE_KEY_REGEX.test(keyName)) continue;
+      if (rawValue.trim().length === 0) continue;
+      if (isPlaceholderValue(rawValue) || isAlreadyMaskedValue(rawValue)) continue;
+      const valueRange = found.indices?.[pattern.valueGroup];
+      if (valueRange === undefined) continue;
+      const start = found.index;
+      const end = start + matchedText.length;
+      const maskedValue = maskSecret(rawValue);
+      const replacement =
+        text.slice(start, valueRange[0]) + maskedValue + text.slice(valueRange[1], end);
+      insertIfNoOverlap(accepted, {
+        start,
+        end,
+        replacement,
+        patternIndex,
+        match: {
+          patternId: 'generic-assignment',
+          category: 'generic',
+          label: 'Generic secret assignment',
+          offset: start,
+          length: end - start,
+          maskedValue,
+          keyName,
+        },
+      });
     }
-    const start = found.index;
-    const end = start + matchedText.length;
-    if (accepted.some((span) => start < span.end && span.start < end)) continue;
-    const keyName = found[2];
-    const rawValue = found[4];
-    if (keyName === undefined || rawValue === undefined) continue;
-    if (!STORAGE_KEY_REGEX.test(keyName)) continue;
-    if (rawValue.length < 12 || isPlaceholderValue(rawValue)) continue;
-    const valueRange = found.indices?.[4];
-    if (valueRange === undefined) continue;
-    const maskedValue = maskSecret(rawValue);
-    const replacement =
-      text.slice(start, valueRange[0]) + maskedValue + text.slice(valueRange[1], end);
-    spans.push({
-      start,
-      end,
-      replacement,
-      patternIndex,
-      match: {
-        patternId: 'generic-assignment',
-        category: 'generic',
-        label: 'Generic secret assignment',
-        offset: start,
-        length: end - start,
-        maskedValue,
-        keyName,
-      },
-    });
   }
-  return spans;
 }
 
-function collectSecretSpans(text: string): InternalSpan[] {
-  if (text.length === 0) return [];
+interface SecretSpanCollection {
+  spans: InternalSpan[];
+  mergedPrivateKeyHeaders: number;
+}
+
+function collectSecretSpans(text: string): SecretSpanCollection {
+  if (text.length === 0) return { spans: [], mergedPrivateKeyHeaders: 0 };
   const accepted: InternalSpan[] = [];
+  let mergedPrivateKeyHeaders = 0;
   for (let patternIndex = 0; patternIndex < SECRET_PATTERNS.length; patternIndex += 1) {
     const pattern = SECRET_PATTERNS[patternIndex];
     if (pattern === undefined) continue;
     if (pattern.id === 'private-key') {
-      for (const span of collectPrivateKeySpans(text, patternIndex)) {
-        if (accepted.some((existing) => span.start < existing.end && existing.start < span.end)) {
-          continue;
-        }
-        accepted.push(span);
-      }
+      const privateKeys = collectPrivateKeySpans(text, patternIndex);
+      mergedPrivateKeyHeaders += privateKeys.mergedHeaders;
+      for (const span of privateKeys.spans) insertIfNoOverlap(accepted, span);
       continue;
     }
     const regex = new RegExp(pattern.regex.source, ensureFlags(pattern.regex.flags, ['g', 'd']));
@@ -292,18 +408,18 @@ function collectSecretSpans(text: string): InternalSpan[] {
       }
       const start = found.index;
       const end = start + matchedText.length;
-      if (accepted.some((span) => start < span.end && span.start < end)) continue;
       if (pattern.id === 'generic-assignment') {
         const keyName = found[pattern.keyNameGroup ?? 1];
         const rawValue = found[pattern.valueGroup ?? 2];
         if (keyName === undefined || rawValue === undefined) continue;
-        if (rawValue.length < 12 || isPlaceholderValue(rawValue)) continue;
+        if (rawValue.length < 12) continue;
+        if (isPlaceholderValue(rawValue) || isBenignIdentifierLikeValue(rawValue)) continue;
         const valueRange = found.indices?.[pattern.valueGroup ?? 2];
         if (valueRange === undefined) continue;
         const maskedValue = maskSecret(rawValue);
         const replacement =
           text.slice(start, valueRange[0]) + maskedValue + text.slice(valueRange[1], end);
-        accepted.push({
+        insertIfNoOverlap(accepted, {
           start,
           end,
           replacement,
@@ -321,7 +437,7 @@ function collectSecretSpans(text: string): InternalSpan[] {
         continue;
       }
       const maskedValue = maskSecret(matchedText);
-      accepted.push({
+      insertIfNoOverlap(accepted, {
         start,
         end,
         replacement: maskedValue,
@@ -337,9 +453,47 @@ function collectSecretSpans(text: string): InternalSpan[] {
       });
     }
   }
-  for (const span of collectStorageSpans(text, accepted)) accepted.push(span);
-  accepted.sort((a, b) => a.start - b.start || a.patternIndex - b.patternIndex || b.end - a.end);
-  return accepted;
+  collectStorageSpans(text, accepted);
+  return { spans: accepted, mergedPrivateKeyHeaders };
+}
+
+/** Options for scanSecretsInText(). */
+export interface SecretScanOptions {
+  /** Maximum number of matches returned (Infinity/omitted returns every match). */
+  maxMatches?: number;
+}
+
+/** Structured secret scan output including truncation signals. */
+export interface SecretScanResult {
+  matches: SecretMatch[];
+  /** True when matches were capped or adjacent unterminated PEM headers were merged. */
+  truncated: boolean;
+  /** True when matches were capped at maxMatches. */
+  capped: boolean;
+  /** Number of adjacent unterminated private-key headers merged into one match. */
+  mergedPrivateKeyHeaders: number;
+  /** Total number of matches found before applying maxMatches. */
+  totalMatches: number;
+}
+
+/**
+ * Scan text for secrets and return masked matches plus truncation metadata.
+ * Linear single-pass span collection: overlapping matches are deduplicated by
+ * pattern priority (SECRET_PATTERNS order), adjacent unterminated PEM headers
+ * are merged, and maxMatches bounds the returned matches.
+ */
+export function scanSecretsInText(text: string, options: SecretScanOptions = {}): SecretScanResult {
+  const collection = collectSecretSpans(text);
+  const maxMatches = options.maxMatches ?? Number.POSITIVE_INFINITY;
+  const capped = collection.spans.length > maxMatches;
+  const selected = capped ? collection.spans.slice(0, Math.max(0, maxMatches)) : collection.spans;
+  return {
+    matches: selected.map((span) => span.match),
+    truncated: capped || collection.mergedPrivateKeyHeaders > 0,
+    capped,
+    mergedPrivateKeyHeaders: collection.mergedPrivateKeyHeaders,
+    totalMatches: collection.spans.length,
+  };
 }
 
 /**
@@ -348,7 +502,7 @@ function collectSecretSpans(text: string): InternalSpan[] {
  * never contain raw secret values.
  */
 export function findSecretsInText(text: string): SecretMatch[] {
-  return collectSecretSpans(text).map((span) => span.match);
+  return scanSecretsInText(text).matches;
 }
 
 const URL_CANDIDATE_REGEX = /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s"'`<>)\]}]+/g;
@@ -452,7 +606,7 @@ export function redactUrlCredentials(text: string): string {
  * for any pattern.
  */
 export function redactSecretsInText(text: string): string {
-  const spans = collectSecretSpans(text);
+  const { spans } = collectSecretSpans(text);
   let output = '';
   if (spans.length > 0) {
     let cursor = 0;
