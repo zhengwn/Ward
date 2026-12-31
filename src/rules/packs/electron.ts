@@ -1205,6 +1205,7 @@ export const electronRulePack: RulePack = {
       },
       limitations: [
         'Pattern matching can flag test fixtures, documentation examples or placeholder keys; confirm the match is a real secret before rotating.',
+        'Adjacent unterminated PEM headers separated only by whitespace are merged into one finding to keep pathological repeated-header inputs linear; the scan is marked truncated and a limitation is added.',
         'Only text-like files and text entries inside the target/ASAR are scanned; encrypted or obfuscated blobs may hide key material.',
       ],
     },
@@ -1320,10 +1321,10 @@ export const electronRulePack: RulePack = {
       verification: {
         status: 'unverified',
         method:
-          'Matched the scanned text against the curated generic credential-assignment pattern and recorded the masked value and key name.',
+          'Matched the scanned text against the curated generic credential-assignment pattern (skipping common placeholders and benign plain lowercase words or dotted identifier-like values) and recorded the masked value and key name.',
       },
       limitations: [
-        'Placeholder filters skip obvious dummy values, but generic assignments still often match examples, test configuration or non-secret constants.',
+        'Placeholder and benign-identifier filters skip obvious dummy values, plain lowercase words and dotted identifier-like values, but generic assignments still often match examples, test configuration or non-secret constants.',
         'Dynamic or concatenated credential values are not detected, and only a bounded excerpt around the assignment is inspected.',
       ],
     },

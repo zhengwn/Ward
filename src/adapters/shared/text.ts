@@ -13,6 +13,29 @@ export function boundSnippet(value: string, maxLength = 200): string {
   return boundText(value.trim(), maxLength);
 }
 
+/**
+ * Recursively bound every string stored under a "snippet" key to maxLength
+ * characters. Use this as the final step after secret redaction/masking so
+ * redaction replacement text can never push a snippet past its documented
+ * limit.
+ */
+export function boundSnippetsInJsonValue<T>(value: T, maxLength = 200): T {
+  if (Array.isArray(value)) {
+    return value.map((entry) => boundSnippetsInJsonValue(entry, maxLength)) as T;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const result: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      result[key] =
+        key === 'snippet' && typeof entry === 'string'
+          ? boundText(entry, maxLength)
+          : boundSnippetsInJsonValue(entry, maxLength);
+    }
+    return result as T;
+  }
+  return value;
+}
+
 function clampIndex(text: string, index: number): number {
   if (!Number.isFinite(index)) return 0;
   const truncated = Math.trunc(index);

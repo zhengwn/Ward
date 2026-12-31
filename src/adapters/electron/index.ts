@@ -8,11 +8,26 @@ import type {
   ToolDescriptor,
   ToolOutput,
 } from '../../core/types.js';
+import { redactSecretsInJsonValue, redactSecretsInText } from '../shared/secrets.js';
 import { ASAR_INVALID_HINT, executeElectronAudit } from './audit.js';
 import { AsarFormatError, readAsarHeader } from './asar.js';
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function sanitizeAdapterError(error: WardError): WardError {
+  const message = redactSecretsInText(error.message);
+  const hint = error.hint === undefined ? undefined : redactSecretsInText(error.hint);
+  const details = error.details === undefined ? undefined : redactSecretsInJsonValue(error.details);
+  if (
+    message === error.message &&
+    hint === error.hint &&
+    JSON.stringify(details) === JSON.stringify(error.details)
+  ) {
+    return error;
+  }
+  return new WardError({ code: error.code, message, hint, details, cause: error });
 }
 
 function rulesProperty(): JsonObject {
@@ -35,7 +50,7 @@ const electronAuditLimitations = [
   'Local read-only static analysis only: target files are never modified, the Electron application is never launched, JavaScript is never executed and no network requests are made.',
   'Electron settings are detected with deterministic text heuristics: webPreferences parsing is single-level regex based, certificate-error and setCertificateVerifyProc checks use a bounded 500-character lookahead window, contextBridge analysis inspects at most 600 characters of call text, and obfuscated, computed, minified or dynamically constructed values can be missed or misclassified.',
   'CSP checks inspect <meta http-equiv="Content-Security-Policy"> tags in .html/.htm files and in .jsx/.tsx files containing template HTML markers; HTTP headers or runtime-injected policies are not evaluated.',
-  'Secret detection uses curated text patterns and never validates or uses a detected secret; every reported value is masked and raw secret values are never written to results, evidence, facts or limitations.',
+  'Secret detection uses curated text patterns and never validates or uses a detected secret; every reported value is masked and raw secret values are never written to results, evidence, facts or limitations. Quoted literal values stored through localStorage/sessionStorage setItem(...), dot (localStorage.token = ...) and bracket (sessionStorage["token"] = ...) forms, including window./globalThis prefixes, are masked at any literal length (short values become <redacted>). Secret findings are capped at 1000 per run and adjacent unterminated private-key headers separated only by whitespace are merged into one finding; both mark data.truncated=true and add a run limitation.',
   'Directory targets skip node_modules, VCS metadata, caches, symbolic links, binary files and non-text-like extensions; skipped entries are counted and reported in limitations and hidden content is not analyzed.',
   'ASAR archives are parsed in memory only and entries are never extracted to disk, written or executed; header size (4 MiB), directory nesting depth (256), entry count (maxAsarEntries), entry size (maxAsarEntryBytes), scanned entry count (maxFiles) and cumulative read bytes (maxTotalBytes) caps apply, and skipped or truncated content is not analyzed.',
   'ASAR entries under node_modules, link entries, unpacked entries, non-text-like entries, binary entries, over-size entries and entries outside the archive bounds are skipped with counts and limitations; over-size or out-of-bounds entries are never partially parsed and app.asar.unpacked content is not scanned.',
@@ -47,7 +62,7 @@ export const electronAuditTool: ToolDescriptor = {
   description:
     'Read-only, local static security baseline for an Electron application: analyze an unpacked app directory (--kind electron-app) or an Electron ASAR archive file (--kind asar-archive, e.g. app.asar) and record observation findings for webPreferences flags, CSP meta tags, contextBridge exposures, BrowserWindow navigation and permission handlers, shell.openExternal arguments, certificate validation bypass indicators, auto-updater configuration and embedded secrets, then append optional rule-backed conclusions from the electron rule layer. Use it when you are authorized to inspect a local Electron app or ASAR archive and want static posture facts without launching the app, executing JavaScript, extracting the archive or making network requests. For unsupported or unknown rule selections it fails with INVALID_ARGUMENT; pass rules:"none" for observations only.',
   returns:
-    'findings: observations with stable ids electron_audit:obs:web-preferences-<n> (kind electron.web-preferences; data = { file, line, column, nodeIntegration, contextIsolation, sandbox, webSecurity, allowRunningInsecureContent, enableRemoteModule (each true/false/null), preload (literal path bounded <=256 or null) }); electron_audit:obs:csp-<n> (kind electron.html-csp; data = { file, line, column, hasMetaCsp, content (bounded <=512) or null, hasUnsafeInline, hasWildcard }); electron_audit:obs:context-bridge-<n> (kind electron.context-bridge; data = { file, line, column, apiName, exposesIpcRenderer, genericIpcPassthrough, dangerousModules (sorted) }); electron_audit:obs:navigation-1 (kind electron.navigation, emitted only when a scanned source references BrowserWindow; data = { mainFiles (sorted), hasWillNavigate, hasWindowOpenHandler, hasPermissionRequestHandler, loadsHttpUrl }); electron_audit:obs:open-external-<n> (kind electron.open-external; data = { file, line, column, argument (bounded <=200, secret- and URL-credential-redacted), isLiteral, literalUrlScheme (http|https|file|other|null) }); electron_audit:obs:cert-validation-<n> (kind electron.cert-validation; data = { file, line, column, indicator (certificate-error-allow|set-certificate-verify-proc-zero|reject-unauthorized-false) }); electron_audit:obs:auto-update-1 (kind electron.auto-update, emitted only when autoUpdater/electron-updater is referenced; data = { files (sorted), feedUrl (bounded <=256, URL-credential-redacted) or null, feedScheme (http|https|null), allowDowngrade (boolean|null), hasSignatureVerification }); electron_audit:obs:secret-<n> (kind electron.secret; data = { patternId, category, label, file, line, column, maskedValue, keyName? }; maskedValue is the maskSecret output and raw secret values never appear); optional electron_audit:obs:package (kind electron.package; data = { file, valid, parseError, name, version, main, electron, electronUpdater }); plus rule-backed conclusion findings selected by rules. Evidence: kind location for text matches with source = relative path or "<archive basename>:<entry path>", 1-based line/column inside the file or entry and snippet <=200 characters secret-redacted; kind file for app-level navigation/auto-update evidence (one entry per relevant file); kind json for the package.json observation with a bounded redacted snippet. output.data = { targetKind (electron-app|asar-archive), filesScanned, filesSkipped, bytesRead, truncated, asarEntriesScanned (number|null), asarEntriesSkipped (number|null), observations { webPreferences, csp, contextBridge, navigation, openExternal, certValidation, autoUpdate, secrets }, rulePacks [{ id, version }], rulesEvaluated, rulesMatched }; output.summary = deterministic scan, observation-category and conclusion counts.',
+    'findings: observations with stable ids electron_audit:obs:web-preferences-<n> (kind electron.web-preferences; data = { file, line, column, nodeIntegration, contextIsolation, sandbox, webSecurity, allowRunningInsecureContent, enableRemoteModule (each true/false/null), preload (literal path bounded <=256 or null) }); electron_audit:obs:csp-<n> (kind electron.html-csp; data = { file, line, column, hasMetaCsp, content (bounded <=512) or null, hasUnsafeInline, hasWildcard }); electron_audit:obs:context-bridge-<n> (kind electron.context-bridge; data = { file, line, column, apiName, exposesIpcRenderer, genericIpcPassthrough, dangerousModules (sorted) }); electron_audit:obs:navigation-1 (kind electron.navigation, emitted only when a scanned source references BrowserWindow; data = { mainFiles (sorted), hasWillNavigate, hasWindowOpenHandler, hasPermissionRequestHandler, loadsHttpUrl }); electron_audit:obs:open-external-<n> (kind electron.open-external; data = { file, line, column, argument (bounded <=200, secret- and URL-credential-redacted), isLiteral, literalUrlScheme (http|https|file|other|null) }); electron_audit:obs:cert-validation-<n> (kind electron.cert-validation; data = { file, line, column, indicator (certificate-error-allow|set-certificate-verify-proc-zero|reject-unauthorized-false) }); electron_audit:obs:auto-update-1 (kind electron.auto-update, emitted only when autoUpdater/electron-updater is referenced; data = { files (sorted), feedUrl (bounded <=256, URL-credential-redacted) or null, feedScheme (http|https|null), allowDowngrade (boolean|null), hasSignatureVerification }); electron_audit:obs:secret-<n> (kind electron.secret; data = { patternId, category, label, file, line, column, maskedValue, keyName? }; maskedValue is the maskSecret output and raw secret values never appear); optional electron_audit:obs:package (kind electron.package; data = { file, valid, parseError, name, version, main, electron, electronUpdater }); plus rule-backed conclusion findings selected by rules. Evidence: kind location for text matches with source = relative path or "<archive basename>:<entry path>", 1-based line/column inside the file or entry and snippet <=200 characters secret-redacted (snippet fields are bounded again after final redaction so replacement text cannot exceed 200 characters); kind file for app-level navigation/auto-update evidence (one entry per relevant file); kind json for the package.json observation with a bounded redacted snippet. output.data = { targetKind (electron-app|asar-archive), filesScanned, filesSkipped, bytesRead, truncated, asarEntriesScanned (number|null), asarEntriesSkipped (number|null), observations { webPreferences, csp, contextBridge, navigation, openExternal, certValidation, autoUpdate, secrets }, rulePacks [{ id, version }], rulesEvaluated, rulesMatched }; output.summary = deterministic scan, observation-category and conclusion counts. data.truncated is also true when secret findings reach the per-run cap or adjacent unterminated PEM headers are merged.',
   readOnly: true,
   limitations: electronAuditLimitations,
   inputSchema: {
@@ -255,17 +270,24 @@ export const electronAdapter: TargetAdapter = {
       }
       return { ok: true };
     } catch (error) {
-      if (isWardError(error)) return { ok: false, error };
+      if (isWardError(error)) return { ok: false, error: sanitizeAdapterError(error) };
       throw error;
     }
   },
   execute: async (tool: string, context: ToolContext): Promise<ToolOutput> => {
-    if (tool === 'electron_audit') return executeElectronAudit(context);
-    throw new WardError({
-      code: 'TOOL_NOT_FOUND',
-      message: 'Unknown electron tool "' + tool + '"',
-      hint: 'Available electron tools: electron_audit.',
-      details: { tool, adapter: 'electron' },
-    });
+    if (tool !== 'electron_audit') {
+      throw new WardError({
+        code: 'TOOL_NOT_FOUND',
+        message: 'Unknown electron tool "' + tool + '"',
+        hint: 'Available electron tools: electron_audit.',
+        details: { tool, adapter: 'electron' },
+      });
+    }
+    try {
+      return await executeElectronAudit(context);
+    } catch (error) {
+      if (isWardError(error)) throw sanitizeAdapterError(error);
+      throw error;
+    }
   },
 };

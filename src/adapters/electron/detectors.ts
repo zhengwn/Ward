@@ -12,9 +12,9 @@ import type {
 } from '../../rules/facts.js';
 import type { RuleFact } from '../../rules/types.js';
 import {
-  findSecretsInText,
   redactSecretsInJsonValue,
   redactSecretsInText,
+  scanSecretsInText,
 } from '../shared/secrets.js';
 import { lineColumnAt, boundText } from '../shared/text.js';
 
@@ -45,7 +45,14 @@ export interface ElectronAnalysis {
   facts: RuleFact[];
   counts: ElectronObservationCounts;
   packageParseError: string | null;
+  /** True when secret findings were capped or adjacent PEM headers were merged. */
+  truncated: boolean;
+  /** Secret-scan run limitations (cap reached / merged PEM headers). */
+  limitations: string[];
 }
+
+/** Maximum secret observation findings emitted per electron_audit run. */
+export const MAX_ELECTRON_SECRET_FINDINGS = 1000;
 
 interface Bucket {
   observations: FindingDraft[];
@@ -834,10 +841,41 @@ function collectAutoUpdate(sources: ScannedSource[], bucket: Bucket): number {
 // embedded secrets (masked only)
 // ---------------------------------------------------------------------------
 
-function collectSecrets(sources: ScannedSource[], bucket: Bucket): number {
+interface SecretCollectionResult {
+  count: number;
+  truncated: boolean;
+  limitations: string[];
+}
+
+function collectSecrets(sources: ScannedSource[], bucket: Bucket): SecretCollectionResult {
   let count = 0;
+  let mergedPrivateKeyHeaders = 0;
+  let truncated = false;
+  let capReported = false;
+  const limitations: string[] = [];
+  const noteCap = (): void => {
+    truncated = true;
+    if (capReported) return;
+    capReported = true;
+    limitations.push(
+      'Secret findings are capped at ' +
+        String(MAX_ELECTRON_SECRET_FINDINGS) +
+        ' per run; remaining secret matches were not emitted (output is marked truncated).',
+    );
+  };
   for (const source of sources) {
-    for (const match of findSecretsInText(source.content)) {
+    const remaining = MAX_ELECTRON_SECRET_FINDINGS - count;
+    if (remaining <= 0) {
+      noteCap();
+      continue;
+    }
+    const scan = scanSecretsInText(source.content, { maxMatches: remaining });
+    if (scan.mergedPrivateKeyHeaders > 0) {
+      mergedPrivateKeyHeaders += scan.mergedPrivateKeyHeaders;
+      truncated = true;
+    }
+    if (scan.capped) noteCap();
+    for (const match of scan.matches) {
       count += 1;
       const id = 'electron_audit:obs:secret-' + String(count);
       const { line, column } = lineColumnAt(source.content, match.offset);
@@ -877,7 +915,14 @@ function collectSecrets(sources: ScannedSource[], bucket: Bucket): number {
       );
     }
   }
-  return count;
+  if (mergedPrivateKeyHeaders > 0) {
+    limitations.push(
+      'Merged ' +
+        String(mergedPrivateKeyHeaders) +
+        ' adjacent unterminated private-key header(s) into a single finding during secret scanning; repeated unclosed PEM headers are reported once and output is marked truncated.',
+    );
+  }
+  return { count, truncated, limitations };
 }
 
 // ---------------------------------------------------------------------------
@@ -983,8 +1028,10 @@ export function analyzeSources(sources: ScannedSource[]): ElectronAnalysis {
     openExternal: collectOpenExternal(sources, openExternalBucket),
     certValidation: collectCertValidation(sources, certBucket),
     autoUpdate: collectAutoUpdate(sources, autoUpdateBucket),
-    secrets: collectSecrets(sources, secretBucket),
+    secrets: 0,
   };
+  const secretCollection = collectSecrets(sources, secretBucket);
+  counts.secrets = secretCollection.count;
   const packaged = collectPackageObservation(sources);
 
   const observations: FindingDraft[] = [
@@ -1013,5 +1060,7 @@ export function analyzeSources(sources: ScannedSource[]): ElectronAnalysis {
     facts,
     counts,
     packageParseError: packaged.parseError,
+    truncated: secretCollection.truncated,
+    limitations: secretCollection.limitations,
   });
 }
