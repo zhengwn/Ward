@@ -32,6 +32,8 @@ const GENERIC_VALUE = 'FAKEVALUE_1234567890';
 const PEM_HEADER = '-----BEGIN RSA PRIVATE KEY-----';
 const PEM_BODY_LINE = 'MIIEowIBAAKCAQEAfakefakefakefakefakefakefakefake';
 const PEM_BLOCK = PEM_HEADER + '\n' + PEM_BODY_LINE + '\n' + '-----END RSA PRIVATE KEY-----';
+const PEM_222_BODY = 'MIIE' + 'A'.repeat(156);
+const PEM_222 = PEM_HEADER + '\n' + PEM_222_BODY + '\n' + '-----END RSA PRIVATE KEY-----';
 const RAW_SECRETS = [AWS_KEY, GITHUB_TOKEN, GENERIC_VALUE, PEM_BODY_LINE];
 
 async function expectWardError(promise: Promise<unknown>): Promise<WardError> {
@@ -694,7 +696,7 @@ describe('generic_secret_scan', () => {
       expect(first.findings).toEqual([]);
       expect(first.data).toMatchObject({ truncated: true, returned: 0 });
       const limitation = first.limitations.join('\n');
-      expect(limitation).toContain('Matches ending at the cut are not committed');
+      expect(limitation).toContain('matches continuing past the cut are deferred');
       const offsetMatch = /Use offset=(\d+)/.exec(limitation);
       expect(offsetMatch?.[1]).toBe('18');
       const continuation = await runScan(targetPath, { offset: Number(offsetMatch![1]) });
@@ -746,6 +748,109 @@ describe('generic_secret_scan', () => {
       expect(new Set(combinedKeys).size).toBe(combinedKeys.length);
       expect(serializeResult(continuation)).not.toContain(PEM_BODY_LINE);
       expect(serializeResult(continuation)).not.toContain('-----END RSA PRIVATE KEY-----');
+    }
+  });
+
+  it('reports complete matches ending exactly at a limit/maxBytes cut and does not repeat them on continuation', async () => {
+    expect(PEM_222.length).toBe(222);
+    const cases = [
+      {
+        name: 'aws-at-cut.bin',
+        content: ' ' + AWS_KEY + '\n',
+        cut: 21,
+        offset: 1,
+        length: AWS_KEY.length,
+        patternId: 'aws-access-key',
+        keyName: undefined,
+        maskedValue: 'AKIA\u2026UP',
+      },
+      {
+        name: 'assignment-at-cut.txt',
+        content: 'API_TOKEN=SuperSecret12345\n',
+        cut: 26,
+        offset: 0,
+        length: 26,
+        patternId: 'generic-assignment',
+        keyName: 'API_TOKEN',
+        maskedValue: 'Supe\u202645',
+      },
+      {
+        name: 'pem-at-cut.pem',
+        content: PEM_222 + '\n',
+        cut: 222,
+        offset: 0,
+        length: PEM_222.length,
+        patternId: 'private-key',
+        keyName: undefined,
+        maskedValue: PEM_HEADER + ' <redacted>',
+      },
+    ];
+    for (const testCase of cases) {
+      const targetPath = writeTarget(testCase.name, testCase.content);
+      for (const args of [{ limit: testCase.cut }, { maxBytes: testCase.cut }]) {
+        const first = await runScan(targetPath, args);
+        expect(first.findings, JSON.stringify(args)).toHaveLength(1);
+        expect(first.data, JSON.stringify(args)).toMatchObject({ truncated: true, returned: 1 });
+        expect(first.findings[0]!.data).toMatchObject({
+          patternId: testCase.patternId,
+          offset: testCase.offset,
+          length: testCase.length,
+          maskedValue: testCase.maskedValue,
+        });
+        if (testCase.keyName !== undefined) {
+          expect((first.findings[0]!.data as JsonObject)['keyName']).toBe(testCase.keyName);
+        }
+        const firstLimitation = first.limitations.join('\n');
+        const offsetMatch = /Use offset=(\d+)/.exec(firstLimitation);
+        expect(offsetMatch?.[1]).toBe(String(testCase.cut));
+        expect(firstLimitation).toContain('Complete matches ending at the cut are reported here');
+
+        const continuation = await runScan(targetPath, { offset: Number(offsetMatch![1]) });
+        expect(continuation.findings, JSON.stringify(args)).toEqual([]);
+        expect(continuation.data).toMatchObject({ truncated: false, returned: 0 });
+        const combinedKeys = [...first.findings, ...continuation.findings].map((finding) => {
+          const data = finding.data as JsonObject;
+          return `${String(data['patternId'])}:${String(data['offset'])}`;
+        });
+        expect(new Set(combinedKeys).size).toBe(1);
+        expect(combinedKeys).toHaveLength(1);
+        expect(serializeResult(first)).not.toContain(testCase.content.trim());
+      }
+    }
+  });
+
+  it('defers PEM blocks cut anywhere at 193..221 to one full continuation finding for limit and maxBytes', async () => {
+    expect(PEM_222.length).toBe(222);
+    const content = PEM_222 + '\n';
+    const targetPath = writeTarget('pem-222.pem', content);
+    const cuts: number[] = [];
+    for (let cut = 193; cut <= 221; cut += 1) cuts.push(cut);
+
+    for (const mode of ['limit', 'maxBytes'] as const) {
+      for (const cut of cuts) {
+        const args: JsonObject = mode === 'limit' ? { limit: cut } : { maxBytes: cut };
+        const first = await runScan(targetPath, args);
+        expect(first.findings, `${mode}=${cut}`).toEqual([]);
+        expect(first.data, `${mode}=${cut}`).toMatchObject({ truncated: true, returned: 0 });
+        const offsetMatch = /Use offset=(\d+)/.exec(first.limitations.join('\n'));
+        expect(offsetMatch?.[1], `${mode}=${cut}`).toBe(String(cut));
+
+        const continuation = await runScan(targetPath, { offset: Number(offsetMatch![1]) });
+        expect(continuation.findings, `${mode}=${cut}`).toHaveLength(1);
+        expect(continuation.findings[0]!.data, `${mode}=${cut}`).toMatchObject({
+          patternId: 'private-key',
+          offset: 0,
+          length: PEM_222.length,
+          maskedValue: PEM_HEADER + ' <redacted>',
+        });
+        const combinedKeys = [...first.findings, ...continuation.findings].map((finding) => {
+          const data = finding.data as JsonObject;
+          return `${String(data['patternId'])}:${String(data['offset'])}`;
+        });
+        expect(new Set(combinedKeys).size, `${mode}=${cut}`).toBe(1);
+        expect(combinedKeys, `${mode}=${cut}`).toHaveLength(1);
+        expect(serializeResult(continuation), `${mode}=${cut}`).not.toContain(PEM_222_BODY);
+      }
     }
   });
 
@@ -1109,9 +1214,13 @@ describe('Phase 5 item #26 docs and catalog consistency', () => {
     expect(contract).toContain('look back up to 64 KiB before `offset`');
     expect(contract).toContain('512 bytes of left context');
     expect(contract).toContain('every non-placeholder sensitive-key assignment');
-    expect(contract).toContain('matches ending at or before `offset` are suppressed');
+    expect(contract).toContain('exactly once per `patternId` + `offset`');
+    expect(contract).toContain('64 KiB of lookahead past `rangeEnd`');
+    expect(contract).toContain(
+      'a complete match ending exactly at the cut is reported in the first scan and suppressed on continuation',
+    );
     expect(design).toContain('512 bytes of left context');
-    expect(design).toContain('continuation lookbehind');
+    expect(design).toContain('lookahead past `rangeEnd`');
     expect(workflows).toContain('## I. Generic file secret scan');
     expect(workflows).toContain('续扫 lookbehind');
     expect(skillContract).toContain('### 4.3 Phase 5 本地 generic secret scan evidence 约定');
