@@ -480,13 +480,14 @@ describe('evaluateRules', () => {
     expect(JSON.parse(JSON.stringify(input))).toEqual(before);
   });
 
-  it('defaults to the built-in rule packs (website, frontend, electron and server-config registered)', () => {
+  it('defaults to the built-in rule packs (website, frontend, electron, server-config and generic-secrets registered)', () => {
     expect(getBuiltinRulePacks()).toBe(builtinRulePacks);
     expect(builtinRulePacks.map((pack) => pack.id)).toEqual([
       'website',
       'frontend',
       'electron',
       'server-config',
+      'generic-secrets',
     ]);
     const output = evaluateRules({
       toolName: 'website_audit',
@@ -499,8 +500,9 @@ describe('evaluateRules', () => {
       { id: 'frontend', version: '1.0.0' },
       { id: 'electron', version: '1.0.0' },
       { id: 'server-config', version: '1.0.0' },
+      { id: 'generic-secrets', version: '1.0.0' },
     ]);
-    expect(output.rulesEvaluated).toBe(120);
+    expect(output.rulesEvaluated).toBe(124);
     expect(output.rulesMatched).toBe(5);
     expect(output.conclusions.map((conclusion) => conclusion.id)).toEqual([
       'website_audit:rule:web.headers.missing-csp',

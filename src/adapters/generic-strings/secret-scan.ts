@@ -9,13 +9,11 @@ import type {
   ToolDescriptor,
   ToolOutput,
 } from '../../core/types.js';
-import { readIntegerArg } from '../shared/args.js';
-import {
-  redactSecretsInJsonValue,
-  redactSecretsInText,
-  scanSecretsInText,
-  type SecretMatch,
-} from '../shared/secrets.js';
+import { evaluateRules } from '../../rules/engine.js';
+import { FACT_KINDS } from '../../rules/facts.js';
+import type { RuleFact } from '../../rules/types.js';
+import { readIntegerArg, readRulesSelectionArg } from '../shared/args.js';
+import { redactSecretsInText, scanSecretsInText, type SecretMatch } from '../shared/secrets.js';
 import { boundSnippetsInJsonValue, boundText } from '../shared/text.js';
 
 const SECRET_SCAN_CHUNK_SIZE = 64 * 1024;
@@ -56,13 +54,14 @@ const DEFAULT_OFFSET = 0;
 export const secretScanTool: ToolDescriptor = {
   name: 'generic_secret_scan',
   description:
-    'Scan any regular local file (text, JSON/YAML/INI/config, scripts, logs, binary printable strings or dumps) for credential-like secrets with masked, offset-and-line evidence. Use it for authorized local secret checks when you need classified patterns (private keys, cloud keys, tokens, generic secret assignments) without dumping raw values; use generic_strings_extract for raw printable strings and generic-string extraction. Read-only, local and offline; every match is an unverified observation backed by a redacted snippet, and raw secret values are never emitted.',
+    'Scan any regular local file (text, JSON/YAML/INI/config, scripts, logs, binary printable strings or dumps) for credential-like secrets with masked, offset-and-line evidence, then append optional rule-backed conclusions from the generic-secrets rule pack. Use it for authorized local secret checks when you need classified patterns (private keys, cloud keys, tokens, generic secret assignments) without dumping raw values; use generic_strings_extract for raw printable strings and generic-string extraction. Read-only, local and offline; every match is an unverified observation backed by a redacted snippet, conclusions cite those observations, and raw secret values are never emitted. Rule selection follows the shared rules convention: omit or "default" runs the built-in rule packs (only generic-secrets matches generic.secret facts), "none" returns observations only, and a pack id/rule id/array selects specific rules.',
   returns:
-    'findings[] are observation findings with kind "secret.match": data = { patternId, category, label, keyName? (generic assignments), maskedValue, offset (absolute byte offset), length (byte length), line/column (1-based, text files only), binary }; evidence[0] is kind "location" for text (source, offset, length, location { line, column }, masked bounded snippet <= 200 chars, note, extra { patternId, category, keyName? }) or kind "string" for binary/raw matches (source, offset, length, printable bounded snippet <= 200 chars, note, extra). output.data = { scannedBytes (bytes scanned inside the requested range), returned, truncated, offset, maxResults, maxBytes, minLength, binary }; output.summary = count of masked matches. When output.data.truncated is true, run limitations explain whether maxBytes/limit range capping, maxResults capping or adjacent unterminated PEM header merging truncated the output and report the single effective continuation offset (when maxResults and a range cap both trigger, only the capped lastEmittedEnd offset is emitted and the range limitation carries no conflicting Use offset); a continuation scan looks back up to 64 KiB before offset so a secret crossing the previous cut is found once with its true absolute offset and full length, while complete matches ending at the cut are reported in the first scan and matches ending at or before offset are not repeated.',
+    'findings[] are observation findings with kind "secret.match" (ids generic_secret_scan:<n>, 1-based) followed by optional rule-backed conclusion findings (ids generic_secret_scan:rule:<rule-id>[:<n>], findingType "conclusion", carrying rule { id, pack: "generic-secrets", version: "1.0.0" }, cwe, severity, confidence, remediation, verification, references to the observation id and copied masked evidence). Observations: data = { patternId, category, label, keyName? (generic assignments), maskedValue, offset (absolute byte offset), length (byte length), line/column (1-based, text files only), binary }; evidence[0] is kind "location" for text (source, offset, length, location { line, column }, masked bounded snippet <= 200 chars, note, extra { patternId, category, keyName? }) or kind "string" for binary/raw matches (source, offset, length, printable bounded snippet <= 200 chars, note, extra). output.data = { scannedBytes (bytes scanned inside the requested range), returned (masked observation matches), truncated, offset, maxResults, maxBytes, minLength, binary, rulePacks [{ id, version }], rulesEvaluated, rulesMatched }; output.summary = count of masked matches and conclusions. Rule conclusions are static heuristic claims: private-key/cloud-key/token rules map categories, generic-assignment skips short values masked as <redacted>, and all findings remain unverified. When output.data.truncated is true, run limitations explain whether maxBytes/limit range capping, maxResults capping or adjacent unterminated PEM header merging truncated the output and report the single effective continuation offset (when maxResults and a range cap both trigger, only the capped lastEmittedEnd offset is emitted and the range limitation carries no conflicting Use offset); a continuation scan looks back up to 64 KiB before offset so a secret crossing the previous cut is found once with its true absolute offset and full length, while complete matches ending at the cut are reported in the first scan and matches ending at or before offset are not repeated.',
   readOnly: true,
   limitations: [
     'Local read-only offline scan only: reads bytes from the target file, never connects to hosts, never writes files, never executes commands or target content and never modifies the target.',
     'Secret detection is deterministic static pattern matching only (shared curated patterns plus extended sensitive-key assignments with unquoted or quoted keys, including JSON "api_token": "..." and "password": "..." forms, API_TOKEN=..., aws_secret_key: ... and --password=...): brief or lowercase quoted literals under sensitive keys are detected; matches are not validated or used, false positives and false negatives are possible, and findings remain unverified observations.',
+    'Rule-backed conclusions are pure static rule-pack claims derived from masked observation facts (generic-secrets pack version 1.0.0): they are heuristic, never validate or use a secret, are unverified, and are controlled by the rules argument (omit/"default" runs all built-in packs, "none" returns observations only).',
     'Scans raw bytes decoded as latin1 (byte offset equals character offset); UTF-16LE/UTF-32, compressed, encrypted or custom-encoded content is not decoded, so only ASCII/UTF-8 byte sequences in plain files or printable binary runs are detected.',
     'Files are scanned in bounded 64 KiB chunks with 64 KiB overlap (a <= 128 KiB window, plus 512 bytes of left context per window) and continuation scans look back up to 64 KiB before offset; a single match or PEM block longer than the scan/lookbehind window may be missed or only partially matched, and output is marked truncated when adjacent unterminated PEM headers are merged.',
     'Truncated range scans (maxBytes/limit before EOF) read up to 64 KiB of lookahead past the cut: complete matches ending at the cut are reported normally, while matches that continue past the cut (unclosed assignments/PEM bodies or tokens extended by later bytes) are deferred to the continuation scan, which looks back up to 64 KiB before offset and reports the complete match once with its full span without repeating matches ending at or before offset; matches entirely before offset are not emitted. When maxResults is also reached, only one continuation offset is emitted and it is the maxResults offset (lastEmittedEnd) because unreturned matches remain inside the scanned range; the range limitation does not emit a conflicting offset. Continuation offsets always advance (to rangeEnd for range-only cuts or lastEmittedEnd for maxResults cuts), so repeated continuation calls make progress.',
@@ -109,6 +108,19 @@ export const secretScanTool: ToolDescriptor = {
         default: DEFAULT_MIN_LENGTH,
         description:
           'Minimum matched span length in bytes/characters to report (default 4, matching generic_strings_extract).',
+      },
+      rules: {
+        description:
+          'Rule selection: omit or "default" runs the built-in rule packs (generic-secrets matches generic.secret facts from this scan); "none" returns observations only (rulesEvaluated=0, rulePacks=[]); a pack id (e.g. "generic-secrets"), a rule id (e.g. "generic-secrets.private-key"), or an array of pack/rule ids selects specific rules. Unknown ids fail with INVALID_ARGUMENT.',
+        oneOf: [
+          { type: 'string', minLength: 1 },
+          {
+            type: 'array',
+            minItems: 1,
+            maxItems: 50,
+            items: { type: 'string', minLength: 1 },
+          },
+        ],
       },
     },
   },
@@ -431,12 +443,38 @@ function buildFinding(
   };
 }
 
+/**
+ * Recursively redact secrets in the scan output while preserving structural
+ * identifiers (`id` and `references`): the tool name contains the word
+ * "secret", so the extended assignment redactor would otherwise mistake
+ * `generic_secret_scan:<n>` ids for `key:value` assignments and mask them.
+ */
+function sanitizeSecretScanValue(value: JsonValue): JsonValue {
+  if (typeof value === 'string') {
+    return redactSecretsInText(value, { extendedAssignments: true });
+  }
+  if (Array.isArray(value)) return value.map((entry) => sanitizeSecretScanValue(entry));
+  if (typeof value === 'object' && value !== null) {
+    const result: Record<string, JsonValue> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (key === 'id' || key === 'references') {
+        result[key] = entry;
+      } else {
+        result[key] = sanitizeSecretScanValue(entry);
+      }
+    }
+    return result;
+  }
+  return value;
+}
+
 function isInvalidLimitArgument(limit: number | undefined): boolean {
   return limit !== undefined && limit > MAX_RANGE_BYTES;
 }
 
 export async function executeSecretScan(context: ToolContext): Promise<ToolOutput> {
   const args = readSecretScanArguments(context.args);
+  const selection = readRulesSelectionArg(context.args);
   const { offset, maxBytes, maxResults, minLength } = args;
   if (isInvalidLimitArgument(args.limit)) {
     throw new WardError({
@@ -617,8 +655,10 @@ export async function executeSecretScan(context: ToolContext): Promise<ToolOutpu
     }
 
     const sourceLabel = redactedPathLabel(context.target.path);
-    const findings: FindingDraft[] = [];
-    for (const candidate of emitted) {
+    const observations: FindingDraft[] = [];
+    const facts: RuleFact[] = [];
+    for (let index = 0; index < emitted.length; index += 1) {
+      const candidate = emitted[index]!;
       let position: LineColumnPosition | null = null;
       if (lineTracker !== null) {
         try {
@@ -627,26 +667,46 @@ export async function executeSecretScan(context: ToolContext): Promise<ToolOutpu
           throw fileReadError(context, error, 'read');
         }
       }
-      findings.push(buildFinding(candidate, sourceLabel, binary, position));
+      const observationId = `generic_secret_scan:${String(index + 1)}`;
+      const observation = buildFinding(candidate, sourceLabel, binary, position);
+      observation.id = observationId;
+      observations.push(observation);
+      facts.push({
+        kind: FACT_KINDS.GENERIC_SECRET,
+        observationId,
+        data: observation.data as JsonObject,
+      });
     }
 
+    const engine = evaluateRules({
+      toolName: 'generic_secret_scan',
+      facts,
+      observations,
+      timestamp: context.timestamp,
+      selection,
+    });
+    const findings = [...observations, ...engine.conclusions];
+    const rulePacks = engine.rulePacks.map((pack) => ({ id: pack.id, version: pack.version }));
     const scannedBytes = Math.max(0, scannedEnd - rangeStart);
-    const baseSummary = `${findings.length} masked secret match(es) found in ${scannedBytes} scanned byte(s)${binary ? ' (binary/raw bytes)' : ''}.`;
+    const baseSummary = `${observations.length} masked secret match(es) found in ${scannedBytes} scanned byte(s)${binary ? ' (binary/raw bytes)' : ''}; ${engine.conclusions.length} conclusion(s).`;
     const summary = truncated ? `${baseSummary} Output truncated.` : baseSummary;
     const data: JsonObject = {
       scannedBytes,
-      returned: findings.length,
+      returned: observations.length,
       truncated,
       offset: rangeStart,
       maxResults,
       maxBytes,
       minLength,
       binary,
+      rulePacks,
+      rulesEvaluated: engine.rulesEvaluated,
+      rulesMatched: engine.rulesMatched,
     };
     const output: ToolOutput = { findings, summary, data };
     if (outputLimitations.length > 0) output.limitations = outputLimitations;
     const sanitized = boundSnippetsInJsonValue(
-      redactSecretsInJsonValue(output as unknown as JsonValue, { extendedAssignments: true }),
+      sanitizeSecretScanValue(output as unknown as JsonValue),
       SNIPPET_LIMIT,
     ) as unknown as ToolOutput;
     return sanitized;

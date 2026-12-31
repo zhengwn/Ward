@@ -415,17 +415,19 @@ function writeCleanFrontendRoot(): string {
 }
 
 describe('phase 3 acceptance: builtin registration and catalog', () => {
-  it('registers frontend and electron adapters plus all 120 builtin rules in order', () => {
+  it('registers frontend and electron adapters plus all 124 builtin rules in order', () => {
     expect(builtinRulePacks.map((pack) => pack.id)).toEqual([
       'website',
       'frontend',
       'electron',
       'server-config',
+      'generic-secrets',
     ]);
     expect(getBuiltinRulePacks()).toBe(builtinRulePacks);
-    expect(builtinRulePacks.map((pack) => pack.rules.length)).toEqual([25, 17, 25, 53]);
-    expect(builtinRulePacks.reduce((total, pack) => total + pack.rules.length, 0)).toBe(120);
+    expect(builtinRulePacks.map((pack) => pack.rules.length)).toEqual([25, 17, 25, 53, 4]);
+    expect(builtinRulePacks.reduce((total, pack) => total + pack.rules.length, 0)).toBe(124);
     expect(builtinRulePacks.map((pack) => pack.version)).toEqual([
+      '1.0.0',
       '1.0.0',
       '1.0.0',
       '1.0.0',
@@ -436,10 +438,11 @@ describe('phase 3 acceptance: builtin registration and catalog', () => {
       'Web frontend security baseline',
       'Electron security baseline',
       'Server configuration security baseline',
+      'Generic file secret scan baseline',
     ]);
     const allRuleIds = builtinRulePacks.flatMap((pack) => pack.rules.map((rule) => rule.id));
-    expect(new Set(allRuleIds).size).toBe(120);
-    expect(Object.values(FACT_KINDS)).toHaveLength(28);
+    expect(new Set(allRuleIds).size).toBe(124);
+    expect(Object.values(FACT_KINDS)).toHaveLength(29);
     expect(Object.values(FACT_KINDS)).toContain(FACT_KINDS.FRONTEND_SECRET);
     expect(Object.values(FACT_KINDS)).toContain(FACT_KINDS.ELECTRON_SECRET);
     expect(Object.values(FACT_KINDS)).toContain(FACT_KINDS.SERVER_CONFIG_TLS);
@@ -601,8 +604,9 @@ describe('phase 3 acceptance: frontend clean fixtures', () => {
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
+        { id: 'generic-secrets', version: '1.0.0' },
       ],
-      rulesEvaluated: 120,
+      rulesEvaluated: 124,
       rulesMatched: 0,
     });
     expect(Number(result.data?.['bytesRead'])).toBeGreaterThan(0);
@@ -637,8 +641,9 @@ describe('phase 3 acceptance: frontend clean fixtures', () => {
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
+        { id: 'generic-secrets', version: '1.0.0' },
       ],
-      rulesEvaluated: 120,
+      rulesEvaluated: 124,
       rulesMatched: 0,
     });
     expect(Number(result.data?.['bytesRead'])).toBeGreaterThan(0);
@@ -676,8 +681,9 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
+        { id: 'generic-secrets', version: '1.0.0' },
       ],
-      rulesEvaluated: 120,
+      rulesEvaluated: 124,
       rulesMatched: 32,
     });
     expect(Number(result.data?.['bytesRead'])).toBeGreaterThan(0);
@@ -814,8 +820,9 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
+        { id: 'generic-secrets', version: '1.0.0' },
       ],
-      rulesEvaluated: 120,
+      rulesEvaluated: 124,
       rulesMatched: 9,
     });
     expectNoRawSecrets(result, ALL_RAW_SECRETS);
@@ -883,7 +890,7 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
         sri: 0,
         csp: 0,
       },
-      rulesEvaluated: 120,
+      rulesEvaluated: 124,
       rulesMatched: 6,
     });
     expect(audit.findings.every((finding) => finding.id.startsWith('frontend_audit:'))).toBe(true);
@@ -926,7 +933,7 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
       targetKind: 'javascript-bundle',
       filesScanned: 1,
       secretsFound: 2,
-      rulesEvaluated: 120,
+      rulesEvaluated: 124,
       rulesMatched: 2,
       truncated: false,
     });
@@ -1452,8 +1459,9 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
           { id: 'frontend', version: '1.0.0' },
           { id: 'electron', version: '1.0.0' },
           { id: 'server-config', version: '1.0.0' },
+          { id: 'generic-secrets', version: '1.0.0' },
         ],
-        evaluated: 120,
+        evaluated: 124,
         matched: 32,
         selectedRules: EXPECTED_FRONTEND_RULE_IDS,
       },
@@ -1464,8 +1472,9 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
           { id: 'frontend', version: '1.0.0' },
           { id: 'electron', version: '1.0.0' },
           { id: 'server-config', version: '1.0.0' },
+          { id: 'generic-secrets', version: '1.0.0' },
         ],
-        evaluated: 120,
+        evaluated: 124,
         matched: 32,
         selectedRules: EXPECTED_FRONTEND_RULE_IDS,
       },
@@ -1587,8 +1596,9 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
           { id: 'frontend', version: '1.0.0' },
           { id: 'electron', version: '1.0.0' },
           { id: 'server-config', version: '1.0.0' },
+          { id: 'generic-secrets', version: '1.0.0' },
         ],
-        evaluated: 120,
+        evaluated: 124,
         matched: 31,
         selectedRules: EXPECTED_ELECTRON_RULE_IDS,
       },
@@ -1599,8 +1609,9 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
           { id: 'frontend', version: '1.0.0' },
           { id: 'electron', version: '1.0.0' },
           { id: 'server-config', version: '1.0.0' },
+          { id: 'generic-secrets', version: '1.0.0' },
         ],
-        evaluated: 120,
+        evaluated: 124,
         matched: 31,
         selectedRules: EXPECTED_ELECTRON_RULE_IDS,
       },
@@ -1712,7 +1723,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
       expect(error.message).toContain(entry.selection);
       expect(error.message).toContain('Unknown rule pack or rule');
       expect(error.hint).toContain(
-        'Available rule packs: website, frontend, electron, server-config.',
+        'Available rule packs: website, frontend, electron, server-config, generic-secrets.',
       );
       expect(error.hint).toContain('frontend.secret.private-key');
       expect(error.hint).toContain('electron.web-preferences.node-integration');
@@ -1721,10 +1732,11 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
         'frontend',
         'electron',
         'server-config',
+        'generic-secrets',
       ]);
       const availableRules = error.details?.['availableRules'];
       expect(Array.isArray(availableRules)).toBe(true);
-      expect((availableRules as string[]).length).toBe(120);
+      expect((availableRules as string[]).length).toBe(124);
       expect(availableRules).toContain('web.headers.missing-hsts');
       expect(error.details?.['selection']).toBe(entry.selection);
       const payload = toErrorPayload(error);
@@ -1745,6 +1757,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
       'frontend',
       'electron',
       'server-config',
+      'generic-secrets',
     ]);
   });
 });
@@ -1778,8 +1791,9 @@ describe('phase 3 acceptance: electron-app directory targets', () => {
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
+        { id: 'generic-secrets', version: '1.0.0' },
       ],
-      rulesEvaluated: 120,
+      rulesEvaluated: 124,
       rulesMatched: 31,
     });
     expect(Number(result.data?.['bytesRead'])).toBeGreaterThan(0);
@@ -1916,8 +1930,9 @@ describe('phase 3 acceptance: electron-app directory targets', () => {
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
+        { id: 'generic-secrets', version: '1.0.0' },
       ],
-      rulesEvaluated: 120,
+      rulesEvaluated: 124,
       rulesMatched: 0,
     });
     expect(conclusions(result)).toHaveLength(0);
@@ -1968,8 +1983,9 @@ describe('phase 3 acceptance: ASAR archive targets', () => {
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
+        { id: 'generic-secrets', version: '1.0.0' },
       ],
-      rulesEvaluated: 120,
+      rulesEvaluated: 124,
       rulesMatched: 31,
     });
     expect(Number(result.data?.['bytesRead'])).toBeGreaterThan(0);
@@ -2057,7 +2073,7 @@ describe('phase 3 acceptance: ASAR archive targets', () => {
         autoUpdate: 1,
         secrets: 0,
       },
-      rulesEvaluated: 120,
+      rulesEvaluated: 124,
       rulesMatched: 0,
     });
     expect(conclusions(result)).toHaveLength(0);
@@ -2132,7 +2148,7 @@ describe('phase 3 acceptance: ASAR archive targets', () => {
         autoUpdate: 0,
         secrets: 0,
       },
-      rulesEvaluated: 120,
+      rulesEvaluated: 124,
       rulesMatched: 0,
     });
     expect(oversizeResult.findings).toEqual([]);
@@ -2242,7 +2258,7 @@ describe('phase 3 acceptance: ASAR archive targets', () => {
       bytesRead: Buffer.byteLength('const ok = true;\n', 'utf8'),
       truncated: false,
       observations: { secrets: 0 },
-      rulesEvaluated: 120,
+      rulesEvaluated: 124,
       rulesMatched: 0,
     });
     expect(observations(result)).toHaveLength(0);
@@ -2509,13 +2525,14 @@ describe('phase 3 acceptance: CLI end to end', () => {
     expect(result.meta.tool).toBe('frontend_audit');
     expect(result.meta.target.kind).toBe('web-frontend');
     expect(result.meta.target.adapter).toBe('frontend');
-    expect(result.data?.['rulesEvaluated']).toBe(120);
+    expect(result.data?.['rulesEvaluated']).toBe(124);
     expect(result.data?.['rulesMatched']).toBe(32);
     expect(result.data?.['rulePacks']).toEqual([
       { id: 'website', version: '1.0.0' },
       { id: 'frontend', version: '1.0.0' },
       { id: 'electron', version: '1.0.0' },
       { id: 'server-config', version: '1.0.0' },
+      { id: 'generic-secrets', version: '1.0.0' },
     ]);
     expect(conclusions(result)).toHaveLength(32);
     assertRuleConclusions(result, 'frontend_audit', 'frontend');
@@ -2614,7 +2631,7 @@ describe('phase 3 acceptance: CLI end to end', () => {
     const result = cliResultFromJson(json.stdout);
     expect(result.meta.target.kind).toBe('electron-app');
     expect(result.meta.target.adapter).toBe('electron');
-    expect(result.data?.['rulesEvaluated']).toBe(120);
+    expect(result.data?.['rulesEvaluated']).toBe(124);
     expect(result.data?.['rulesMatched']).toBe(31);
     expect(result.data?.['asarEntriesScanned']).toBeNull();
     expect(conclusions(result)).toHaveLength(31);
@@ -2683,15 +2700,16 @@ describe('phase 3 acceptance: CLI end to end', () => {
     const unknownPayload = expectErrorPayload(unknownRules.stderr);
     expect(unknownPayload.error.code).toBe('INVALID_ARGUMENT');
     expect(unknownPayload.error.hint).toContain(
-      'Available rule packs: website, frontend, electron, server-config.',
+      'Available rule packs: website, frontend, electron, server-config, generic-secrets.',
     );
     expect(unknownPayload.error.hint).toContain('frontend.secret.private-key');
-    expect((unknownPayload.error.details?.['availableRules'] as string[]).length).toBe(120);
+    expect((unknownPayload.error.details?.['availableRules'] as string[]).length).toBe(124);
     expect(unknownPayload.error.details?.['availablePacks']).toEqual([
       'website',
       'frontend',
       'electron',
       'server-config',
+      'generic-secrets',
     ]);
 
     const badArgs = await runCli([
@@ -2949,13 +2967,14 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
     const parsedAudit = expectMcpSuccess(audit);
     expect(parsedAudit.meta.tool).toBe('frontend_audit');
     expect(parsedAudit.meta.target.kind).toBe('web-frontend');
-    expect(parsedAudit.data?.['rulesEvaluated']).toBe(120);
+    expect(parsedAudit.data?.['rulesEvaluated']).toBe(124);
     expect(parsedAudit.data?.['rulesMatched']).toBe(32);
     expect(parsedAudit.data?.['rulePacks']).toEqual([
       { id: 'website', version: '1.0.0' },
       { id: 'frontend', version: '1.0.0' },
       { id: 'electron', version: '1.0.0' },
       { id: 'server-config', version: '1.0.0' },
+      { id: 'generic-secrets', version: '1.0.0' },
     ]);
     expect(conclusions(parsedAudit)).toHaveLength(32);
     const checked = assertRuleConclusions(parsedAudit, 'frontend_audit', 'frontend');
@@ -3004,7 +3023,7 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
     const parsedApp = expectMcpSuccess(appResult);
     expect(parsedApp.meta.tool).toBe('electron_audit');
     expect(parsedApp.meta.target.kind).toBe('electron-app');
-    expect(parsedApp.data?.['rulesEvaluated']).toBe(120);
+    expect(parsedApp.data?.['rulesEvaluated']).toBe(124);
     expect(parsedApp.data?.['rulesMatched']).toBe(31);
     expect(parsedApp.data?.['asarEntriesScanned']).toBeNull();
     expect(conclusions(parsedApp)).toHaveLength(31);
@@ -3021,7 +3040,7 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
     expect(parsedAsar.meta.target.kind).toBe('asar-archive');
     expect(parsedAsar.data?.['asarEntriesScanned']).toBe(6);
     expect(parsedAsar.data?.['asarEntriesSkipped']).toBe(2);
-    expect(parsedAsar.data?.['rulesEvaluated']).toBe(120);
+    expect(parsedAsar.data?.['rulesEvaluated']).toBe(124);
     expect(parsedAsar.data?.['rulesMatched']).toBe(31);
     expect(conclusions(parsedAsar)).toHaveLength(31);
     assertRuleConclusions(parsedAsar, 'electron_audit', 'electron');
@@ -3036,14 +3055,15 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
     });
     const unknownPayload = expectMcpError(unknownRules, 'INVALID_ARGUMENT');
     expect(unknownPayload.error.hint).toContain(
-      'Available rule packs: website, frontend, electron, server-config.',
+      'Available rule packs: website, frontend, electron, server-config, generic-secrets.',
     );
-    expect((unknownPayload.error.details?.['availableRules'] as string[]).length).toBe(120);
+    expect((unknownPayload.error.details?.['availableRules'] as string[]).length).toBe(124);
     expect(unknownPayload.error.details?.['availablePacks']).toEqual([
       'website',
       'frontend',
       'electron',
       'server-config',
+      'generic-secrets',
     ]);
 
     const missingTarget = await client.callTool({

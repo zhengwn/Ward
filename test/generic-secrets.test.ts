@@ -75,10 +75,10 @@ describe('generic_secret_scan', () => {
     args?: JsonObject,
     options?: Parameters<typeof runTool>[1],
   ): Promise<ToolRunResult> {
-    return runTool(
-      { tool: 'generic_secret_scan', target: filePath, ...(args ? { args } : {}) },
-      options,
-    );
+    // Existing observation-focused tests keep output observation-only; rule
+    // selection and default conclusion behavior are covered separately.
+    const mergedArgs: JsonObject = { rules: 'none', ...(args ?? {}) };
+    return runTool({ tool: 'generic_secret_scan', target: filePath, args: mergedArgs }, options);
   }
 
   it('registers both generic-file tools without changing generic_strings_extract', () => {
@@ -95,7 +95,7 @@ describe('generic_secret_scan', () => {
     expect(secretScan.inputSchema['additionalProperties']).toBe(false);
     expect(
       Object.keys(secretScan.inputSchema['properties'] as Record<string, unknown>).sort(),
-    ).toEqual(['limit', 'maxBytes', 'maxResults', 'minLength', 'offset']);
+    ).toEqual(['limit', 'maxBytes', 'maxResults', 'minLength', 'offset', 'rules']);
   });
 
   it('scans text/JSON-like files and emits masked location evidence with line and byte offsets', async () => {
@@ -132,11 +132,14 @@ describe('generic_secret_scan', () => {
       maxBytes: 16777216,
       minLength: 4,
       binary: false,
+      rulePacks: [],
+      rulesEvaluated: 0,
+      rulesMatched: 0,
     });
     expect(result.summary).toBe(
       '4 masked secret match(es) found in ' +
         String(Buffer.byteLength(content)) +
-        ' scanned byte(s).',
+        ' scanned byte(s); 0 conclusion(s).',
     );
     expect(result.findings).toHaveLength(4);
 
@@ -253,6 +256,9 @@ describe('generic_secret_scan', () => {
       maxBytes: 16777216,
       minLength: 4,
       binary: true,
+      rulePacks: [],
+      rulesEvaluated: 0,
+      rulesMatched: 0,
     });
     expect(result.findings).toHaveLength(2);
     const awsOffset = content.indexOf(Buffer.from(AWS_KEY));
@@ -1087,8 +1093,13 @@ describe('generic_secret_scan', () => {
       maxBytes: 16777216,
       minLength: 4,
       binary: false,
+      rulePacks: [],
+      rulesEvaluated: 0,
+      rulesMatched: 0,
     });
-    expect(empty.summary).toBe('0 masked secret match(es) found in 0 scanned byte(s).');
+    expect(empty.summary).toBe(
+      '0 masked secret match(es) found in 0 scanned byte(s); 0 conclusion(s).',
+    );
     expect(empty.limitations).toEqual(genericStringsAdapter.tools[1]!.limitations);
     expect(deserializeResult(serializeResult(empty))).toEqual(empty);
 
@@ -1170,7 +1181,25 @@ describe('generic_secret_scan', () => {
     const parsed = deserializeResult(json.stdout.trim());
     expect(json.stdout.trim()).toBe(canonicalJson(parsed as unknown as JsonValue));
     expect(parsed.meta.tool).toBe('generic_secret_scan');
-    expect(parsed.findings).toHaveLength(2);
+    expect(parsed.findings).toHaveLength(4);
+    expect(parsed.findings.filter((finding) => finding.findingType === 'observation')).toHaveLength(
+      2,
+    );
+    expect(parsed.findings.filter((finding) => finding.findingType === 'conclusion')).toHaveLength(
+      2,
+    );
+    expect(parsed.data).toMatchObject({
+      returned: 2,
+      rulePacks: [
+        { id: 'website', version: '1.0.0' },
+        { id: 'frontend', version: '1.0.0' },
+        { id: 'electron', version: '1.0.0' },
+        { id: 'server-config', version: '1.0.0' },
+        { id: 'generic-secrets', version: '1.0.0' },
+      ],
+      rulesEvaluated: 124,
+      rulesMatched: 2,
+    });
     expect(json.stdout).not.toContain(AWS_KEY);
     expect(json.stdout).not.toContain(GENERIC_VALUE);
 
@@ -1183,6 +1212,7 @@ describe('generic_secret_scan', () => {
     expect(human.stderr).toBe('');
     expect(human.stdout).toContain('Tool: generic_secret_scan');
     expect(human.stdout).toContain('secret.match');
+    expect(human.stdout).toContain('generic-secrets.cloud-key');
     expect(human.stdout).toContain('AKIA\u2026UP');
     expect(human.stdout).not.toContain(AWS_KEY);
     expect(human.stdout).not.toContain(GENERIC_VALUE);
@@ -1227,18 +1257,377 @@ function serializeError(error: WardError): string {
   return JSON.stringify(errorPayload(error));
 }
 
+describe('generic_secret_scan rule selection and generic-secrets conclusions (Phase 5 item #27)', () => {
+  let workDir = '';
+
+  beforeEach(() => {
+    workDir = mkdtempSync(path.join(tmpdir(), 'ward-generic-secrets-rules-'));
+  });
+
+  afterEach(() => {
+    rmSync(workDir, { recursive: true, force: true });
+  });
+
+  function writeFile(name: string, content: string): string {
+    const filePath = path.join(workDir, name);
+    writeFileSync(filePath, content);
+    return filePath;
+  }
+
+  function runRaw(filePath: string, args?: JsonObject): Promise<ToolRunResult> {
+    return runTool(
+      { tool: 'generic_secret_scan', target: filePath, ...(args ? { args } : {}) },
+      { now: () => FIXED_NOW },
+    );
+  }
+
+  const RAW_CONTENT = [
+    'aws = "' + AWS_KEY + '"',
+    'github token ' + GITHUB_TOKEN,
+    PEM_BLOCK,
+    'API_TOKEN=SuperSecret12345',
+    '',
+  ].join('\n');
+
+  it('appends masked rule-backed conclusions after observations by default', async () => {
+    const targetPath = writeFile('mixed.txt', RAW_CONTENT);
+    const result = await runRaw(targetPath);
+    expect(validateToolRunResult(result)).toEqual(result);
+    const observations = result.findings.filter((finding) => finding.findingType === 'observation');
+    const conclusions = result.findings.filter((finding) => finding.findingType === 'conclusion');
+    expect(observations).toHaveLength(4);
+    expect(conclusions).toHaveLength(4);
+    expect(result.findings.slice(0, 4)).toEqual(observations);
+    expect(result.findings.slice(4)).toEqual(conclusions);
+    expect(observations.map((finding) => finding.id)).toEqual([
+      'generic_secret_scan:1',
+      'generic_secret_scan:2',
+      'generic_secret_scan:3',
+      'generic_secret_scan:4',
+    ]);
+    expect(conclusions.map((finding) => finding.id)).toEqual([
+      'generic_secret_scan:rule:generic-secrets.private-key',
+      'generic_secret_scan:rule:generic-secrets.cloud-key',
+      'generic_secret_scan:rule:generic-secrets.token',
+      'generic_secret_scan:rule:generic-secrets.generic-assignment',
+    ]);
+    expect(result.data).toMatchObject({
+      returned: 4,
+      rulePacks: [
+        { id: 'website', version: '1.0.0' },
+        { id: 'frontend', version: '1.0.0' },
+        { id: 'electron', version: '1.0.0' },
+        { id: 'server-config', version: '1.0.0' },
+        { id: 'generic-secrets', version: '1.0.0' },
+      ],
+      rulesEvaluated: 124,
+      rulesMatched: 4,
+    });
+    expect(result.summary).toContain('4 masked secret match(es) found');
+    expect(result.summary).toContain('4 conclusion(s).');
+    expect(result.schemaVersion).toBe(1);
+
+    const expectedByRule: Record<
+      string,
+      {
+        severity: string;
+        cwe: string[];
+        confidence: number;
+        observationId: string;
+        ruleId: string;
+        category: string;
+      }
+    > = {
+      'generic-secrets.private-key': {
+        severity: 'high',
+        cwe: ['CWE-321'],
+        confidence: 0.75,
+        observationId: 'generic_secret_scan:3',
+        ruleId: 'generic-secrets.private-key',
+        category: 'private-key',
+      },
+      'generic-secrets.cloud-key': {
+        severity: 'high',
+        cwe: ['CWE-798'],
+        confidence: 0.7,
+        observationId: 'generic_secret_scan:1',
+        ruleId: 'generic-secrets.cloud-key',
+        category: 'cloud-key',
+      },
+      'generic-secrets.token': {
+        severity: 'high',
+        cwe: ['CWE-798'],
+        confidence: 0.7,
+        observationId: 'generic_secret_scan:2',
+        ruleId: 'generic-secrets.token',
+        category: 'token',
+      },
+      'generic-secrets.generic-assignment': {
+        severity: 'medium',
+        cwe: ['CWE-798'],
+        confidence: 0.5,
+        observationId: 'generic_secret_scan:4',
+        ruleId: 'generic-secrets.generic-assignment',
+        category: 'generic',
+      },
+    };
+    for (const conclusion of conclusions) {
+      const spec = expectedByRule[conclusion.rule?.id ?? ''];
+      if (spec === undefined) throw new Error('Unexpected rule ' + String(conclusion.rule?.id));
+      expect(conclusion.rule).toEqual({
+        id: spec.ruleId,
+        pack: 'generic-secrets',
+        version: '1.0.0',
+      });
+      expect(conclusion.severity).toBe(spec.severity);
+      expect(conclusion.cwe).toEqual(spec.cwe);
+      expect(conclusion.confidence).toBe(spec.confidence);
+      expect(conclusion.verification?.status).toBe('unverified');
+      expect(conclusion.references).toEqual([spec.observationId]);
+      expect(conclusion.limitations?.length ?? 0).toBeGreaterThan(0);
+      expect(conclusion.remediation?.summary.trim().length).toBeGreaterThan(0);
+      expect((conclusion.remediation?.links ?? []).length).toBeGreaterThan(0);
+      const observation = observations.find((entry) => entry.id === spec.observationId)!;
+      expect(conclusion.evidence).toEqual(observation.evidence);
+      expect(conclusion.evidence).not.toBe(observation.evidence);
+      expect(conclusion.data).toMatchObject({
+        category: spec.category,
+        maskedValue: (observation.data as JsonObject)['maskedValue'],
+        offset: (observation.data as JsonObject)['offset'],
+        length: (observation.data as JsonObject)['length'],
+        binary: false,
+      });
+      expect(conclusion.title.trim().length).toBeGreaterThan(0);
+      expect(conclusion.summary?.trim().length ?? 0).toBeGreaterThan(0);
+    }
+    const serialized = serializeResult(result);
+    for (const raw of [AWS_KEY, GITHUB_TOKEN, PEM_BODY_LINE, 'SuperSecret12345']) {
+      expect(serialized).not.toContain(raw);
+    }
+    expect(serialized).not.toContain('-----END RSA PRIVATE KEY-----');
+    expect(deserializeResult(serialized)).toEqual(result);
+  });
+
+  it('supports rules:none, pack/rule/array selection and rejects unknown rules', async () => {
+    const targetPath = writeFile('selection.txt', RAW_CONTENT);
+
+    const none = await runRaw(targetPath, { rules: 'none' });
+    expect(validateToolRunResult(none)).toEqual(none);
+    expect(none.findings.every((finding) => finding.findingType === 'observation')).toBe(true);
+    expect(none.findings).toHaveLength(4);
+    expect(none.data).toMatchObject({
+      returned: 4,
+      rulePacks: [],
+      rulesEvaluated: 0,
+      rulesMatched: 0,
+    });
+    expect(none.summary).toContain('0 conclusion(s).');
+
+    const explicitDefault = await runRaw(targetPath, { rules: 'default' });
+    const defaultResult = await runRaw(targetPath);
+    expect(explicitDefault.findings).toEqual(defaultResult.findings);
+    expect(explicitDefault.data).toEqual(defaultResult.data);
+
+    const packOnly = await runRaw(targetPath, { rules: 'generic-secrets' });
+    expect(packOnly.data).toMatchObject({
+      rulePacks: [{ id: 'generic-secrets', version: '1.0.0' }],
+      rulesEvaluated: 4,
+      rulesMatched: 4,
+    });
+    expect(
+      packOnly.findings.filter((finding) => finding.findingType === 'conclusion'),
+    ).toHaveLength(4);
+
+    const singleRule = await runRaw(targetPath, { rules: 'generic-secrets.token' });
+    expect(singleRule.data).toMatchObject({
+      rulePacks: [{ id: 'generic-secrets', version: '1.0.0' }],
+      rulesEvaluated: 1,
+      rulesMatched: 1,
+    });
+    expect(
+      singleRule.findings
+        .filter((finding) => finding.findingType === 'conclusion')
+        .map((finding) => finding.id),
+    ).toEqual(['generic_secret_scan:rule:generic-secrets.token']);
+
+    const arrayRules = await runRaw(targetPath, {
+      rules: ['generic-secrets.cloud-key', 'generic-secrets.private-key', 'generic-secrets'],
+    });
+    expect(arrayRules.data).toMatchObject({
+      rulePacks: [{ id: 'generic-secrets', version: '1.0.0' }],
+      rulesEvaluated: 4,
+      rulesMatched: 4,
+    });
+
+    for (const args of [{ rules: 'no-such-rule' }, { rules: ['generic-secrets', 'nope'] }]) {
+      const error = await expectWardError(runRaw(targetPath, args));
+      expect(error.code).toBe('INVALID_ARGUMENT');
+      expect(error.hint).toContain('generic-secrets');
+      expect(error.hint).toContain('Available rule packs:');
+      expect(error.details?.['availablePacks']).toEqual([
+        'website',
+        'frontend',
+        'electron',
+        'server-config',
+        'generic-secrets',
+      ]);
+      expect((error.details?.['availableRules'] as string[]).length).toBe(124);
+    }
+    for (const args of [{ rules: [] }, { rules: 42 }, { rules: '' }, { rules: [''] }]) {
+      const error = await expectWardError(runRaw(targetPath, args));
+      expect(error.code).toBe('INVALID_ARGUMENT');
+      expect(error.hint).toBeTruthy();
+    }
+  });
+
+  it('does not elevate short, placeholder, environment-reference or benign assignments to conclusions', async () => {
+    const content = [
+      '"auth": "true"',
+      '"password": "short"',
+      'token = "changeme"',
+      'API_KEY = "${API_KEY}"',
+      '"api_key": "example-placeholder"',
+      '',
+    ].join('\n');
+    const targetPath = writeFile('benign.json', content);
+    const result = await runRaw(targetPath);
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    const observations = result.findings.filter((finding) => finding.findingType === 'observation');
+    const conclusions = result.findings.filter((finding) => finding.findingType === 'conclusion');
+    // Only the two quoted short sensitive assignments are observations; placeholders
+    // and environment references are skipped by the detector.
+    expect(observations).toHaveLength(2);
+    expect(observations.map((finding) => finding.data)).toMatchObject([
+      { patternId: 'generic-assignment', keyName: 'auth', maskedValue: '<redacted>' },
+      { patternId: 'generic-assignment', keyName: 'password', maskedValue: '<redacted>' },
+    ]);
+    expect(conclusions).toEqual([]);
+    expect(result.data).toMatchObject({
+      returned: 2,
+      rulesEvaluated: 124,
+      rulesMatched: 0,
+    });
+    expect(result.findings.every((finding) => finding.findingType === 'observation')).toBe(true);
+    expect(result.findings.some((finding) => finding.severity === 'high')).toBe(false);
+    const serialized = serializeResult(result);
+    expect(serialized).not.toContain('"auth": "true"');
+    expect(serialized).not.toContain('"password": "short"');
+    expect(serialized).not.toContain('changeme');
+  });
+
+  it('emits a medium heuristic conclusion for a long generic assignment without leaking it', async () => {
+    const content = 'db_password: "ActualSecretValue123"\n';
+    const targetPath = writeFile('assignment.txt', content);
+    const result = await runRaw(targetPath);
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(result.findings).toHaveLength(2);
+    expect(result.findings[0]?.findingType).toBe('observation');
+    const conclusion = result.findings[1]!;
+    expect(conclusion.id).toBe('generic_secret_scan:rule:generic-secrets.generic-assignment');
+    expect(conclusion.rule).toEqual({
+      id: 'generic-secrets.generic-assignment',
+      pack: 'generic-secrets',
+      version: '1.0.0',
+    });
+    expect(conclusion.severity).toBe('medium');
+    expect(conclusion.confidence).toBe(0.5);
+    expect(conclusion.cwe).toEqual(['CWE-798']);
+    expect(conclusion.references).toEqual(['generic_secret_scan:1']);
+    expect(conclusion.data).toMatchObject({
+      patternId: 'generic-assignment',
+      category: 'generic',
+      keyName: 'db_password',
+      maskedValue: 'Actu\u202623',
+      binary: false,
+    });
+    const serialized = serializeResult(result);
+    expect(serialized).not.toContain('ActualSecretValue123');
+    expect(serialized).toContain('Actu\u202623');
+  });
+
+  it('supports binary matches with masked conclusions and rules selection through the CLI', async () => {
+    const binaryContent = Buffer.concat([
+      Buffer.from([0x00, 0x01]),
+      Buffer.from('bin ' + AWS_KEY + ' '),
+      Buffer.from([0x00]),
+    ]);
+    const binaryPath = path.join(workDir, 'dump.bin');
+    writeFileSync(binaryPath, binaryContent);
+    const binaryResult = await runRaw(binaryPath);
+    expect(validateToolRunResult(binaryResult)).toEqual(binaryResult);
+    expect(binaryResult.data).toMatchObject({ binary: true, returned: 1, rulesMatched: 1 });
+    expect(binaryResult.findings).toHaveLength(2);
+    const binaryConclusion = binaryResult.findings[1]!;
+    expect(binaryConclusion.id).toBe('generic_secret_scan:rule:generic-secrets.cloud-key');
+    expect(binaryConclusion.evidence[0]?.kind).toBe('string');
+    expect(binaryConclusion.data).toMatchObject({ binary: true, maskedValue: 'AKIA\u2026UP' });
+    expect(serializeResult(binaryResult)).not.toContain(AWS_KEY);
+
+    const textPath = writeFile('cli-rules.txt', RAW_CONTENT);
+    const noneCli = spawnSync(
+      process.execPath,
+      [
+        distCli,
+        'run',
+        'generic_secret_scan',
+        '--target',
+        textPath,
+        '--args',
+        '{"rules":"none"}',
+        '--json',
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(noneCli.status).toBe(0);
+    expect(noneCli.stderr).toBe('');
+    const parsedNone = deserializeResult(noneCli.stdout.trim());
+    expect(parsedNone.findings).toHaveLength(4);
+    expect(parsedNone.findings.every((finding) => finding.findingType === 'observation')).toBe(
+      true,
+    );
+    expect(parsedNone.data).toMatchObject({ rulesEvaluated: 0, rulePacks: [], rulesMatched: 0 });
+    expect(noneCli.stdout).not.toContain(AWS_KEY);
+    expect(noneCli.stdout).not.toContain('SuperSecret12345');
+
+    const badCli = spawnSync(
+      process.execPath,
+      [
+        distCli,
+        'run',
+        'generic_secret_scan',
+        '--target',
+        textPath,
+        '--args',
+        '{"rules":"no-such-rule"}',
+        '--json',
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(badCli.status).toBe(2);
+    expect(badCli.stdout).toBe('');
+    const errorPayload = JSON.parse(badCli.stderr) as {
+      error: { code: string; hint: string; details?: { availablePacks?: string[] } };
+    };
+    expect(errorPayload.error.code).toBe('INVALID_ARGUMENT');
+    expect(errorPayload.error.hint).toContain('generic-secrets');
+    expect(errorPayload.error.details?.availablePacks).toContain('generic-secrets');
+  });
+});
+
 describe('Phase 5 item #26 docs and catalog consistency', () => {
-  it('keeps rule-layer counts unchanged and registers generic_secret_scan on generic-file', () => {
+  it('updates rule-layer counts and registers generic_secret_scan on generic-file', () => {
     const packs = getBuiltinRulePacks();
     expect(packs.map((pack) => pack.id)).toEqual([
       'website',
       'frontend',
       'electron',
       'server-config',
+      'generic-secrets',
     ]);
-    expect(packs.map((pack) => pack.rules.length)).toEqual([25, 17, 25, 53]);
-    expect(packs.reduce((sum, pack) => sum + pack.rules.length, 0)).toBe(120);
-    expect(Object.values(FACT_KINDS)).toHaveLength(28);
+    expect(packs.map((pack) => pack.rules.length)).toEqual([25, 17, 25, 53, 4]);
+    expect(packs.reduce((sum, pack) => sum + pack.rules.length, 0)).toBe(124);
+    expect(Object.values(FACT_KINDS)).toHaveLength(29);
 
     const tools = listTools();
     expect(tools).toHaveLength(8);
@@ -1306,5 +1695,49 @@ describe('Phase 5 item #26 docs and catalog consistency', () => {
     expect(skillContract).toContain('### 4.3 Phase 5 本地 generic secret scan evidence 约定');
     expect(skillContract).toContain('续扫 lookbehind');
     expect(skillContract).toContain('redaction 模式对敏感键赋值一律掩码');
+  });
+
+  it('documents Phase 5 item #27, the generic-secrets pack and its rule table', () => {
+    const readme = readDoc('README.md');
+    const agents = readDoc('AGENTS.md');
+    const design = readDoc('docs/design.md');
+    const contract = readDoc('docs/evidence-contract.md');
+    const skill = readDoc('skills/ward/SKILL.md');
+    const workflows = readDoc('skills/ward/references/workflows.md');
+    const skillContract = readDoc('skills/ward/references/evidence-contract.md');
+    for (const [name, doc] of [
+      ['README.md', readme],
+      ['AGENTS.md', agents],
+      ['docs/design.md', design],
+      ['docs/evidence-contract.md', contract],
+      ['skills/ward/SKILL.md', skill],
+      ['skills/ward/references/workflows.md', workflows],
+      ['skills/ward/references/evidence-contract.md', skillContract],
+    ] as Array<[string, string]>) {
+      expect(doc.includes('generic-secrets'), name).toBe(true);
+      expect(doc.includes('Phase 5 item #27'), name).toBe(true);
+      for (const ruleId of [
+        'generic-secrets.private-key',
+        'generic-secrets.cloud-key',
+        'generic-secrets.token',
+        'generic-secrets.generic-assignment',
+      ]) {
+        expect(doc.includes(ruleId), name + ' should document ' + ruleId).toBe(true);
+      }
+    }
+    for (const needle of [
+      '## 17. Generic secrets rule pack conventions (Phase 5 item #27)',
+      '### 4.4 Phase 5 `generic-secrets` rule pack 约定',
+      '5 packs / 124 rules',
+      '29 `FACT_KINDS`',
+      'generic.secret',
+      'GenericSecretFactData',
+      'short values masked as `<redacted>`',
+    ]) {
+      const haystack = [readme, agents, design, contract, skill, workflows, skillContract].join(
+        '\n',
+      );
+      expect(haystack.includes(needle), needle).toBe(true);
+    }
   });
 });
