@@ -52,6 +52,11 @@ export interface DirectoryWalkOptions {
   extensions?: readonly string[];
   /** Directory names never descended into; defaults to DEFAULT_SKIP_DIRS. */
   skipDirs?: readonly string[];
+  /**
+   * Optional candidate predicate replacing the text-like extension allow-list.
+   * Receives the forward-slash relative path; return true to read the file.
+   */
+  isCandidateFile?: (relativePath: string) => boolean;
 }
 
 export interface DirectoryWalkFile {
@@ -144,6 +149,10 @@ export async function walkTextFiles(
   const maxTotalBytes = options.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
   const extensions = normalizeExtensions(options.extensions ?? DEFAULT_TEXT_LIKE_EXTENSIONS);
   const skipDirs = new Set(options.skipDirs ?? DEFAULT_SKIP_DIRS);
+  const isCandidate = (relativePath: string): boolean =>
+    options.isCandidateFile !== undefined
+      ? options.isCandidateFile(relativePath)
+      : isTextLikeName(relativePath, extensions);
 
   let skippedSymlink = 0;
   let skippedOther = 0;
@@ -176,7 +185,7 @@ export async function walkTextFiles(
         continue;
       }
       if (entry.isFile()) {
-        if (!isTextLikeName(relativePath, extensions)) {
+        if (!isCandidate(relativePath)) {
           skippedOther += 1;
           continue;
         }

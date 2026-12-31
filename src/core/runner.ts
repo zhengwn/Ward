@@ -134,6 +134,14 @@ function statTargetError(error: unknown, rawTarget: string, absPath: string): Wa
   });
 }
 
+async function statTarget(absPath: string, rawTarget: string): Promise<Stats> {
+  try {
+    return await fs.stat(absPath);
+  } catch (error) {
+    throw statTargetError(error, rawTarget, absPath);
+  }
+}
+
 function urlTargetUnsupported(rawTarget: string, knownKinds: string[]): WardError {
   return new WardError({
     code: 'TARGET_UNSUPPORTED',
@@ -336,10 +344,33 @@ export async function runTool(
     requestedKindId !== undefined ? registry.getTargetKind(requestedKindId) : undefined;
   const explicitSource = explicitKindRecord?.kind.source;
   let flow: 'file' | 'directory' | 'url';
+  let pathStats: Stats | undefined;
+  let pathStatsAbs: string | undefined;
   if (explicitSource === 'url') {
     flow = 'url';
   } else if (explicitSource === 'directory') {
     flow = 'directory';
+  } else if (explicitSource === 'path') {
+    const absPath = path.resolve(rawTarget);
+    const stats = await statTarget(absPath, rawTarget);
+    if (stats.isDirectory()) {
+      flow = 'directory';
+    } else if (stats.isFile()) {
+      flow = 'file';
+    } else {
+      throw new WardError({
+        code: 'TARGET_REJECTED',
+        message: `Target "${rawTarget}" is not a regular file or directory`,
+        hint: 'Pass a file or directory path.',
+        details: {
+          target: rawTarget,
+          path: absPath,
+          kind: explicitKindRecord?.kind.id ?? requestedKindId ?? '',
+        },
+      });
+    }
+    pathStats = stats;
+    pathStatsAbs = absPath;
   } else if (requestedKindId === undefined && /^https?:\/\//i.test(rawTarget.trim())) {
     flow = 'url';
   } else {
@@ -350,13 +381,8 @@ export async function runTool(
   let resolvePath: string;
   let fileInfo: { path: string; stats: Stats } | undefined;
   if (flow === 'file') {
-    const absPath = path.resolve(rawTarget);
-    let stats: Stats;
-    try {
-      stats = await fs.stat(absPath);
-    } catch (error) {
-      throw statTargetError(error, rawTarget, absPath);
-    }
+    const absPath = pathStatsAbs ?? path.resolve(rawTarget);
+    const stats = pathStats ?? (await statTarget(absPath, rawTarget));
     if (!stats.isFile()) {
       throw new WardError({
         code: 'TARGET_NOT_A_FILE',
@@ -369,13 +395,8 @@ export async function runTool(
     resolvePath = absPath;
     fileInfo = { path: absPath, stats };
   } else if (flow === 'directory') {
-    const absPath = path.resolve(rawTarget);
-    let stats: Stats;
-    try {
-      stats = await fs.stat(absPath);
-    } catch (error) {
-      throw statTargetError(error, rawTarget, absPath);
-    }
+    const absPath = pathStatsAbs ?? path.resolve(rawTarget);
+    const stats = pathStats ?? (await statTarget(absPath, rawTarget));
     if (!stats.isDirectory()) {
       throw new WardError({
         code: 'TARGET_REJECTED',

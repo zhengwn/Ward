@@ -428,9 +428,10 @@ describe('phase 3 acceptance: builtin registration and catalog', () => {
     ]);
     const allRuleIds = builtinRulePacks.flatMap((pack) => pack.rules.map((rule) => rule.id));
     expect(new Set(allRuleIds).size).toBe(67);
-    expect(Object.values(FACT_KINDS)).toHaveLength(21);
+    expect(Object.values(FACT_KINDS)).toHaveLength(28);
     expect(Object.values(FACT_KINDS)).toContain(FACT_KINDS.FRONTEND_SECRET);
     expect(Object.values(FACT_KINDS)).toContain(FACT_KINDS.ELECTRON_SECRET);
+    expect(Object.values(FACT_KINDS)).toContain(FACT_KINDS.SERVER_CONFIG_TLS);
 
     expect(frontendAdapter.id).toBe('frontend');
     expect(frontendAdapter.name).toBe('Web frontend audit');

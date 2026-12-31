@@ -38,19 +38,19 @@ FindingMeta { target: TargetRef, tool, adapter, timestamp }
 TargetRef { path, kind, adapter, sizeBytes?, sha256? }
 ```
 
-| Object / field     | Required               | Type        | Rules                                                                                                                                                                      |
-| ------------------ | ---------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `meta.target`      | yes                    | `TargetRef` | See below.                                                                                                                                                                 |
-| `meta.tool`        | yes                    | string      | Tool name (non-empty, contains a non-whitespace character), e.g. `generic_strings_extract`.                                                                                |
-| `meta.adapter`     | yes                    | string      | Adapter id (non-empty), e.g. `generic-strings`.                                                                                                                            |
-| `meta.timestamp`   | yes                    | string      | ISO-8601 UTC timestamp matching `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$` and parseable by `Date.parse`; e.g. `2026-12-31T01:25:00.000Z`. |
-| `meta.wardVersion` | yes (result meta only) | string      | Ward package version, e.g. `0.1.0`.                                                                                                                                        |
-| `meta.durationMs`  | yes (result meta only) | number      | Non-negative finite wall-clock duration in milliseconds.                                                                                                                   |
-| `target.path`      | yes                    | string      | Target locator (non-empty): absolute resolved path for file/directory targets, or the URL for URL targets.                                                                 |
-| `target.kind`      | yes                    | string      | Target kind id handled by the adapter, e.g. `generic-file` (non-empty).                                                                                                    |
-| `target.adapter`   | yes                    | string      | Owning adapter id (non-empty); MUST equal `meta.adapter` (validated semantic rule, §8).                                                                                    |
-| `target.sizeBytes` | no                     | integer     | Non-negative integer byte size (set for file targets; omitted for directory and URL targets).                                                                              |
-| `target.sha256`    | no                     | string      | Lowercase hexadecimal SHA-256 of the whole target: `^[0-9a-f]{64}$` (set for file targets; omitted for directory and URL targets).                                         |
+| Object / field     | Required               | Type        | Rules                                                                                                                                                                                    |
+| ------------------ | ---------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `meta.target`      | yes                    | `TargetRef` | See below.                                                                                                                                                                               |
+| `meta.tool`        | yes                    | string      | Tool name (non-empty, contains a non-whitespace character), e.g. `generic_strings_extract`.                                                                                              |
+| `meta.adapter`     | yes                    | string      | Adapter id (non-empty), e.g. `generic-strings`.                                                                                                                                          |
+| `meta.timestamp`   | yes                    | string      | ISO-8601 UTC timestamp matching `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$` and parseable by `Date.parse`; e.g. `2026-12-31T01:25:00.000Z`.               |
+| `meta.wardVersion` | yes (result meta only) | string      | Ward package version, e.g. `0.1.0`.                                                                                                                                                      |
+| `meta.durationMs`  | yes (result meta only) | number      | Non-negative finite wall-clock duration in milliseconds.                                                                                                                                 |
+| `target.path`      | yes                    | string      | Target locator (non-empty): absolute resolved path for file/directory targets (including `path`-source targets, which may be a regular file or a directory), or the URL for URL targets. |
+| `target.kind`      | yes                    | string      | Target kind id handled by the adapter, e.g. `generic-file` (non-empty).                                                                                                                  |
+| `target.adapter`   | yes                    | string      | Owning adapter id (non-empty); MUST equal `meta.adapter` (validated semantic rule, §8).                                                                                                  |
+| `target.sizeBytes` | no                     | integer     | Non-negative integer byte size (set for file targets; omitted for directory and URL targets).                                                                                            |
+| `target.sha256`    | no                     | string      | Lowercase hexadecimal SHA-256 of the whole target: `^[0-9a-f]{64}$` (set for file targets; omitted for directory and URL targets).                                                       |
 
 `FindingMeta` is the same as `ResultMeta` without `wardVersion` and `durationMs`. Every finding's `meta` MUST equal the result `meta` for `target` (deep JSON equality), `tool`, `adapter` and `timestamp`, so it is identical across findings of one result; the runner stamps it from the result context. Both meta-consistency MUSTs are validated semantic rules (§8).
 
@@ -276,7 +276,7 @@ See [design.md](design.md) §3.5–3.6 for the full error model and CLI/MCP surf
 
 ## 12. Versioning and compatibility policy
 
-- **`schemaVersion`** is `1` for Ward 0.1.0. The security fields (`findingType`, `confidence`, `cwe`, `tags`, `verification`, `references`) are finalized in this unreleased contract. Phase 2 adds **additive optional** extensions on the same unreleased `schemaVersion: 1`: finding fields `severity`, `remediation` and `rule`, evidence kinds `http` and `tls`, and target-kind metadata `source` (`file`/`directory`/`url`). Phase 1 results remain valid and unchanged; future breaking changes MUST bump `schemaVersion`.
+- **`schemaVersion`** is `1` for Ward 0.1.0. The security fields (`findingType`, `confidence`, `cwe`, `tags`, `verification`, `references`) are finalized in this unreleased contract. Phase 2 adds **additive optional** extensions on the same unreleased `schemaVersion: 1`: finding fields `severity`, `remediation` and `rule`, evidence kinds `http` and `tls`, and target-kind metadata `source` (`file`/`directory`/`url`/`path`, where `path` accepts a regular file or directory path). Phase 1 results remain valid and unchanged; future breaking changes MUST bump `schemaVersion`.
 - **Additive optional fields are still a contract update:** validators reject unknown properties (`additionalProperties: false`), so a new optional field MUST be introduced together in `src/core/types.ts`, `src/core/evidence.ts`, `schema/ward-result.schema.json`, this document, `docs/design.md`, `AGENTS.md` and the skill references (`skills/ward/references/evidence-contract.md`, synchronized with the Phase 2 Option A skill stage), with schema/validator agreement tests (shared-contract change — do it serially).
 - **Breaking changes** (removed/renamed fields, changed types/patterns, new required fields, changed observation/conclusion rules) MUST bump `schemaVersion`; validators reject any `schemaVersion` other than `1`.
 - **Compatibility expectations:** consumers SHOULD reject unknown properties (as the official validator does) and MUST NOT rely on key ordering in parsed JSON (only canonical strings are ordered).
@@ -483,7 +483,7 @@ Phase 3 adds local directory and single-file analysis tools (`frontend`: `fronte
 
 ### Targets
 
-- Directory targets (`web-frontend`, `electron-app`): `TargetRef` carries the absolute resolved `path`, the target `kind` and the owning `adapter`; `sizeBytes` and `sha256` MUST be omitted (there is no single file to hash).
+- Directory targets (`web-frontend`, `electron-app`): `TargetRef` carries the absolute resolved `path`, the target `kind` and the owning `adapter`; `sizeBytes` and `sha256` MUST be omitted (there is no single file to hash). Target kinds with `source: 'path'` (Phase 4 `server-config`, §15) accept either a regular file or a directory; the runner stats the target first and chooses the file or directory flow accordingly.
 - Single-file targets (`javascript-bundle`, `asar-archive`): regular file targets, so `TargetRef` includes `sizeBytes` and `sha256` as for any file target.
 - Directory walks skip `.git`, `.hg`, `.svn`, `node_modules`, `.cache`, `.turbo`, `.parcel-cache`, `__pycache__` and `.venv`; symlinks are never followed (counted and reported in a limitation); over-size files are skipped without partial reads; `maxFiles`, `maxFileSizeBytes` and `maxTotalBytes` caps stop the scan with `truncated: true` in `data` plus an explicit run limitation. Unreadable files/directories are counted in `filesSkipped` and reported once as `Skipped N unreadable file(s) or director(ies).` without setting `truncated`. For ASAR targets, `maxAsarEntries` bounds examined entries, `maxAsarEntryBytes` bounds each entry, `maxFiles` bounds scanned entries and `maxTotalBytes` bounds cumulative read bytes; hitting any cap stops before exceeding it, counts remaining entries in `asarEntriesSkipped`, sets `truncated: true` and adds a limitation naming the cap.
 
@@ -507,3 +507,125 @@ Phase 3 adds local directory and single-file analysis tools (`frontend`: `fronte
 - Tool observations use deterministic ids (`<tool>:obs:<group>-<n>`) and normalized facts declared in `src/rules/facts.ts` (`FACT_KINDS.FRONTEND_*`, `FACT_KINDS.ELECTRON_*`).
 - `output.data` reports `targetKind`, `filesScanned`, `filesSkipped`, `bytesRead`, `truncated`, per-group observation counts, selected `rulePacks`, `rulesEvaluated` and `rulesMatched`; Electron ASAR scans additionally report `asarEntriesScanned` / `asarEntriesSkipped` (`null` for directory targets).
 - Local frontend/Electron tools are read-only and offline: no network requests, no JavaScript execution and no archive extraction to disk.
+
+## 15. Server configuration baseline tool conventions (Phase 4)
+
+Phase 4 (Option C) adds the local, offline `server-config` adapter with target kind `server-config` (`source: 'path'`), one tool `server_config_audit`, and the pure rule pack `server-config` (53 rules, version `1.0.0`). The contract stays at `schemaVersion: 1`: no new evidence kinds, finding fields or result fields are added; existing kinds (`location`, `file`, `string`, `json`) are reused with the conventions below. `server_config_audit` is read-only and offline: it reads local files only, never opens network connections, never probes live hosts or scans ports, never writes files, never executes configuration content and never modifies the target.
+
+### Targets
+
+- `server-config` is a `path`-source target kind (`TargetKind.source: 'path'`): the target is a regular file or a directory, and the adapter validates which one it accepts. The runner stats the target first and chooses the file flow (regular file) or the directory flow (directory); missing paths raise `TARGET_NOT_FOUND` and non-regular entries (FIFO, socket, device) raise `TARGET_REJECTED` with message `Target "<raw>" is not a regular file or directory` and hint `Pass a file or directory path.`.
+- Directory targets: `TargetRef` carries the absolute resolved `path`, `kind` `server-config` and `adapter` `server-config`; `sizeBytes` and `sha256` MUST be omitted (there is no single file to hash).
+- Single-file targets: regular file targets, so `TargetRef` includes `sizeBytes` and `sha256` as for any file target.
+- Default detection is unchanged: `server-config` declares `detect: () => 0`, so callers must pass `--kind server-config` explicitly; omitting `kind` keeps the existing default detection flow.
+
+### Tool arguments (`server_config_audit`)
+
+Draft 2020-12 object schema with `additionalProperties: false`; no `target` or `kind` properties.
+
+| Argument           | Type / bounds                              | Default    | Meaning                                                                                                                                                                                                                           |
+| ------------------ | ------------------------------------------ | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rules`            | string or array of 1..50 non-empty strings | (omitted)  | Rule selection: omitted/`"default"` runs every builtin pack, `"none"` returns observations only, a pack id or rule id (or array) selects a subset; unknown selectors raise `INVALID_ARGUMENT` with the available ids in the hint. |
+| `maxFiles`         | integer 1..5000                            | `1000`     | Maximum number of candidate files read from a directory target.                                                                                                                                                                   |
+| `maxFileSizeBytes` | integer 1024..16777216                     | `2097152`  | Maximum size of a single file read (2 MiB default); larger files are skipped by the directory walker, and a single-file target is partially read up to this cap.                                                                  |
+| `maxTotalBytes`    | integer 1024..67108864                     | `16777216` | Maximum total bytes read across a directory walk (16 MiB default); for a single-file target the effective read cap is `min(maxFileSizeBytes, maxTotalBytes)`.                                                                     |
+
+### Format classification and coverage
+
+Seven supported formats: `nginx`, `sshd`, `systemd`, `dockerfile`, `compose`, `kubernetes`, `tls`. Classification is deterministic in this priority order (basename/extension lowercase first, then content heuristics):
+
+1. **tls**: extension in `.pem`, `.crt`, `.cer`, `.key`, `.pub`, `.cert` or a PEM block marker (`-----BEGIN (CERTIFICATE|... PRIVATE KEY|PUBLIC KEY)-----`). PEM content sniffing is a fallback only for files that are not name-classified; inline tool text in config files never classifies as TLS.
+2. **sshd**: basename `sshd_config`, `sshd_config.*`, `*.sshd_config`, path under `sshd_config.d/`, or content with sshd directives such as `PermitRootLogin`, `PasswordAuthentication`, `KexAlgorithms`.
+3. **nginx**: basename `nginx.conf`/`nginx*.conf`, paths under nginx/`conf.d`/`sites-enabled`/`sites-available` with `.conf`, or `.conf` content with `server {`/nginx directives.
+4. **systemd**: extension in `.service`, `.socket`, `.timer`, `.mount`, `.path`, `.target`, `.slice`, `.scope`, or content with `[Unit]`/`[Service]` sections.
+5. **dockerfile**: basename `Dockerfile` (case-insensitive), `Dockerfile.*`, `*.Dockerfile`/`*.dockerfile`, or content whose first non-comment instruction is `FROM `.
+6. **compose**: basename `docker-compose*.yml/.yaml`, `compose*.yml/.yaml` (case-insensitive), or YAML whose root mapping has `services` without `apiVersion`/`kind`.
+7. **kubernetes**: `.yaml`/`.yml` whose parsed document(s) carry string `apiVersion` and `kind` (a document with both is Kubernetes even in a file with a compose-like name).
+8. Otherwise **unsupported**: directory candidates are skipped with limitation `Skipped N file(s) not recognized as a supported server-config format.` (counted in `filesSkipped`, does not set `truncated`); single-file targets raise `TARGET_REJECTED` with a hint listing the supported formats (nginx, sshd_config, systemd unit, Dockerfile, docker-compose, Kubernetes YAML, PEM certificate/private key).
+
+Directory candidate files are selected by the shared walker's `isCandidateFile` predicate (`isServerConfigCandidate`): case-insensitive extensions `.conf`, `.cfg`, `.cnf`, `.ini`, `.service`, `.socket`, `.timer`, `.mount`, `.path`, `.target`, `.slice`, `.scope`, `.yaml`, `.yml`, `.pem`, `.crt`, `.cer`, `.key`, `.pub`, `.cert`, or basenames matching `sshd_config`, `sshd_config.*`, `nginx.conf`, `Dockerfile`, `Dockerfile.*`, `*.Dockerfile`, `docker-compose*.yml/.yaml`, `compose*.yml/.yaml`. Only `.yaml`/`.yml` are parsed as Kubernetes YAML; JSON Kubernetes manifests are not supported in this phase (documented limitation). Malformed YAML for a filename-classified compose/Kubernetes file is classified as that format and reported through `parseErrors` plus a limitation (never reclassified as unsupported); malformed YAML for an unnamed YAML candidate is unsupported and skipped. A Dockerfile without `FROM` and PEM files without parseable blocks likewise increment `parseErrors` and add a limitation instead of crashing.
+
+### Evidence conventions
+
+- Every observation has at least one `location` evidence: `source` is the forward-slash relative path for directory targets or the file basename for single-file targets, with secret-like labels redacted (`redactSecretsInText`); `location { line, column }` is 1-based (`column >= 1`) and points at the directive, instruction, key or block start; `snippet` is bounded to <= 200 characters after final redaction/masking (truncated values end with `...`); `note` is a short redacted check description (<= 200).
+- `data.file` uses the same redacted source label; titles, summaries, limitations and detail labels are redacted with the shared helpers. No raw file body dumps are included, and TLS snippets contain only the PEM header line or a redacted placeholder - never certificate or private-key body material.
+- Fact payload fields are bounded/redacted by the adapter; plaintext-secret facts carry only `keyName` and `maskedValue` (`maskSecret` output) and `value: null`. Raw secret values never appear anywhere (see Secret masking below).
+
+### Observation ids, fact kinds and conclusions
+
+- Observation findings use deterministic ids `server_config_audit:obs:<format>-<n>` with a 1-based counter per format (`nginx`, `sshd`, `systemd`, `dockerfile`, `compose`, `kubernetes`, `tls`). Emission order is deterministic: files sorted by relative path (walker order), then each format module's documented check order; format counters are independent.
+- Facts use the seven Phase 4 fact kinds added to `FACT_KINDS` (`src/rules/facts.ts`, 28 total): `server-config.nginx`, `server-config.sshd`, `server-config.systemd`, `server-config.dockerfile`, `server-config.compose`, `server-config.kubernetes`, `server-config.tls`, with payload interfaces `ServerNginxFactData`, `ServerSshdFactData`, `ServerSystemdFactData`, `ServerDockerfileFactData`, `ServerComposeFactData`, `ServerKubernetesFactData`, `ServerTlsFactData`. There is exactly one `RuleFact { kind: observation.kind, observationId: id, data: observation.data }` per observation.
+- Output findings are the observations in emission order followed by rule-backed conclusions in `evaluateRules` order (rules in pack order, facts in order). Conclusion ids are `<tool>:rule:<ruleId>[:<n>]`; each conclusion carries `rule: { id, pack: 'server-config', version: '1.0.0' }`, `cwe`, `severity`, `confidence`, `verification`, `remediation` (summary, patch-style steps, links), non-empty `limitations`, `references` to the observation ids in the same result and evidence copied from those observations. Conclusion `data` mirrors the matched fact payload fields.
+- Determinism: the same input and timestamp produce identical serialized output. TLS expiry uses the result `timestamp` as `now`.
+
+### `output.data`
+
+```json
+{
+  "targetKind": "server-config",
+  "filesScanned": 1,
+  "filesSkipped": 0,
+  "bytesRead": 120,
+  "truncated": false,
+  "filesByFormat": {
+    "nginx": 1,
+    "sshd": 0,
+    "systemd": 0,
+    "dockerfile": 0,
+    "compose": 0,
+    "kubernetes": 0,
+    "tls": 0
+  },
+  "observations": {
+    "nginx": 1,
+    "sshd": 0,
+    "systemd": 0,
+    "dockerfile": 0,
+    "compose": 0,
+    "kubernetes": 0,
+    "tls": 0
+  },
+  "parseErrors": 0,
+  "rulePacks": [{ "id": "server-config", "version": "1.0.0" }],
+  "rulesEvaluated": 53,
+  "rulesMatched": 0
+}
+```
+
+- Directory targets: `filesScanned` counts files classified and analyzed; `filesSkipped` is walker `filesSkipped` plus unrecognized candidate files; `bytesRead` is the sum of analyzed classified file sizes; `filesByFormat` counts analyzed files per format; `observations` counts emitted observation findings per format; `parseErrors` counts files that failed parsing/recognition after format classification; `truncated` is true when the walker truncated, the observation cap was hit, or a single-file read was partial.
+- Single-file targets: `filesScanned: 1`, `filesSkipped: 0`, `bytesRead` is the byte count of content actually read (may be less than the file size when truncated), `filesByFormat` has `1` for the classified format, and `truncated` reflects the capped read.
+- `output.summary` reports the same deterministic counts (files scanned/skipped, bytes read, per-format files/observations, parse errors, rule packs/evaluated/matched, truncation).
+
+### Directory guardrails
+
+- Directory targets use the shared walker (`walkTextFiles`) with `isCandidateFile: isServerConfigCandidate`: skip `.git`, `.hg`, `.svn`, `node_modules`, `.cache`, `.turbo`, `.parcel-cache`, `__pycache__`, `.venv`; never follow symlinks (counted and reported in a limitation); skip binary files (NUL byte in the first 8192 bytes) and over-size files without partial reads; enforce `maxFiles`, `maxFileSizeBytes` and `maxTotalBytes`.
+- `walkLimitations()` is merged into run limitations; `truncated` is true for oversize skips and cap stops as well as the observation cap and single-file partial reads; skipped symlinks, binary files and non-candidate files are counted and reported without setting `truncated`.
+- Observation cap: at most **2000** observation findings per run (`MAX_SERVER_CONFIG_OBSERVATIONS = 2000`). When exceeded, further observations/facts are not emitted, `data.truncated` is `true` and the run limitation `Observation limit (2000) reached; remaining findings were not recorded.` is added once.
+- Fixtures with malformed/secret content are generated at test runtime in temp directories; no static bad-format fixture files are committed.
+
+### Single-file behaviour
+
+- Single-file targets are read with `readTextFileCapped(absPath, Math.min(maxFileSizeBytes, maxTotalBytes))`. A file larger than the effective cap is partially read, `data.truncated` is `true` and a limitation is added. Binary files (NUL byte in the first 8192 bytes) raise `TARGET_REJECTED` with a hint to pass a text config file; unreadable files raise `TARGET_REJECTED`; unsupported formats raise `TARGET_REJECTED` with a hint listing the supported formats. Labels in error `message`/`hint`/`details` are secret-redacted.
+
+### YAML parsing dependency
+
+The `yaml` package (ISC license, `^2.x`, pure JavaScript) is the only runtime dependency added for Phase 4 and is used solely for local, parse-only Docker Compose and Kubernetes YAML parsing. Parsing uses the safe default schema with no custom tags or code execution, bounded document/alias handling (YAML alias expansion limits are enforced by the parser) and `parseAllDocuments` error collection; parse errors become a limitation and increment `parseErrors` instead of crashing. No network tooling dependencies are added.
+
+### Secret masking (mandatory)
+
+- Raw configuration secrets MUST NOT appear in any result field: not in `evidence` (`data`/`snippet`/`note`/`extra`), finding `data`/`summary`/`limitations`, `result.data`, `output.summary` or run limitations. This covers config passwords, private keys, tokens, API keys and environment variable values in systemd units, Dockerfiles, Compose services and Kubernetes manifests.
+- Secret facts carry only `keyName` (the sensitive key or pattern id) and `maskedValue` (`maskSecret` output: first 4 characters + `…` + last 2 when the raw length is >= 10, otherwise `<redacted>`); the raw value is never stored in a fact payload, snippet, note or error. Kubernetes `Secret` `stringData` facts report only sorted key names (`stringData keys: <names>`), never values; environment-secret facts report `env <NAME>` plus key name and masked value.
+- Every snippet, note, title, limitation, file/source label and error `message`/`hint`/`details` built from file text or paths is passed through `redactSecretsInText()`, which also redacts URL userinfo and sensitive query-parameter values; secret-like filenames appear masked everywhere. Tool output is recursively sanitized with `redactSecretsInJsonValue()` and snippets are bounded again with `boundSnippetsInJsonValue()` before returning; `snippet` fields are <= 200 characters after final redaction/masking. TLS evidence never includes key or certificate body content; private key material is never included in any field.
+- Curated detectors only match text: they never validate or use secrets and never make network requests.
+
+### Static-only limitations
+
+- Findings describe static configuration text only: there is no live/host verification, no network connection, no port scan, no running configuration test and no file write. Configuration content is never executed.
+- nginx `include` directives are not followed (only files physically present in the target are analyzed); nginx context override/`add_header` inheritance semantics are not resolved.
+- sshd `Match` blocks and `Include` directives are not resolved; directives are evaluated as written.
+- systemd drop-ins and unit overrides are not resolved; only `[Service]` directives in the scanned unit are evaluated.
+- Dockerfile findings describe the file text only; base image contents, multi-stage copy semantics and build-time environment are not inspected.
+- Compose `env_file`, `extends` and `includes` are not resolved; Compose/orchestrator defaults and interpolation are not applied beyond literal text.
+- Kubernetes admission controllers, defaulting, mutating webhooks, policy engines, CRDs and controller behavior are not evaluated; `kind: List` wrappers are not expanded; only explicit fields are checked.
+- TLS checks are static: no certificate-chain building, revocation (CRL/OCSP) or network checks; expiry is evaluated at the run timestamp; certificate/private-key mismatch is checked only when the file contains exactly one certificate and one private key block; standalone private-key strength is checked only when no certificate block is present; encrypted private keys are not inspected.
+- Secret detection is pattern/heuristic based and can miss or flag values; findings remain observations backed by rule conclusions that cite them, and raw values are never emitted.
