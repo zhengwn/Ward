@@ -2,7 +2,7 @@
 
 Ward 的机器输出统一为 `ToolRunResult`（`schemaVersion: 1`，Ward 0.1.0）。规范全文：`docs/evidence-contract.md`；结构契约：`schema/ward-result.schema.json`（JSON Schema 2020-12）。本页是给 agent 的速查，任何冲突以规范文档 + schema 为准。
 
-**版本说明（Phase 2）**：`schemaVersion` 仍为 `1`（尚未发布的契约）。Phase 2 以**加性（additive）**方式加入可选 finding 字段 `severity`、`remediation`、`rule`，两种 evidence kind `http`/`tls`，以及 target-kind `source`（`file`/`directory`/`url`）；所有 Phase 1 result 仍合法。任何契约变更必须按 `AGENTS.md` 作为 shared-contract change 串行同步 types、`validateToolRunResult`、JSON Schema、`docs/evidence-contract.md`、本页、相关 skill 与测试；未来破坏性变更才提升 `schemaVersion`。`http`/`tls` 等新字段/新 kind 会被旧版严格校验器拒绝（`additionalProperties: false`），在仓库内 schema/validator 已同步更新。
+**版本说明（Phase 2 + Phase 3）**：`schemaVersion` 仍为 `1`（尚未发布的契约）。Phase 2 以**加性（additive）**方式加入可选 finding 字段 `severity`、`remediation`、`rule`，两种 evidence kind `http`/`tls`，以及 target-kind `source`（`file`/`directory`/`url`）；所有 Phase 1 result 仍合法。**Phase 3 Option B 不修改 result contract**：没有新增 finding/result 字段、没有新增 evidence kind、没有提升 `schemaVersion`；它只新增本地前端/Electron 的 evidence 约定（相对路径、`app.asar:<entry>`、`<map> → <source>`；复用 `file`/`string`/`json`/`location`）、强制 secret 掩码策略，以及 `src/rules/facts.ts` 的 `FACT_KINDS.FRONTEND_*` / `ELECTRON_*` fact payload 类型；内置 rule packs 变为 `website`（25）+ `frontend`（17）+ `electron`（25）= 67 条规则。任何契约变更必须按 `AGENTS.md` 作为 shared-contract change 串行同步 types、`validateToolRunResult`、JSON Schema、`docs/evidence-contract.md`、本页、相关 skill 与测试；未来破坏性变更才提升 `schemaVersion`。`http`/`tls` 等新字段/新 kind 会被旧版严格校验器拒绝（`additionalProperties: false`），在仓库内 schema/validator 已同步更新。
 
 ## 1. `ToolRunResult`
 
@@ -26,7 +26,7 @@ ResultMeta  { target, tool, adapter, timestamp, wardVersion, durationMs }
 ```
 
 - `target.path` 是 **target locator**：file/directory target 为绝对解析路径；`source: "url"` 的 URL target（如 `website`）为 URL。
-- `sizeBytes` / `sha256`：仅在 file target 上设置（`sha256` 为 64 位小写 hex；`sizeBytes` 为非负整数）；directory 与 URL target 省略它们。
+- `sizeBytes` / `sha256`：仅在 file target 上设置（`sha256` 为 64 位小写 hex；`sizeBytes` 为非负整数）；directory 与 URL target 省略它们。Phase 3 的 directory kinds（`web-frontend`、`electron-app`）省略；single-file kinds（`javascript-bundle`、`asar-archive`）是普通 file target，包含 `sizeBytes`/`sha256`。
 - `timestamp`：ISO-8601 UTC，形如 `2026-12-31T01:25:00.000Z`（`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$` 且可被 `Date.parse` 解析）。
 - 文本字段要求"非空"时指至少包含一个非空白字符（`\S`）。
 - `meta.target.adapter` 必须等于 `meta.adapter`（validator 语义规则，schema 无法表达）。
@@ -34,25 +34,25 @@ ResultMeta  { target, tool, adapter, timestamp, wardVersion, durationMs }
 
 ## 3. `Finding`
 
-| 字段           | 必填                           | 规则                                                                                                                                                               |
-| -------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `id`           | 是                             | 非空，**result 内唯一**（validator 语义规则）。                                                                                                                    |
-| `findingType`  | 是                             | `"observation"`（工具产出的可验证事实）或 `"conclusion"`（风险/漏洞判断）。Collection 工具只产出 observation；可选的 rule-scan 工具可产出带 `rule` 的 conclusion。 |
-| `kind`         | 是                             | 非空，如 `string.match` / `credential.hardcoded` / `web.header.missing`。                                                                                          |
-| `title`        | 是                             | 非空。                                                                                                                                                             |
-| `summary`      | 否                             | string。                                                                                                                                                           |
-| `data`         | 是                             | 任意 JSON 值，必须存在。                                                                                                                                           |
-| `evidence`     | 是                             | 至少 1 条 `Evidence`。                                                                                                                                             |
-| `limitations`  | 是                             | 至少 1 条非空字符串。                                                                                                                                              |
-| `confidence`   | conclusion 必填                | 0..1；observation 省略时视为确定性原始观测（按 1 处理）。                                                                                                          |
-| `cwe`          | 否（rule conclusion 必填）     | 非空、不重复、`^CWE-[1-9][0-9]*$`，如 `["CWE-798"]`。                                                                                                              |
-| `tags`         | 否                             | 非空字符串数组。                                                                                                                                                   |
-| `verification` | 否（rule conclusion 必填）     | `{ status: "unverified" \| "verified" \| "refuted", method?, notes? }`。                                                                                           |
-| `references`   | conclusion 必填                | 非空字符串数组：被引用的 observation finding id（rule conclusion 必须指向同一 result 的 observation；agent conclusion 可跨 result）。                              |
-| `severity`     | rule conclusion 必填；否则可选 | `"info" \| "low" \| "medium" \| "high" \| "critical"`。                                                                                                            |
-| `remediation`  | rule conclusion 必填；否则可选 | `{ summary, steps?, links? }`（见 §3.1）。                                                                                                                         |
-| `rule`         | 仅 rule conclusion             | `{ id, pack, version }`（见 §3.2）；**只**出现在 rule-scan 工具产出的 rule-backed conclusion 上；agent/analyst conclusion **必须省略**，不得伪造。                 |
-| `meta`         | 是                             | `FindingMeta`（`target`, `tool`, `adapter`, `timestamp`）。                                                                                                        |
+| 字段           | 必填                           | 规则                                                                                                                                                                                                                                     |
+| -------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`           | 是                             | 非空，**result 内唯一**（validator 语义规则）。                                                                                                                                                                                          |
+| `findingType`  | 是                             | `"observation"`（工具产出的可验证事实）或 `"conclusion"`（风险/漏洞判断）。Collection 工具只产出 observation；可选的 rule-scan 工具可产出带 `rule` 的 conclusion。                                                                       |
+| `kind`         | 是                             | 非空，如 `string.match` / `credential.hardcoded` / `web.header.missing`；Phase 3 本地 observation/rule 还使用 `frontend.*` / `electron.*` kinds（如 `frontend.source-map`、`electron.web-preferences`、`frontend.secret.private-key`）。 |
+| `title`        | 是                             | 非空。                                                                                                                                                                                                                                   |
+| `summary`      | 否                             | string。                                                                                                                                                                                                                                 |
+| `data`         | 是                             | 任意 JSON 值，必须存在。                                                                                                                                                                                                                 |
+| `evidence`     | 是                             | 至少 1 条 `Evidence`。                                                                                                                                                                                                                   |
+| `limitations`  | 是                             | 至少 1 条非空字符串。                                                                                                                                                                                                                    |
+| `confidence`   | conclusion 必填                | 0..1；observation 省略时视为确定性原始观测（按 1 处理）。                                                                                                                                                                                |
+| `cwe`          | 否（rule conclusion 必填）     | 非空、不重复、`^CWE-[1-9][0-9]*$`，如 `["CWE-798"]`。                                                                                                                                                                                    |
+| `tags`         | 否                             | 非空字符串数组。                                                                                                                                                                                                                         |
+| `verification` | 否（rule conclusion 必填）     | `{ status: "unverified" \| "verified" \| "refuted", method?, notes? }`。                                                                                                                                                                 |
+| `references`   | conclusion 必填                | 非空字符串数组：被引用的 observation finding id（rule conclusion 必须指向同一 result 的 observation；agent conclusion 可跨 result）。                                                                                                    |
+| `severity`     | rule conclusion 必填；否则可选 | `"info" \| "low" \| "medium" \| "high" \| "critical"`。                                                                                                                                                                                  |
+| `remediation`  | rule conclusion 必填；否则可选 | `{ summary, steps?, links? }`（见 §3.1）。                                                                                                                                                                                               |
+| `rule`         | 仅 rule conclusion             | `{ id, pack, version }`（见 §3.2）；**只**出现在 rule-scan 工具产出的 rule-backed conclusion 上；agent/analyst conclusion **必须省略**，不得伪造。                                                                                       |
+| `meta`         | 是                             | `FindingMeta`（`target`, `tool`, `adapter`, `timestamp`）。                                                                                                                                                                              |
 
 ### 3.1 `Remediation` / `RuleRef` 与 severity
 
@@ -62,16 +62,16 @@ RuleRef     { id, pack, version }
 ```
 
 - `Remediation.summary` 必填非空（说明改什么、为什么）；`steps` 与 `links` 存在时必须是非空数组、元素为非空字符串；不允许未知属性。
-- `RuleRef.id` / `pack` / `version` 均必填非空（如 `{ "id": "web.headers.missing-hsts", "pack": "website", "version": "1.0.0" }`）。
+- `RuleRef.id` / `pack` / `version` 均必填非空（如 `{ "id": "web.headers.missing-hsts", "pack": "website", "version": "1.0.0" }`、`{ "id": "frontend.sourcemap.exposed", "pack": "frontend", "version": "1.0.0" }`、`{ "id": "electron.web-preferences.node-integration", "pack": "electron", "version": "1.0.0" }`）。
 - 当 `rule` 存在时：`findingType` 必须为 `"conclusion"`，且必须同时有 `confidence`、`references`、`cwe`（非空）、`severity`、`remediation`、`verification`；validator 报告 `rule conclusions require ...`，JSON Schema 用 `if/then` 镜像。
 - `severity` 仅取 `info`/`low`/`medium`/`high`/`critical`；rule pack 按规则设定，agent conclusion 按影响选择并与 `confidence`/`verification` 保持一致。
 
 ### 3.2 核心语义（observation vs conclusion）
 
 - **Observation**：工具产出的可验证事实（如"offset 0x120 处存在字符串 X"、"该 HTTPS 响应缺少 Strict-Transport-Security"）。**不得**写成漏洞判断。
-- **Collection 工具**（如 `generic_strings_extract`）只产出 observations；**可选的 rule-scan 工具**（如 `website_audit`、`website_tls_audit`）同时产出 backing observations 与 rule-backed conclusions（可用 `rules: "none"` 只取 observations）。
+- **Collection 工具**（如 `generic_strings_extract`）只产出 observations；**可选的 rule-scan 工具**（`website_audit`、`website_tls_audit`、`frontend_audit`、`frontend_secret_scan`、`electron_audit`）同时产出 backing observations 与 rule-backed conclusions（可用 `rules: "none"` 只取 observations）。
 - **Conclusion**：从 observation 推导出的风险判断。**必须**同时有 `confidence`（0..1）与非空 `references`，并且仍必须有 `evidence`（≥1）与 `limitations`（≥1）。
-- **Rule-backed conclusion**：由规则层（`src/rules/`）依据同一 result 的 observations/facts 产生，额外必须带 `rule`、`cwe`、`severity`、`verification`、`remediation`；`references` 指向同 result 的 observation finding id，`evidence` 从该 observation 复制（或概括）。结论 id 形如 `<tool>:rule:<ruleId>`（重复匹配 `:2`、`:3`...）。
+- **Rule-backed conclusion**：由规则层（`src/rules/`）依据同一 result 的 observations/facts 产生，额外必须带 `rule`、`cwe`、`severity`、`verification`、`remediation`；`references` 指向同 result 的 observation finding id，`evidence` 从该 observation 复制（或概括）。结论 id 形如 `<tool>:rule:<ruleId>`（重复匹配 `:2`、`:3`...）。Phase 3 中 secret findings 始终是 observations（`frontend.secret` / `electron.secret`），rule conclusions 引用它们并复制**掩码后**的 evidence；结论 `rule` 形如 `{ "id": "frontend.sourcemap.exposed", "pack": "frontend", "version": "1.0.0" }` 或 `{ "id": "electron.web-preferences.node-integration", "pack": "electron", "version": "1.0.0" }`。
 - **Agent conclusion**：你（agent/analyst）书写并放进同一契约的 envelope 校验；必须省略 `rule`，`severity`/`remediation` 可选；不得伪造 rule 元数据。
 - 不得把判断写进 `findingType: "observation"`；也不得把原始字符串/响应头直接称为"已确认漏洞"。
 
@@ -98,12 +98,35 @@ Website evidence 形如：
 `{ "kind": "http", "source": "https://example.com/", "snippet": "HTTP/1.1 200 OK\ncontent-type: text/html", "note": "Root GET response headers for \"https://example.com/\"; selected header values are bounded and Set-Cookie values are never included.", "extra": { "method": "GET", "status": 200, "finalUrl": "https://example.com/", "redirectChain": [], "cors": { "allowOrigin": null, "allowCredentials": false, "probeOrigin": "https://ward-probe.invalid", "reflected": false } } }`；
 `{ "kind": "tls", "source": "example.com:443", "snippet": "TLS TLSv1.3, cipher TLS_AES_256_GCM_SHA384, certificate subject=CN=example.com; authorized=true; hostnameValid=true", "note": "TLS handshake inspection; rejectUnauthorized is disabled only to read the certificate and record trust status, and no application data is sent.", "extra": { "protocol": "TLSv1.3", "cipher": "TLS_AES_256_GCM_SHA384", "authorized": true, "authorizationError": null, "hostnameValid": true, "hostnameError": null, "certificate": { "subject": "CN=example.com", "issuer": "CN=example.com", "san": ["DNS:example.com"], "validFrom": "2026-01-01T00:00:00.000Z", "validTo": "2026-04-01T00:00:00.000Z", "fingerprintSha256": "..." } } }`（`http`/`tls` 无 `offset`/`length`/`location`；headers 明细在 observation `data.headers`，不在 `extra`）。Website 工具的 `scope` allow-list 只支持 hostname 与 `*.domain` 通配，不支持 IPv6 字面量（如 `[::1]`：scope pattern 拒绝 → `INVALID_ARGUMENT`，IPv6 字面量目标 → `TARGET_REJECTED`）。
 
+### 4.1 Phase 3 本地前端 / Electron evidence 约定（复用既有 kinds，无新增 kind）
+
+- **`source` 约定**：目录 target（`web-frontend`、`electron-app`）为相对 target root 的正斜杠路径（如 `src/main.js`、`config/.env.production`）；单文件 target（`javascript-bundle`、`asar-archive`）为文件 basename 或归档条目 `source` 的 `<archive basename>:<entry path>` 形式（如 `app.asar:dist/main.js`）；source-map 内嵌源码为 `<map relative path> → <sources[i]>`（有界）。`location` 为 1-based 的 `{ line, column }`，位于该 `source` 内容内。
+- **`location`**：文本匹配/secret/pattern/SRI/CSP/debug/openExternal 等事实；`snippet` ≤200 字符且经 `redactSecretsInText()` 掩码；`note` 描述检查项；`extra` 极简。
+- **`json`**：`package.json` 依赖等结构化字段，`source` 为相对 `package.json`，`extra` 含 `{ keyPath, ... }`（key 所在行/列已知时带 `location`）。
+- **`file`**：app 级事实（如 Electron navigation/auto-update 姿态、`mainFiles`/`files` 中每个相关文件），`source` 为相对文件路径。
+- **不 dump 正文**：不包含完整 source-map body、完整 ASAR 归档 dump 或完整文件内容。
+
+形如：
+
+`{ "kind": "location", "source": "dist/app.js", "location": { "line": 1, "column": 143 }, "snippet": "//# sourceMappingURL=app.js.map", "note": "JS/CSS bundle references a source map via sourceMappingURL." }`；
+`{ "kind": "json", "source": "package.json", "location": { "line": 12, "column": 5 }, "snippet": "\"left-pad\": \"latest\"", "note": "Dependency declaration in package.json.", "extra": { "keyPath": "dependencies.left-pad" } }`；
+`{ "kind": "file", "source": "src/main.js", "snippet": "const win = new BrowserWindow({", "note": "File constructs a BrowserWindow and participates in navigation posture checks." }`；
+`{ "kind": "location", "source": "app.asar:dist/main.js", "location": { "line": 3, "column": 9 }, "snippet": "nodeIntegration: true", "note": "WebPreferences option in ASAR entry." }`。
+
+**Secret 掩码策略（强制）**：
+
+- 原始 secret 值**绝不**出现在任何 result 字段：evidence 的 `data`/`snippet`/`note`/`extra`、finding 的 `data`/`summary`/`limitations`、`result.data`、run `limitations` 都不得包含。
+- 只报告 `maskSecret(raw)` 的结果：原始值长度 >= 10 时为**前 4 字符 + `…`（U+2026）+ 后 2 字符**，否则 `<redacted>`（空白值也是 `<redacted>`）；私钥块折叠为 `-----BEGIN ... PRIVATE KEY----- <redacted>`（body 与 END 行不输出）。
+- 所有来自文件文本的 snippet/note/fact 都先经 `src/adapters/shared/secrets.ts` 的 `redactSecretsInText()`；`.env`/`.env.*` 只报告排序去重的 key 名称（最多 50）与 `keyCount`，绝不报告值；source-map 的 `sourcesContent` 作为虚拟源文件扫描并同样掩码；ASAR 条目文本同样扫描/掩码。
+- Curated 检测器只做文本匹配，不验证/不使用 secret，不发起网络请求。Secret findings 保持 `findingType: "observation"`。
+
 ## 5. 引用规则（Citation）
 
-1. 每个 conclusion 必须写 `references: ["<observation id>", ...]`，并附 `evidence`（本地 strings 用 `source` + `offset`/`length`/`snippet` 或 `address`；website 用 `http`/`tls` evidence 的 `source` + `snippet`/`extra`）。
-2. offset 用十进制字节数、length 用字节数；原样复制 Ward 返回值，不要改写或取整。Website 的 `http`/`tls` evidence 不适用 offset/length，引用 URL 或 `host:port` + snippet/extra。
+1. 每个 conclusion 必须写 `references: ["<observation id>", ...]`，并附 `evidence`（本地 strings 用 `source` + `offset`/`length`/`snippet` 或 `address`；website 用 `http`/`tls` evidence 的 `source` + `snippet`/`extra`；本地前端/Electron 用 `location`/`json`/`file` evidence 的 `source` + `location`/`snippet`/`extra`）。
+2. offset 用十进制字节数、length 用字节数；原样复制 Ward 返回值，不要改写或取整。Website 的 `http`/`tls` evidence 不适用 offset/length，引用 URL 或 `host:port` + snippet/extra。本地前端/Electron 的 `location` 为 1-based `{ line, column }`，`source` 用相对路径或 `app.asar:<entry>` / `<map> → <source>`；secret 只引用掩码值 `maskedValue`，原始 secret 与 `.env` 值绝不复制到报告。
 3. 无引用的结论无效；引用不存在的 id 视为不严谨（无法追溯）。Rule conclusion 的 `references` 必须指向**同一 result** 内存在的 observation finding id（由规则引擎与其测试强制）；agent conclusion 的引用可来自其他 result。
-4. `generic_strings_extract` 生成的 id 形如 `generic_strings_extract:1`（按返回顺序 1-based）；website observations 为确定性 id：`website_audit:obs:http-root`、`website_audit:obs:cookie-<n>`、`website_audit:obs:probe-<i>`、`website_tls_audit:obs:handshake`、`website_tls_audit:obs:legacy-tlsv1`、`website_tls_audit:obs:legacy-tlsv1_1`；rule conclusions 为 `website_audit:rule:<ruleId>` / `website_tls_audit:rule:<ruleId>`（同一规则多次匹配追加 `:2`、`:3`...）。
+4. `generic_strings_extract` 生成的 id 形如 `generic_strings_extract:1`（按返回顺序 1-based）；website observations 为确定性 id：`website_audit:obs:http-root`、`website_audit:obs:cookie-<n>`、`website_audit:obs:probe-<i>`、`website_tls_audit:obs:handshake`、`website_tls_audit:obs:legacy-tlsv1`、`website_tls_audit:obs:legacy-tlsv1_1`；本地前端 observations：`frontend_audit:obs:secret-<n>`、`frontend_audit:obs:sourcemap-<n>`、`frontend_audit:obs:env-<n>`、`frontend_audit:obs:debug-<n>`、`frontend_audit:obs:dependencies`、`frontend_audit:obs:pattern-<n>`、`frontend_audit:obs:sri-<n>`、`frontend_audit:obs:csp-<n>`、`frontend_secret_scan:obs:secret-<n>`；Electron observations：`electron_audit:obs:web-preferences-<n>`、`electron_audit:obs:csp-<n>`、`electron_audit:obs:context-bridge-<n>`、`electron_audit:obs:navigation-<n>`、`electron_audit:obs:open-external-<n>`、`electron_audit:obs:cert-validation-<n>`、`electron_audit:obs:auto-update-<n>`、`electron_audit:obs:secret-<n>`；rule conclusions 为 `<tool>:rule:<ruleId>`（`website_audit:rule:<ruleId>`、`website_tls_audit:rule:<ruleId>`、`frontend_audit:rule:<ruleId>`、`frontend_secret_scan:rule:<ruleId>`、`electron_audit:rule:<ruleId>`；同一规则多次匹配追加 `:2`、`:3`...）。
+5. 本地前端/Electron 的 rule conclusions 必须引用对应 observation（如 `frontend_audit:obs:sourcemap-1`、`electron_audit:obs:web-preferences-1`），并复制其**掩码后** evidence；agent conclusion 省略 `rule`，引用 observation/rule id 并给出自己的 `confidence`/`verification`。
 
 ## 6. Confidence / severity guide
 
@@ -114,8 +137,8 @@ Website evidence 形如：
 | 仅假设/推测                                                                          | `< 0.6`      | `unverified`                      |
 | 被证据反驳                                                                           | —            | `refuted`（不要作为有效结论上报） |
 
-- `severity`：`info` / `low` / `medium` / `high` / `critical`；rule conclusions 由规则 pack 固定（`website` pack 含 CWE 与 severity），agent conclusions 按影响选择并说明依据。
-- Rule conclusion 的确定性规则使用 `verification.status: "verified"` 并给出 method；heuristic 规则使用 `unverified`。不要把 rule conclusion 表述为"可利用"或"已确认入侵"。
+- `severity`：`info` / `low` / `medium` / `high` / `critical`；rule conclusions 由规则 pack 固定（`website`、`frontend`、`electron` pack 均含 CWE、severity 与 confidence），agent conclusions 按影响选择并说明依据。
+- Rule conclusion 的确定性规则使用 `verification.status: "verified"` 并给出 method；heuristic 规则使用 `unverified`。本地前端/Electron 中确定性配置/结构检查（source map 存在/含 `sourcesContent`、`.env` 存在、依赖版本范围、HTML 标签属性/CSP meta、`webPreferences` literal 选项、直接暴露 `ipcRenderer`/危险模块、literal http、证书绕过指标、更新 feed/downgrade）为 `verified`；secret 模式规则、debug 指标、unsafe patterns、contextBridge 通用透传、navigation handler 缺失、动态 `openExternal`、updater 签名标记缺失为 `unverified`（confidence 0.55–0.75）。不要把 rule conclusion 表述为"可利用"或"已确认入侵"，尤其 `unverified` 项必须注明需人工复核。
 
 ## 7. 可校验的 conclusion 模板
 
@@ -294,7 +317,241 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
 
 说明：示例中的 `snippet` 里的 `\n` 为 JSON 转义换行；`extra` 为结构化细节。Rule conclusions 的 `references` 必须指向同 result 的 observation ids（如 `website_audit:obs:http-root`、`website_audit:obs:cookie-<n>`、`website_audit:obs:probe-<i>`、`website_tls_audit:obs:handshake` 等），`evidence` 从对应 observation 复制。Schema/validator 不全局解析 reference 是否存在（agent conclusions 可跨 result 引用），但规则引擎与测试强制 rule conclusion 的同 result 引用；agent conclusion 必须省略 `rule`。
 
-## 8. 如何校验
+### (c) 本地 Web frontend rule-backed conclusion（`location` evidence，directory target）
+
+下面的完整 `ToolRunResult` 可直接通过 `schema/ward-result.schema.json` 与 `deserializeResult` 校验（directory target 的 `TargetRef` 无 `sizeBytes`/`sha256`；`references` 指向同 result 的 observation id；secret/env 类结论同样只使用掩码值或 key 名称）：
+
+```json
+{
+  "schemaVersion": 1,
+  "meta": {
+    "target": {
+      "path": "/abs/path/my-web-app",
+      "kind": "web-frontend",
+      "adapter": "frontend"
+    },
+    "tool": "frontend_audit",
+    "adapter": "frontend",
+    "timestamp": "2026-12-31T01:30:00.000Z",
+    "wardVersion": "0.1.0",
+    "durationMs": 42
+  },
+  "findings": [
+    {
+      "id": "frontend_audit:rule:frontend.sourcemap.exposed",
+      "findingType": "conclusion",
+      "kind": "frontend.sourcemap.exposed",
+      "title": "Source map is published with the bundle",
+      "summary": "dist/app.js references app.js.map and the map file is present in the scanned target, exposing original source structure.",
+      "data": {
+        "file": "dist/app.js",
+        "mappingUrl": "app.js.map",
+        "mapFile": "dist/app.js.map",
+        "mapIsPresent": true
+      },
+      "evidence": [
+        {
+          "kind": "location",
+          "source": "dist/app.js",
+          "location": { "line": 1, "column": 143 },
+          "snippet": "//# sourceMappingURL=app.js.map",
+          "note": "JS/CSS bundle references a source map via sourceMappingURL."
+        }
+      ],
+      "limitations": ["Static scan only; a public library may intentionally publish source maps."],
+      "confidence": 0.9,
+      "cwe": ["CWE-540"],
+      "tags": ["frontend", "source-map"],
+      "verification": {
+        "status": "verified",
+        "method": "Checked the bundle sourceMappingURL comment and confirmed the referenced .map file exists in the scanned target."
+      },
+      "references": ["frontend_audit:obs:sourcemap-1"],
+      "severity": "medium",
+      "remediation": {
+        "summary": "Do not ship source maps with embedded sourcesContent to production, or restrict access to them.",
+        "steps": [
+          "Disable source map emission or use a production devtool mode without sourcesContent.",
+          "If maps are needed for error reporting, upload them to a private service and exclude them from deployed assets."
+        ],
+        "links": [
+          "https://developer.mozilla.org/en-US/docs/Web/API/Source_Map",
+          "https://cwe.mitre.org/data/definitions/540.html"
+        ]
+      },
+      "rule": {
+        "id": "frontend.sourcemap.exposed",
+        "pack": "frontend",
+        "version": "1.0.0"
+      },
+      "meta": {
+        "target": {
+          "path": "/abs/path/my-web-app",
+          "kind": "web-frontend",
+          "adapter": "frontend"
+        },
+        "tool": "frontend_audit",
+        "adapter": "frontend",
+        "timestamp": "2026-12-31T01:30:00.000Z"
+      }
+    }
+  ],
+  "limitations": [
+    "Rule conclusions are static rule-backed claims derived from the referenced observation findings; they are not exploitability proofs."
+  ],
+  "summary": "1 rule conclusion derived from observation frontend_audit:obs:sourcemap-1."
+}
+```
+
+### (d) Electron rule-backed conclusion（`location` evidence，`electron-app` directory target）
+
+```json
+{
+  "schemaVersion": 1,
+  "meta": {
+    "target": {
+      "path": "/abs/path/my-electron-app",
+      "kind": "electron-app",
+      "adapter": "electron"
+    },
+    "tool": "electron_audit",
+    "adapter": "electron",
+    "timestamp": "2026-12-31T01:30:00.000Z",
+    "wardVersion": "0.1.0",
+    "durationMs": 37
+  },
+  "findings": [
+    {
+      "id": "electron_audit:rule:electron.web-preferences.node-integration",
+      "findingType": "conclusion",
+      "kind": "electron.web-preferences",
+      "title": "BrowserWindow enables Node.js integration in the renderer",
+      "summary": "src/main.js sets webPreferences.nodeIntegration to true, exposing Node.js APIs to renderer content.",
+      "data": {
+        "file": "src/main.js",
+        "nodeIntegration": true
+      },
+      "evidence": [
+        {
+          "kind": "location",
+          "source": "src/main.js",
+          "location": { "line": 4, "column": 5 },
+          "snippet": "nodeIntegration: true,",
+          "note": "webPreferences option in a BrowserWindow construction."
+        }
+      ],
+      "limitations": ["Static scan only; the effective value may be overridden at runtime."],
+      "confidence": 0.95,
+      "cwe": ["CWE-749"],
+      "tags": ["electron", "web-preferences"],
+      "verification": {
+        "status": "verified",
+        "method": "Parsed literal webPreferences object options in the scanned source file."
+      },
+      "references": ["electron_audit:obs:web-preferences-1"],
+      "severity": "high",
+      "remediation": {
+        "summary": "Disable nodeIntegration and keep contextIsolation and sandbox enabled.",
+        "steps": [
+          "Set nodeIntegration: false and contextIsolation: true in every BrowserWindow webPreferences object.",
+          "Move privileged operations to the main process behind a minimal preload/contextBridge API."
+        ],
+        "links": [
+          "https://www.electronjs.org/docs/latest/tutorial/security",
+          "https://cwe.mitre.org/data/definitions/749.html"
+        ]
+      },
+      "rule": {
+        "id": "electron.web-preferences.node-integration",
+        "pack": "electron",
+        "version": "1.0.0"
+      },
+      "meta": {
+        "target": {
+          "path": "/abs/path/my-electron-app",
+          "kind": "electron-app",
+          "adapter": "electron"
+        },
+        "tool": "electron_audit",
+        "adapter": "electron",
+        "timestamp": "2026-12-31T01:30:00.000Z"
+      }
+    }
+  ],
+  "limitations": [
+    "Rule conclusions are static rule-backed claims derived from the referenced observation findings; they are not exploitability proofs."
+  ],
+  "summary": "1 rule conclusion derived from observation electron_audit:obs:web-preferences-1."
+}
+```
+
+说明：本地前端/Electron 示例只使用既有 evidence kinds；secret findings 始终是 observations，rule conclusions 引用它们并复制**掩码后** evidence；目录 target 无 `sizeBytes`/`sha256`。完整规则清单与解读见 workflows §F/§G 与下文 §8。
+
+## 8. 内置 rule packs 与规则索引（67 条）
+
+| Pack       | Version | Title                          | Rules | Fact kinds                                                                                                                                                                                         | Workflow |
+| ---------- | ------- | ------------------------------ | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `website`  | `1.0.0` | Website security baseline      | 25    | `http.response`、`http.cookie`、`http.probe`、`tls.handshake`、`tls.protocol-probe`                                                                                                                | §E       |
+| `frontend` | `1.0.0` | Web frontend security baseline | 17    | `frontend.source-map`、`frontend.env-file`、`frontend.debug-config`、`frontend.dependency`、`frontend.secret`、`frontend.pattern`、`frontend.sri`、`frontend.html-csp`                             | §F       |
+| `electron` | `1.0.0` | Electron security baseline     | 25    | `electron.web-preferences`、`electron.html-csp`、`electron.context-bridge`、`electron.navigation`、`electron.open-external`、`electron.cert-validation`、`electron.auto-update`、`electron.secret` | §G       |
+
+`rules` 选择语义：省略或 `"default"` 评估全部内置 packs（67 条；每个本地工具只提供自身的 fact kinds，因此其他 pack 的规则评估但不会匹配）；`"none"` 只返回 observations（`rulePacks: []`、`rulesEvaluated: 0`、`rulesMatched: 0`）；pack id（`"website"`/`"frontend"`/`"electron"`）、rule id 或数组选择特定规则；未知选择 → `INVALID_ARGUMENT`，`hint`/`details.availablePacks`/`details.availableRules` 列出可用 ids。`rule` findings 始终带 `rule { id, pack, version }`、`cwe`、`severity`、`confidence`、`verification`、`references`、`remediation`。
+
+### `frontend` pack v1.0.0（17 条）
+
+| Rule id                                 | Severity | CWE      | Confidence | Verification | Kind                                    |
+| --------------------------------------- | -------- | -------- | ---------- | ------------ | --------------------------------------- |
+| `frontend.secret.private-key`           | high     | CWE-321  | 0.75       | unverified   | `frontend.secret.private-key`           |
+| `frontend.secret.cloud-key`             | high     | CWE-798  | 0.7        | unverified   | `frontend.secret.cloud-key`             |
+| `frontend.secret.token`                 | high     | CWE-798  | 0.7        | unverified   | `frontend.secret.token`                 |
+| `frontend.secret.generic-assignment`    | medium   | CWE-798  | 0.55       | unverified   | `frontend.secret.generic-assignment`    |
+| `frontend.sourcemap.exposed`            | medium   | CWE-540  | 0.9        | verified     | `frontend.sourcemap.exposed`            |
+| `frontend.sourcemap.sources-content`    | high     | CWE-540  | 0.95       | verified     | `frontend.sourcemap.sources-content`    |
+| `frontend.env.committed`                | medium   | CWE-538  | 0.85       | verified     | `frontend.env-file`                     |
+| `frontend.debug.config`                 | low      | CWE-489  | 0.65       | unverified   | `frontend.debug-config`                 |
+| `frontend.dependency.unpinned`          | low      | CWE-1395 | 0.9        | verified     | `frontend.dependency`                   |
+| `frontend.pattern.postmessage-wildcard` | medium   | CWE-346  | 0.7        | unverified   | `frontend.pattern.postmessage-wildcard` |
+| `frontend.pattern.eval`                 | medium   | CWE-95   | 0.6        | unverified   | `frontend.pattern.eval`                 |
+| `frontend.pattern.innerhtml`            | medium   | CWE-79   | 0.55       | unverified   | `frontend.pattern.innerhtml`            |
+| `frontend.pattern.target-blank`         | low      | CWE-1022 | 0.85       | verified     | `frontend.pattern.target-blank`         |
+| `frontend.pattern.token-storage`        | low      | CWE-922  | 0.55       | unverified   | `frontend.pattern.token-storage`        |
+| `frontend.sri.missing`                  | medium   | CWE-353  | 0.85       | verified     | `frontend.sri`                          |
+| `frontend.csp.missing-meta`             | low      | CWE-693  | 0.8        | verified     | `frontend.csp-meta`                     |
+| `frontend.csp.weak-meta`                | medium   | CWE-693  | 0.8        | verified     | `frontend.csp-meta`                     |
+
+### `electron` pack v1.0.0（25 条）
+
+| Rule id                                                   | Severity | CWE     | Confidence | Verification | Kind                                 |
+| --------------------------------------------------------- | -------- | ------- | ---------- | ------------ | ------------------------------------ |
+| `electron.web-preferences.node-integration`               | high     | CWE-749 | 0.95       | verified     | `electron.web-preferences`           |
+| `electron.web-preferences.context-isolation-disabled`     | high     | CWE-693 | 0.95       | verified     | `electron.web-preferences`           |
+| `electron.web-preferences.sandbox-disabled`               | medium   | CWE-693 | 0.9        | verified     | `electron.web-preferences`           |
+| `electron.web-preferences.web-security-disabled`          | high     | CWE-942 | 0.95       | verified     | `electron.web-preferences`           |
+| `electron.web-preferences.allow-running-insecure-content` | medium   | CWE-319 | 0.9        | verified     | `electron.web-preferences`           |
+| `electron.web-preferences.remote-module`                  | medium   | CWE-749 | 0.9        | verified     | `electron.web-preferences`           |
+| `electron.csp.missing-meta`                               | medium   | CWE-693 | 0.8        | verified     | `electron.csp-meta`                  |
+| `electron.csp.weak-meta`                                  | medium   | CWE-693 | 0.8        | verified     | `electron.csp-meta`                  |
+| `electron.context-bridge.exposes-ipc-renderer`            | high     | CWE-749 | 0.85       | verified     | `electron.context-bridge`            |
+| `electron.context-bridge.generic-ipc-passthrough`         | medium   | CWE-749 | 0.75       | unverified   | `electron.context-bridge`            |
+| `electron.context-bridge.dangerous-modules`               | high     | CWE-749 | 0.8        | verified     | `electron.context-bridge`            |
+| `electron.navigation.missing-will-navigate`               | medium   | CWE-693 | 0.65       | unverified   | `electron.navigation`                |
+| `electron.navigation.missing-window-open-handler`         | medium   | CWE-693 | 0.65       | unverified   | `electron.navigation`                |
+| `electron.navigation.missing-permission-handler`          | medium   | CWE-862 | 0.6        | unverified   | `electron.navigation`                |
+| `electron.navigation.insecure-http-load`                  | medium   | CWE-319 | 0.85       | verified     | `electron.navigation`                |
+| `electron.open-external.dynamic-url`                      | medium   | CWE-20  | 0.7        | unverified   | `electron.open-external`             |
+| `electron.open-external.insecure-http`                    | low      | CWE-319 | 0.8        | verified     | `electron.open-external`             |
+| `electron.cert.validation-disabled`                       | high     | CWE-295 | 0.9        | verified     | `electron.cert-validation`           |
+| `electron.auto-update.insecure-http-feed`                 | high     | CWE-345 | 0.9        | verified     | `electron.auto-update`               |
+| `electron.auto-update.downgrade-allowed`                  | medium   | CWE-345 | 0.85       | verified     | `electron.auto-update`               |
+| `electron.auto-update.missing-signature-verification`     | medium   | CWE-345 | 0.65       | unverified   | `electron.auto-update`               |
+| `electron.secret.private-key`                             | high     | CWE-321 | 0.75       | unverified   | `electron.secret.private-key`        |
+| `electron.secret.cloud-key`                               | high     | CWE-798 | 0.7        | unverified   | `electron.secret.cloud-key`          |
+| `electron.secret.token`                                   | high     | CWE-798 | 0.7        | unverified   | `electron.secret.token`              |
+| `electron.secret.generic-assignment`                      | medium   | CWE-798 | 0.55       | unverified   | `electron.secret.generic-assignment` |
+
+`website` pack 的 25 条规则、匹配条件与解读见 workflows §E；`frontend` 见 §F；`electron` 见 §G。各规则均带非空 `remediation`（summary + steps + https links）与 `limitations`；`verification.method` 为可复现检查描述。
+
+## 9. 如何校验
 
 - **JSON Schema 2020-12（Ajv）**：`import Ajv2020 from 'ajv/dist/2020.js'`，编译 `schema/ward-result.schema.json`，校验解析后的对象。
 - **Built library**（推荐，额外检查 finding id 唯一性、`meta.target.adapter === meta.adapter`、finding `meta` 与 result `meta` 一致（target/tool/adapter/timestamp）、timestamp 可解析性以及 rule conclusion 的必填字段）：
