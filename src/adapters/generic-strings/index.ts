@@ -30,7 +30,7 @@ const extractTool: ToolDescriptor = {
   description:
     'Extract printable ASCII runs (0x20-0x7E) or UTF-16LE ASCII runs (printable char followed by 0x00) from any regular file with byte-offset evidence. Use it to triage unknown files and locate embedded flags, URLs, file paths, error messages, format markers or credential-like strings. Each matching string becomes one observation finding.',
   returns:
-    'findings[].data = { value: string, offset: number (absolute byte offset), length: number (run length in bytes), encoding: "ascii" | "utf16le" }; findings[].evidence[0] = { kind: "string", source, offset, length, snippet (first 200 chars), note }. output.data = { scannedBytes, returned, truncated, encoding, minLength }; output.summary = count of returned strings. When output.data.truncated is true, continue from the last scanned offset or narrow with pattern/maxResults.',
+    'findings[].data = { value: string, offset: number (absolute byte offset), length: number (run length in bytes), encoding: "ascii" | "utf16le" }; findings[].evidence[0] = { kind: "string", source, offset, length, snippet (first 200 chars), note }. output.data = { scannedBytes (bytes scanned inside the requested range offset..offset+limit, NOT an absolute file position), returned, truncated, encoding, minLength }; output.summary = count of returned strings. When output.data.truncated is true, the truncation limitation reports the absolute byte offset after which more matches may exist: continue with offset = that absolute byte offset + 1, or narrow with pattern/maxResults.',
   readOnly: true,
   limitations: [
     'Reads raw bytes only; strings produced by compression, encryption or custom encodings are not decoded.',
@@ -175,8 +175,9 @@ async function scanAscii(
       }
     }
     if (stopped) break;
+    // A short read is not EOF: keep reading until bytesRead <= 0 or the
+    // range end is reached, so truncated reads (FUSE/NFS) never cut a scan short.
     position += bytesRead;
-    if (bytesRead < toRead) break;
   }
 
   if (!stopped) {
@@ -210,7 +211,10 @@ async function scanUtf16le(
   let runStart = -1;
   let runUnits = 0;
   let runPieces: string[] = [];
-  const buffer = Buffer.allocUnsafe(CHUNK_SIZE);
+  // One extra byte lets an unpaired trailing byte from an odd-sized read be
+  // carried into the next read so pairs stay aligned to file-absolute offsets.
+  const buffer = Buffer.allocUnsafe(CHUNK_SIZE + 1);
+  let pendingByte: number | null = null;
 
   const flushRun = (): boolean => {
     if (runStart < 0) return false;
@@ -229,20 +233,34 @@ async function scanUtf16le(
 
   while (position < scanEnd && !stopped) {
     const toRead = Math.min(CHUNK_SIZE, scanEnd - position);
-    const { bytesRead } = await handle.read(buffer, 0, toRead, position);
+    const readResult: { bytesRead: number } = await handle.read(
+      buffer,
+      pendingByte === null ? 0 : 1,
+      toRead,
+      position,
+    );
+    const bytesRead = readResult.bytesRead;
     if (bytesRead <= 0) break;
+    let start = 0;
+    if (pendingByte !== null) {
+      buffer[0] = pendingByte;
+      pendingByte = null;
+      start = 1;
+    }
+    const total = start + bytesRead;
+    const chunkStart = position - start;
     let i = 0;
-    while (i + 1 < bytesRead) {
+    while (i + 1 < total) {
       const byte0 = buffer[i] ?? 0;
       const byte1 = buffer[i + 1] ?? 0;
       if (byte0 >= 0x20 && byte0 <= 0x7e && byte1 === 0x00) {
         if (runStart < 0) {
-          runStart = position + i;
+          runStart = chunkStart + i;
           runUnits = 0;
           runPieces = [];
         }
         let j = i + 2;
-        while (j + 1 < bytesRead) {
+        while (j + 1 < total) {
           const next0 = buffer[j] ?? 0;
           const next1 = buffer[j + 1] ?? 0;
           if (!(next0 >= 0x20 && next0 <= 0x7e && next1 === 0x00)) break;
@@ -253,7 +271,7 @@ async function scanUtf16le(
         i = j;
       } else {
         if (runStart >= 0 && flushRun()) {
-          scannedBytes = position - rangeStart + i;
+          scannedBytes = chunkStart - rangeStart + i;
           stopped = true;
           break;
         }
@@ -261,12 +279,10 @@ async function scanUtf16le(
       }
     }
     if (stopped) break;
-    if (bytesRead % 2 !== 0) {
-      position += bytesRead - 1;
-      break;
-    }
+    if (total % 2 !== 0) pendingByte = buffer[total - 1] ?? 0;
+    // A short read is not EOF: keep reading until bytesRead <= 0 or the
+    // range end is reached, carrying any unpaired trailing byte.
     position += bytesRead;
-    if (bytesRead < toRead) break;
   }
 
   if (!stopped) {
@@ -358,10 +374,11 @@ async function executeExtract(context: ToolContext): Promise<ToolOutput> {
   }
 
   let outcome: ScanOutcome;
+  let rangeStart: number;
   try {
     const stats = await handle.stat();
     const fileSize = stats.size;
-    const rangeStart = Math.min(offset, fileSize);
+    rangeStart = Math.min(offset, fileSize);
     const rangeEnd = limit !== undefined ? Math.min(fileSize, rangeStart + limit) : fileSize;
     outcome =
       encoding === 'utf16le'
@@ -379,7 +396,8 @@ async function executeExtract(context: ToolContext): Promise<ToolOutput> {
   const summary = outcome.truncated ? `${baseSummary} Output truncated.` : baseSummary;
   const outputLimitations: string[] = [];
   if (outcome.truncated) {
-    const lastScannedByte = Math.max(0, outcome.scannedBytes - 1);
+    // scannedBytes is relative to the requested range; report an absolute file offset.
+    const lastScannedByte = rangeStart + Math.max(0, outcome.scannedBytes - 1);
     outputLimitations.push(
       `Output truncated at maxResults=${maxResults}; additional matching strings may exist after byte offset 0x${lastScannedByte.toString(16)}.`,
     );
