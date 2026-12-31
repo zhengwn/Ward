@@ -34,6 +34,7 @@ export const FACT_KINDS = {
   SERVER_CONFIG_COMPOSE: 'server-config.compose',
   SERVER_CONFIG_KUBERNETES: 'server-config.kubernetes',
   SERVER_CONFIG_TLS: 'server-config.tls',
+  GENERIC_SECRET: 'generic.secret',
 } as const;
 
 /** Union of the normalized fact kind strings. */
@@ -492,6 +493,27 @@ export type ServerTlsCheck =
   | 'weak-signature-algorithm'
   | 'weak-public-key'
   | 'certificate-key-mismatch';
+
+/** Payload for the "generic.secret" fact kind (generic_secret_scan observation data). */
+export interface GenericSecretFactData {
+  patternId: SecretPatternId;
+  category: SecretCategory;
+  label: string;
+  /** maskSecret/private-key masked output only; never the raw secret. */
+  maskedValue: string;
+  /** Absolute byte offset of the match in the scanned file. */
+  offset: number;
+  /** Matched span length in bytes. */
+  length: number;
+  /** 1-based line for text files; omitted for binary files. */
+  line?: number;
+  /** 1-based column for text files; omitted for binary files. */
+  column?: number;
+  /** True when the target was classified as binary/raw bytes. */
+  binary: boolean;
+  /** Present for generic-assignment matches. */
+  keyName?: string;
+}
 
 /** Payload for the "server-config.tls" fact kind. */
 export interface ServerTlsFactData {

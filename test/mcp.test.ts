@@ -354,15 +354,50 @@ describe('ward MCP stdio server', () => {
     expect(result.structuredContent).toEqual(parsed);
     expect(parsed.meta.tool).toBe('generic_secret_scan');
     expect(parsed.meta.adapter).toBe('generic-strings');
-    expect(parsed.findings).toHaveLength(2);
-    expect(parsed.findings.every((finding) => finding.findingType === 'observation')).toBe(true);
+    expect(parsed.findings).toHaveLength(4);
+    expect(parsed.findings.filter((finding) => finding.findingType === 'observation')).toHaveLength(
+      2,
+    );
+    expect(parsed.findings.filter((finding) => finding.findingType === 'conclusion')).toHaveLength(
+      2,
+    );
     expect(parsed.findings[0]?.meta.tool).toBe('generic_secret_scan');
     expect(parsed.data?.['truncated']).toBe(false);
     expect(parsed.data?.['binary']).toBe(false);
+    expect(parsed.data?.['rulesMatched']).toBe(2);
+    expect(parsed.data?.['rulesEvaluated']).toBe(124);
     expect(text).not.toContain(awsKey);
     expect(text).not.toContain(genericValue);
     expect(text).toContain('AKIA\u2026UP');
     expect(text).toContain('FAKE\u202690');
+
+    const observationOnly = await client.callTool({
+      name: 'generic_secret_scan',
+      arguments: { target: secretFile, rules: 'none' },
+    });
+    expect(observationOnly.isError).not.toBe(true);
+    const parsedObservationOnly = deserializeResult(textContent(observationOnly));
+    expect(parsedObservationOnly.findings).toHaveLength(2);
+    expect(
+      parsedObservationOnly.findings.every((finding) => finding.findingType === 'observation'),
+    ).toBe(true);
+    expect(parsedObservationOnly.data).toMatchObject({
+      rulePacks: [],
+      rulesEvaluated: 0,
+      rulesMatched: 0,
+    });
+    expect(textContent(observationOnly)).not.toContain(awsKey);
+    expect(textContent(observationOnly)).not.toContain(genericValue);
+
+    const unknownRules = await client.callTool({
+      name: 'generic_secret_scan',
+      arguments: { target: secretFile, rules: 'no-such-rule' },
+    });
+    expect(unknownRules.isError).toBe(true);
+    const unknownPayload = parseErrorPayload(unknownRules);
+    expect(unknownPayload.error.code).toBe('INVALID_ARGUMENT');
+    expect(unknownPayload.error.hint).toContain('generic-secrets');
+    expect(unknownPayload.error.details?.['availablePacks']).toContain('generic-secrets');
   });
 
   it('returns TOOL_NOT_FOUND for unknown tool names without breaking the connection', async () => {

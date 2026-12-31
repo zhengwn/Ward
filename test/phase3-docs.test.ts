@@ -301,7 +301,13 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
       for (const kind of kindIds) {
         expect(doc.includes(kind), docName + ' should document target kind ' + kind).toBe(true);
       }
-      for (const packId of ['website', 'frontend', 'electron', 'server-config']) {
+      for (const packId of [
+        'website',
+        'frontend',
+        'electron',
+        'server-config',
+        'generic-secrets',
+      ]) {
         expect(doc.includes(packId), docName + ' should document rule pack ' + packId).toBe(true);
       }
     }
@@ -309,16 +315,16 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
     expectIncludes('README', readme, [
       'Phase 3 (Option B, shipped)',
       'Shipped (Phase 3 Option B)',
-      'Built-in rule packs total 120 rules',
+      'Built-in rule packs total 124 rules',
     ]);
     expectIncludes('docs/design.md', design, [
       'Phase 3 Option B (shipped)',
-      'Built-in rule packs total 120 rules',
+      'Built-in rule packs total 124 rules',
     ]);
     expectIncludes('skills/ward/SKILL.md', skill, [
       'Phase 3 Option B',
       '均已实现',
-      '内置共 120 条规则',
+      '内置共 124 条规则',
     ]);
     expectIncludes('workflows', workflows, [
       '### D.2 Web frontend / Electron（Phase 3 Option B，已实现）',
@@ -331,12 +337,18 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
     }
   });
 
-  it('keeps all 120 documented rule rows in sync with the builtin rule packs', () => {
+  it('keeps all 124 documented rule rows in sync with the builtin rule packs', () => {
     const packIds = packs.map((pack) => pack.id);
-    expect(packIds).toEqual(['website', 'frontend', 'electron', 'server-config']);
+    expect(packIds).toEqual([
+      'website',
+      'frontend',
+      'electron',
+      'server-config',
+      'generic-secrets',
+    ]);
     const counts = packs.map((pack) => pack.rules.length);
-    expect(counts).toEqual([25, 17, 25, 53]);
-    expect(counts.reduce((sum, value) => sum + value, 0)).toBe(120);
+    expect(counts).toEqual([25, 17, 25, 53, 4]);
+    expect(counts.reduce((sum, value) => sum + value, 0)).toBe(124);
     for (const pack of packs) {
       expect(pack.version).toBe('1.0.0');
       for (const rule of pack.rules) {
@@ -349,7 +361,13 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
     const frontend = packById.get('frontend');
     const electron = packById.get('electron');
     const serverConfig = packById.get('server-config');
-    if (frontend === undefined || electron === undefined || serverConfig === undefined) {
+    const genericSecrets = packById.get('generic-secrets');
+    if (
+      frontend === undefined ||
+      electron === undefined ||
+      serverConfig === undefined ||
+      genericSecrets === undefined
+    ) {
       throw new Error('Missing packs');
     }
 
@@ -361,6 +379,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
       assertPackRuleTables(docName, doc, frontend);
       assertPackRuleTables(docName, doc, electron);
       assertPackRuleTables(docName, doc, serverConfig);
+      assertPackRuleTables(docName, doc, genericSecrets);
       expectNoUnknownRuleRows(docName, doc, packs);
     }
 
@@ -369,21 +388,27 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
         expect(workflows.includes(rule.id), 'workflows should include rule ' + rule.id).toBe(true);
       }
     }
-    for (const rule of [...frontend.rules, ...electron.rules, ...serverConfig.rules]) {
+    for (const rule of [
+      ...frontend.rules,
+      ...electron.rules,
+      ...serverConfig.rules,
+      ...genericSecrets.rules,
+    ]) {
       expect(design.includes(rule.id), 'design should include rule ' + rule.id).toBe(true);
     }
   });
 
   it('documents the builtin pack summary table, fact kinds and rule counts accurately', () => {
     const factValues = Object.values(FACT_KINDS);
-    expect(factValues).toHaveLength(28);
-    expect(new Set(factValues).size).toBe(28);
+    expect(factValues).toHaveLength(29);
+    expect(new Set(factValues).size).toBe(29);
     expect(factValues.filter((kind) => kind.startsWith('frontend.')).length).toBe(8);
     expect(factValues.filter((kind) => kind.startsWith('electron.')).length).toBe(8);
     expect(factValues.filter((kind) => kind.startsWith('server-config.')).length).toBe(7);
-    expect(factValues.length - 23).toBe(5);
+    expect(factValues.filter((kind) => kind.startsWith('generic.')).length).toBe(1);
+    expect(factValues.length - 24).toBe(5);
     expect(design).toContain(
-      '28 constants (5 website + 8 frontend + 8 electron + 7 server-config)',
+      '29 constants (5 website + 8 frontend + 8 electron + 7 server-config + 1 generic-secrets)',
     );
     for (const pack of packs) {
       for (const rule of pack.rules) {
@@ -409,6 +434,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
       frontend: '§F',
       electron: '§G',
       'server-config': '§H',
+      'generic-secrets': '§I',
     };
     packs.forEach((pack, index) => {
       const row = summaryTable.rows[index];

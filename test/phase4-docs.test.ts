@@ -833,21 +833,31 @@ describe('phase 4 docs consistency', () => {
     expectNeedles('skill evidence version note', skillEvidence, [
       cs('schemaVersion') + ' 仍为 ' + cs('1'),
       '无新增 evidence kind',
-      '内置 rule packs 共 4 个 / 120 条',
-      cs('FACT_KINDS') + ' 共 28 种（5 + 8 + 8 + 7）',
+      cs('FACT_KINDS') +
+        ' 当时共 28 种（5 + 8 + 8 + 7；item #27 后 29 种，增加 ' +
+        cs('generic.secret') +
+        '）',
+      'item #27 后为 5 个 / 124 条',
     ]);
   });
 
   it('documents builtin pack counts, tools and kinds and marks Phase 4 as shipped', () => {
     const packIds = packs.map((pack) => pack.id);
-    expect(packIds).toEqual(['website', 'frontend', 'electron', 'server-config']);
+    expect(packIds).toEqual([
+      'website',
+      'frontend',
+      'electron',
+      'server-config',
+      'generic-secrets',
+    ]);
     const counts = packs.map((pack) => pack.rules.length);
-    expect(counts).toEqual([25, 17, 25, 53]);
-    expect(counts.reduce((sum, value) => sum + value, 0)).toBe(120);
+    expect(counts).toEqual([25, 17, 25, 53, 4]);
+    expect(counts.reduce((sum, value) => sum + value, 0)).toBe(124);
     for (const pack of packs) expect(pack.version).toBe(SERVER_CONFIG_PACK_VERSION);
     const factValues = Object.values(FACT_KINDS);
-    expect(factValues).toHaveLength(28);
+    expect(factValues).toHaveLength(29);
     expect(factValues.filter((kind) => kind.startsWith('server-config.'))).toHaveLength(7);
+    expect(factValues.filter((kind) => kind.startsWith('generic.'))).toHaveLength(1);
 
     const toolNames = tools.map((entry) => entry.tool.name);
     const kindIds = targets.map((entry) => entry.kind.id);
@@ -876,18 +886,18 @@ describe('phase 4 docs consistency', () => {
     expectNeedles('README.md', readme, [
       'Phase 4 (Option C, shipped)',
       'Shipped (Phase 4 Option C)',
-      'Built-in rule packs total 120 rules',
-      'there are 8 built-in tools, 7 target kinds and 28 ' + cs('FACT_KINDS') + ' constants',
+      'Built-in rule packs total 124 rules',
+      'there are 8 built-in tools, 7 target kinds and 29 ' + cs('FACT_KINDS') + ' constants',
       'server_config_audit',
       cs('server-config') + ' adapter',
       OBSERVATION_PREFIX,
     ]);
     expectNeedles('docs/design.md', design, [
       'Phase 4 Option C (shipped)',
-      'Built-in rule packs total 120 rules',
+      'Built-in rule packs total 124 rules',
       'built-in tools total 8 across 7 target kinds, and ' +
         cs('FACT_KINDS') +
-        ' holds 28 constants',
+        ' holds 29 constants',
       '### Phase 4 Option C — ' + cs('server-config') + ' adapter',
       cs('server-config') + ' rule pack (53 rules, version ' + cs(SERVER_CONFIG_PACK_VERSION) + ')',
       OBSERVATION_PREFIX,
@@ -896,8 +906,8 @@ describe('phase 4 docs consistency', () => {
     expectNeedles('skills/ward/SKILL.md', skill, [
       'Phase 4 Option C',
       '均已实现',
-      '内置共 120 条规则',
-      '8 个工具、7 个 target kind、28 种 fact kind',
+      '内置共 124 条规则',
+      '8 个工具、7 个 target kind、29 种 fact kind',
       'server_config_audit',
       cs('server-config'),
       OBSERVATION_PREFIX,
@@ -913,8 +923,11 @@ describe('phase 4 docs consistency', () => {
     expectNeedles('skill evidence quick reference', skillEvidence, [
       'Phase 4 Option C 同样不修改 result contract',
       '### ' + cs('server-config') + ' pack v1.0.0（53 条）',
-      '内置 rule packs 共 4 个 / 120 条',
-      cs('FACT_KINDS') + ' 共 28 种（5 + 8 + 8 + 7）',
+      'Phase 4 时内置 rule packs 共 4 个 / 120 条',
+      cs('FACT_KINDS') +
+        ' 当时共 28 种（5 + 8 + 8 + 7；item #27 后 29 种，增加 ' +
+        cs('generic.secret') +
+        '）',
       OBSERVATION_PREFIX,
       'server_config_audit',
     ]);
@@ -929,10 +942,10 @@ describe('phase 4 docs consistency', () => {
       OBSERVATION_PREFIX,
     ]);
     expectNeedles('AGENTS.md', agents, [
-      'builtin rules total 120',
+      'builtin rules total 124',
       'rule pack ' + cs('server-config') + ' with 53 rules',
-      '28 fact kinds',
-      cs('FACT_KINDS') + ' holds 28 kinds',
+      '29 fact kinds',
+      cs('FACT_KINDS') + ' holds 29 kinds',
       'Phase 4 = Option C',
       'server_config_audit',
       cs('server-config'),
