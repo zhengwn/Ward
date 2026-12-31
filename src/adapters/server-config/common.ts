@@ -46,6 +46,7 @@ const SERVER_CONFIG_EXTENSIONS: ReadonlySet<string> = new Set([
   '.scope',
   '.yaml',
   '.yml',
+  '.json',
   '.pem',
   '.crt',
   '.cer',
@@ -64,6 +65,7 @@ const NGINX_PATH_SEGMENTS: ReadonlySet<string> = new Set([
 const COMPOSE_NAME_REGEX = /^(?:docker-)?compose(?:[.-].*)?\.ya?ml$/;
 const COMPOSE_CANDIDATE_NAME_REGEX = /^(?:docker-)?compose.*\.ya?ml$/;
 const KUBERNETES_NAME_REGEX = /^(?:k8s|kube|kubernetes)(?:[.-].*)?\.ya?ml$/;
+const KUBERNETES_JSON_NAME_REGEX = /^(?:k8s|kube|kubernetes)(?:[.-].*)?\.json$/;
 const NGINX_NAME_REGEX = /^nginx.*\.conf$/;
 const SSHD_CONTENT_REGEX =
   /^[ \t]*(?:PermitRootLogin|PasswordAuthentication|PermitEmptyPasswords|KexAlgorithms|MaxAuthTries|X11Forwarding)\b/im;
@@ -125,6 +127,10 @@ function isComposeName(lowerBaseName: string): boolean {
 
 function isKubernetesName(lowerBaseName: string): boolean {
   return KUBERNETES_NAME_REGEX.test(lowerBaseName);
+}
+
+function isKubernetesJsonName(lowerBaseName: string): boolean {
+  return KUBERNETES_JSON_NAME_REGEX.test(lowerBaseName);
 }
 
 /**
@@ -208,6 +214,28 @@ function hasComposeServices(docs: unknown[]): boolean {
   });
 }
 
+function classifyJsonContent(lowerBaseName: string, content: string): ServerConfigFormat | null {
+  const withoutBom = content.startsWith('\uFEFF') ? content.slice(1) : content;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(withoutBom);
+  } catch {
+    return isKubernetesJsonName(lowerBaseName) ? 'kubernetes' : null;
+  }
+  if (!isRecordObject(parsed)) return null;
+  const apiVersion = parsed['apiVersion'];
+  const kind = parsed['kind'];
+  if (
+    typeof apiVersion === 'string' &&
+    apiVersion.trim().length > 0 &&
+    typeof kind === 'string' &&
+    kind.trim().length > 0
+  ) {
+    return 'kubernetes';
+  }
+  return null;
+}
+
 function classifyYamlContent(lowerBaseName: string, content: string): ServerConfigFormat | null {
   const composeName = isComposeName(lowerBaseName);
   const kubernetesName = isKubernetesName(lowerBaseName);
@@ -241,12 +269,15 @@ function hasDockerfileContent(content: string): boolean {
  *   4. systemd by extension (.service/.socket/.timer/.mount/.path/.target/
  *      .slice/.scope);
  *   5. dockerfile by basename (Dockerfile, Dockerfile.*, *.Dockerfile);
- *   6. YAML filename/content classification: compose filename
- *      (docker-compose*.yml/.yaml, compose*.yml/.yaml), Kubernetes filename
- *      (k8s*.yaml/.yml, kube*.yaml/.yml, kubernetes*.yaml/.yml), or content
- *      with string apiVersion+kind (kubernetes) / top-level services mapping
- *      (compose); malformed YAML keeps a filename classification and is
- *      otherwise unsupported; non-k8s/compose YAML is unsupported;
+ *   6. YAML/JSON filename/content classification: compose filename
+ *      (docker-compose*.yml/.yaml, compose*.yml/.yaml), Kubernetes YAML
+ *      filename (k8s*.yaml/.yml, kube*.yaml/.yml, kubernetes*.yaml/.yml),
+ *      Kubernetes JSON filename (k8s*.json, kube*.json, kubernetes*.json), or
+ *      content with string apiVersion+kind (kubernetes, including strict JSON
+ *      manifests in .json files) / top-level services mapping (compose);
+ *      malformed YAML keeps a filename classification and is otherwise
+ *      unsupported; non-k8s JSON/YAML and malformed JSON without a Kubernetes
+ *      JSON filename are unsupported;
  *   7. content heuristics: sshd directives, .conf nginx server/directives,
  *      [Unit]/[Service] sections, first non-comment Dockerfile instruction
  *      FROM, then a PEM block marker (TLS fallback).
@@ -271,7 +302,10 @@ export function classifyServerConfigFormat(
   // 5. Dockerfile by filename.
   if (isDockerfileName(parsed)) return 'dockerfile';
 
-  // 6. YAML candidates (compose / kubernetes).
+  // 6. YAML/JSON candidates (compose / kubernetes).
+  if (extension === '.json') {
+    return classifyJsonContent(lower, content);
+  }
   if (isYamlExtension(extension) || isComposeName(lower) || isKubernetesName(lower)) {
     const yamlFormat = classifyYamlContent(lower, content);
     if (yamlFormat !== null) return yamlFormat;

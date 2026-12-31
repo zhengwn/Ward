@@ -13,6 +13,7 @@ import {
   redactAndBoundText,
   redactLabel,
 } from './common.js';
+import { MAX_KUBERNETES_LIST_ITEMS, MAX_KUBERNETES_LIST_NESTING_DEPTH } from './references.js';
 import type {
   FormatAnalysisInput,
   ServerConfigFileAnalysis,
@@ -246,14 +247,35 @@ function parseYamlDocuments(content: string, lineCounter: LineCounter): YamlDocu
   return Array.from(docs as readonly YamlDocument[]);
 }
 
-function parseFailure(label: string, message: string): ServerConfigFileAnalysis {
+function parseFailure(
+  label: string,
+  message: string,
+  formatLabel: 'YAML' | 'JSON' = 'YAML',
+): ServerConfigFileAnalysis {
   const collapsed = message.replace(/\s+/g, ' ').trim();
-  const safeMessage = redactAndBoundText(collapsed.length > 0 ? collapsed : 'Invalid YAML', 200);
+  const safeMessage = redactAndBoundText(
+    collapsed.length > 0 ? collapsed : 'Invalid ' + formatLabel,
+    200,
+  );
   return {
     findings: [],
-    limitations: ['Failed to parse YAML in ' + label + ': ' + safeMessage],
+    limitations: ['Failed to parse ' + formatLabel + ' in ' + label + ': ' + safeMessage],
     parseErrors: 1,
   };
+}
+
+function isJsonPath(relativePath: string): boolean {
+  return relativePath.replace(/\\/g, '/').toLowerCase().endsWith('.json');
+}
+
+function validateJsonText(content: string): string | null {
+  const withoutBom = content.startsWith('\uFEFF') ? content.slice(1) : content;
+  try {
+    JSON.parse(withoutBom);
+    return null;
+  } catch (error) {
+    return errorMessage(error);
+  }
 }
 
 function lineBounds(content: string, line: number): { start: number; end: number } | null {
@@ -298,13 +320,24 @@ function safeSecretSnippet(
   const range = scalarRange(node);
   if (range !== null) {
     const bounds = lineBounds(content, line);
-    if (bounds !== null && range[0] >= bounds.start && range[1] <= bounds.end) {
-      return (
-        content.slice(bounds.start, range[0]) + maskedValue + content.slice(range[1], bounds.end)
-      );
+    if (bounds !== null && range[0] >= bounds.start && range[0] <= bounds.end) {
+      const suffix = range[1] <= bounds.end ? content.slice(range[1], bounds.end) : '';
+      return content.slice(bounds.start, range[0]) + maskedValue + suffix;
     }
   }
+  // Never fall back to raw line text when the line may contain any fragment
+  // of the secret (multi-line or unaligned scalar values).
+  if (lineContainsSecretMaterial(lineText, rawValue)) return maskedValue;
   return lineText;
+}
+
+function lineContainsSecretMaterial(lineText: string, rawValue: string): boolean {
+  if (rawValue.length === 0) return false;
+  if (lineText.includes(rawValue)) return true;
+  for (const token of rawValue.split(/\s+/)) {
+    if (token.length > 0 && lineText.includes(token)) return true;
+  }
+  return false;
 }
 
 function booleanEntryValue(entry: MapEntry | undefined): boolean | undefined {
@@ -808,21 +841,165 @@ function analyzeSecret(
   });
 }
 
+interface ListExpansionState {
+  findings: ServerConfigFinding[];
+  limitations: string[];
+  expandedItems: number;
+  itemCapHit: boolean;
+  truncated: boolean;
+  file: string;
+}
+
+function analyzeResourceNode(
+  input: FormatAnalysisInput,
+  ctx: AstContext,
+  node: ParsedNode,
+  documentIndex: number,
+  state: ListExpansionState,
+  listDepth: number,
+): boolean {
+  const rootMap = mapNode(node, ctx);
+  if (rootMap === null) return false;
+  const rootEntries = mapEntries(rootMap, ctx);
+  const apiVersionEntry = findEntry(rootEntries, 'apiVersion');
+  const kindEntry = findEntry(rootEntries, 'kind');
+  if (!apiVersionEntry || !kindEntry) return false;
+  const apiVersionScalar = scalarNode(apiVersionEntry.value);
+  const kindScalar = scalarNode(kindEntry.value);
+  if (apiVersionScalar === null || typeof apiVersionScalar.value !== 'string') return false;
+  if (kindScalar === null || typeof kindScalar.value !== 'string') return false;
+  if (apiVersionScalar.value.trim().length === 0) return false;
+  const kindRaw = kindScalar.value.trim();
+  if (kindRaw.length === 0) return false;
+
+  if (kindRaw === 'List') {
+    if (listDepth >= MAX_KUBERNETES_LIST_NESTING_DEPTH) {
+      state.truncated = true;
+      state.limitations.push(
+        'Kubernetes kind: List nesting depth limit (' +
+          String(MAX_KUBERNETES_LIST_NESTING_DEPTH) +
+          ') exceeded; nested items were skipped.',
+      );
+      return true;
+    }
+    const itemsEntry = findEntry(rootEntries, 'items');
+    if (itemsEntry === undefined || itemsEntry.value === null) {
+      state.limitations.push(
+        'Kubernetes kind: List has no items sequence; the wrapper was skipped.',
+      );
+      return true;
+    }
+    const itemsSeq = seqNode(itemsEntry.value, ctx);
+    if (itemsSeq === null) {
+      state.limitations.push(
+        'Kubernetes kind: List items is not a sequence; the wrapper was skipped.',
+      );
+      return true;
+    }
+    let skippedHere = 0;
+    for (const item of seqItems(itemsSeq, ctx)) {
+      if (state.expandedItems >= MAX_KUBERNETES_LIST_ITEMS) {
+        state.itemCapHit = true;
+        state.truncated = true;
+        break;
+      }
+      state.expandedItems += 1;
+      if (item.value === null) {
+        skippedHere += 1;
+        continue;
+      }
+      const accepted = analyzeResourceNode(
+        input,
+        ctx,
+        item.value,
+        documentIndex,
+        state,
+        listDepth + 1,
+      );
+      if (!accepted) skippedHere += 1;
+    }
+    if (skippedHere > 0) {
+      state.limitations.push(
+        'Skipped ' +
+          String(skippedHere) +
+          ' item(s) in Kubernetes kind: List without string apiVersion and kind.',
+      );
+    }
+    if (state.itemCapHit) {
+      state.limitations.push(
+        'Kubernetes kind: List item limit (' +
+          String(MAX_KUBERNETES_LIST_ITEMS) +
+          ') reached; remaining items were skipped.',
+      );
+    }
+    return true;
+  }
+
+  const metadataEntry = findEntry(rootEntries, 'metadata');
+  const metadataMap = metadataEntry === undefined ? null : mapNode(metadataEntry.value, ctx);
+  const metadataEntries = metadataMap === null ? [] : mapEntries(metadataMap, ctx);
+  const nameEntry = findEntry(metadataEntries, 'name');
+  let name: string | null = null;
+  if (nameEntry) {
+    const nameScalar = scalarNode(nameEntry.value);
+    if (
+      nameScalar !== null &&
+      typeof nameScalar.value === 'string' &&
+      nameScalar.value.trim().length > 0
+    ) {
+      name = redactAndBoundText(nameScalar.value.trim(), 200);
+    }
+  }
+  const base: DocumentBase = {
+    file: state.file,
+    documentIndex,
+    kind: redactAndBoundText(kindRaw, 200),
+    name,
+  };
+  const kindKeyNode = kindEntry.keyNode;
+  const emit = makeEmitter(input, base, state.findings);
+
+  if (Object.prototype.hasOwnProperty.call(POD_LIKE_SPEC_PATHS, kindRaw)) {
+    const podSpec = resolvePodSpec(rootEntries, kindRaw, ctx);
+    if (podSpec !== null) {
+      analyzePodSpec(input, ctx, base, podSpec.entries, kindKeyNode, emit);
+    }
+  } else if (kindRaw === 'Role' || kindRaw === 'ClusterRole') {
+    analyzeRbac(ctx, base, rootEntries, kindKeyNode, emit);
+  } else if (kindRaw === 'Ingress') {
+    analyzeIngress(ctx, rootEntries, kindKeyNode, emit);
+  } else if (kindRaw === 'Secret') {
+    analyzeSecret(ctx, rootEntries, { metadataEntry, metadataEntries }, kindKeyNode, emit);
+  }
+  return true;
+}
+
 export function analyzeFile(input: FormatAnalysisInput): ServerConfigFileAnalysis {
   const label = redactLabel(input.relativePath);
+  const jsonFile = isJsonPath(input.relativePath);
+  if (jsonFile) {
+    const jsonError = validateJsonText(input.content);
+    if (jsonError !== null) return parseFailure(label, jsonError, 'JSON');
+  }
   const lineCounter = new LineCounter();
   let docList: YamlDocument[];
   try {
     docList = parseYamlDocuments(input.content, lineCounter);
   } catch (error) {
-    return parseFailure(label, errorMessage(error));
+    return parseFailure(label, errorMessage(error), jsonFile ? 'JSON' : 'YAML');
   }
   const yamlError = firstYamlError(docList);
-  if (yamlError !== null) return parseFailure(label, yamlError);
+  if (yamlError !== null) return parseFailure(label, yamlError, jsonFile ? 'JSON' : 'YAML');
 
-  const findings: ServerConfigFinding[] = [];
-  let listLimitation = false;
   const file = redactLabel(input.relativePath);
+  const state: ListExpansionState = {
+    findings: [],
+    limitations: [],
+    expandedItems: 0,
+    itemCapHit: false,
+    truncated: false,
+    file,
+  };
 
   try {
     for (let index = 0; index < docList.length; index += 1) {
@@ -835,60 +1012,7 @@ export function analyzeFile(input: FormatAnalysisInput): ServerConfigFileAnalysi
         nodeVisits: 0,
         aliasCache: new Map(),
       };
-      const rootMap = mapNode(doc.contents, ctx);
-      if (rootMap === null) continue;
-      const rootEntries = mapEntries(rootMap, ctx);
-      const apiVersionEntry = findEntry(rootEntries, 'apiVersion');
-      const kindEntry = findEntry(rootEntries, 'kind');
-      if (!apiVersionEntry || !kindEntry) continue;
-      const apiVersionScalar = scalarNode(apiVersionEntry.value);
-      const kindScalar = scalarNode(kindEntry.value);
-      if (apiVersionScalar === null || typeof apiVersionScalar.value !== 'string') continue;
-      if (kindScalar === null || typeof kindScalar.value !== 'string') continue;
-      if (apiVersionScalar.value.trim().length === 0) continue;
-      const kindRaw = kindScalar.value.trim();
-      if (kindRaw.length === 0) continue;
-      if (kindRaw === 'List') {
-        listLimitation = true;
-        continue;
-      }
-
-      const metadataEntry = findEntry(rootEntries, 'metadata');
-      const metadataMap = metadataEntry === undefined ? null : mapNode(metadataEntry.value, ctx);
-      const metadataEntries = metadataMap === null ? [] : mapEntries(metadataMap, ctx);
-      const nameEntry = findEntry(metadataEntries, 'name');
-      let name: string | null = null;
-      if (nameEntry) {
-        const nameScalar = scalarNode(nameEntry.value);
-        if (
-          nameScalar !== null &&
-          typeof nameScalar.value === 'string' &&
-          nameScalar.value.trim().length > 0
-        ) {
-          name = redactAndBoundText(nameScalar.value.trim(), 200);
-        }
-      }
-      const base: DocumentBase = {
-        file,
-        documentIndex: index,
-        kind: redactAndBoundText(kindRaw, 200),
-        name,
-      };
-      const kindKeyNode = kindEntry.keyNode;
-      const emit = makeEmitter(input, base, findings);
-
-      if (Object.prototype.hasOwnProperty.call(POD_LIKE_SPEC_PATHS, kindRaw)) {
-        const podSpec = resolvePodSpec(rootEntries, kindRaw, ctx);
-        if (podSpec !== null) {
-          analyzePodSpec(input, ctx, base, podSpec.entries, kindKeyNode, emit);
-        }
-      } else if (kindRaw === 'Role' || kindRaw === 'ClusterRole') {
-        analyzeRbac(ctx, base, rootEntries, kindKeyNode, emit);
-      } else if (kindRaw === 'Ingress') {
-        analyzeIngress(ctx, rootEntries, kindKeyNode, emit);
-      } else if (kindRaw === 'Secret') {
-        analyzeSecret(ctx, rootEntries, { metadataEntry, metadataEntries }, kindKeyNode, emit);
-      }
+      analyzeResourceNode(input, ctx, doc.contents, index, state, 0);
     }
   } catch (error) {
     if (error instanceof YamlBudgetError) {
@@ -910,6 +1034,17 @@ export function analyzeFile(input: FormatAnalysisInput): ServerConfigFileAnalysi
   }
 
   const limitations: string[] = [];
-  if (listLimitation) limitations.push('kind: List wrappers are not expanded.');
-  return { findings, limitations, parseErrors: 0 };
+  const seen = new Set<string>();
+  for (const limitation of state.limitations) {
+    if (seen.has(limitation)) continue;
+    seen.add(limitation);
+    limitations.push(limitation);
+  }
+  const analysis: ServerConfigFileAnalysis = {
+    findings: state.findings,
+    limitations,
+    parseErrors: 0,
+  };
+  if (state.truncated) analysis.truncated = true;
+  return analysis;
 }

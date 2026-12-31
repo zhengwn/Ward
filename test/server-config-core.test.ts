@@ -43,7 +43,7 @@ import { TEST_TLS_CERT_PEM } from './fixtures/tls.js';
 
 const FIXED_NOW = '2028-01-01T00:00:00.000Z';
 const SUPPORTED_HINT =
-  'Pass a supported server-config format: nginx, sshd_config, systemd unit, Dockerfile, docker-compose, Kubernetes YAML, or PEM TLS certificate/private key.';
+  'Pass a supported server-config format: nginx, sshd_config, systemd unit, Dockerfile, docker-compose, Kubernetes YAML/JSON manifest, or PEM TLS certificate/private key.';
 const BINARY_HINT = 'Pass a text configuration file (binary files are not supported).';
 const RAW_AWS = 'AKIAZ7Q2W8N4R6T1Y3UP';
 const RAW_GENERIC = 'S3cretPassw0rd!Xy';
@@ -700,10 +700,40 @@ describe('format classification', () => {
     },
     { name: 'empty YAML unsupported', relativePath: 'plain.yml', content: '', expected: null },
     {
-      name: 'JSON kubernetes manifest unsupported',
+      name: 'JSON kubernetes manifest recognized by content',
       relativePath: 'manifest.json',
       content: '{"apiVersion":"v1","kind":"Pod"}',
+      expected: 'kubernetes',
+    },
+    {
+      name: 'JSON kubernetes List manifest recognized by content',
+      relativePath: 'manifests.json',
+      content: '{"apiVersion":"v1","kind":"List","items":[]}',
+      expected: 'kubernetes',
+    },
+    {
+      name: 'non-kubernetes JSON unsupported',
+      relativePath: 'package.json',
+      content: '{"name":"app","version":"1.0.0"}',
       expected: null,
+    },
+    {
+      name: 'malformed JSON with kubernetes filename stays kubernetes',
+      relativePath: 'k8s-manifest.json',
+      content: '{"apiVersion":"v1",',
+      expected: 'kubernetes',
+    },
+    {
+      name: 'malformed JSON without kubernetes filename unsupported',
+      relativePath: 'manifest.json',
+      content: '{"apiVersion":"v1",',
+      expected: null,
+    },
+    {
+      name: 'YAML filename containing JSON kubernetes manifest',
+      relativePath: 'manifests/app.yaml',
+      content: '{"apiVersion":"v1","kind":"Pod","metadata":{"name":"web"}}\n',
+      expected: 'kubernetes',
     },
     {
       name: 'PEM marker fallback extensionless',
@@ -760,6 +790,8 @@ describe('format classification', () => {
       'app.scope',
       'app.yaml',
       'app.yml',
+      'app.json',
+      'k8s-manifest.json',
       'cert.pem',
       'cert.crt',
       'cert.cer',
@@ -792,8 +824,6 @@ describe('format classification', () => {
       'README.md',
       'notes.txt',
       'app.js',
-      'package.json',
-      'config.json',
       'app.xml',
       'Makefile',
       '.env',

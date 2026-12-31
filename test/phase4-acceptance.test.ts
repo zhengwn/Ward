@@ -83,7 +83,7 @@ const validateSchema = ajv.compile(SCHEMA);
 
 const FORMATS = ['nginx', 'sshd', 'systemd', 'dockerfile', 'compose', 'kubernetes', 'tls'] as const;
 const SUPPORTED_FORMATS_HINT =
-  'Pass a supported server-config format: nginx, sshd_config, systemd unit, Dockerfile, docker-compose, Kubernetes YAML, or PEM TLS certificate/private key.';
+  'Pass a supported server-config format: nginx, sshd_config, systemd unit, Dockerfile, docker-compose, Kubernetes YAML/JSON manifest, or PEM TLS certificate/private key.';
 const BINARY_HINT = 'Pass a text configuration file (binary files are not supported).';
 const OBSERVATION_CAP_LIMITATION =
   'Observation limit (2000) reached; remaining findings were not recorded.';
@@ -643,9 +643,11 @@ describe('phase 4 acceptance: registration, catalog and descriptor', () => {
       'add_header inheritance',
       'sshd Match blocks and Include directives are not resolved',
       'systemd drop-ins and unit overrides are not resolved',
-      'compose env_file/extends/includes are not resolved',
+      'compose env_file (string, list and object path form, basic dotenv syntax',
+      'extends (same-file service or target-root-relative compose file with limited merge semantics',
+      'compose includes',
       'Kubernetes admission controllers',
-      'kind: List wrappers are not expanded',
+      'kind: List wrappers are expanded recursively',
       'Docker Compose and Kubernetes YAML parsing uses the local yaml package',
       'safe defaults (no custom tags or code execution, bounded alias expansion)',
       'TLS checks are static',
