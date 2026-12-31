@@ -303,13 +303,24 @@ function safeSecretSnippet(
   const range = scalarRange(node);
   if (range !== null) {
     const bounds = lineBounds(content, line);
-    if (bounds !== null && range[0] >= bounds.start && range[1] <= bounds.end) {
-      return (
-        content.slice(bounds.start, range[0]) + maskedValue + content.slice(range[1], bounds.end)
-      );
+    if (bounds !== null && range[0] >= bounds.start && range[0] <= bounds.end) {
+      const suffix = range[1] <= bounds.end ? content.slice(range[1], bounds.end) : '';
+      return content.slice(bounds.start, range[0]) + maskedValue + suffix;
     }
   }
+  // Never fall back to raw line text when the line may contain any fragment
+  // of the secret (multi-line or unaligned scalar values).
+  if (lineContainsSecretMaterial(lineText, rawValue)) return maskedValue;
   return lineText;
+}
+
+function lineContainsSecretMaterial(lineText: string, rawValue: string): boolean {
+  if (rawValue.length === 0) return false;
+  if (lineText.includes(rawValue)) return true;
+  for (const token of rawValue.split(/\s+/)) {
+    if (token.length > 0 && lineText.includes(token)) return true;
+  }
+  return false;
 }
 
 // ---- Normalized provenance-aware AST model ----
@@ -619,28 +630,22 @@ function mergeNormMaps(base: NormMap, child: NormMap): NormMap {
   return { kind: 'map', entries, origin: child.origin };
 }
 
+function additiveItems(value: NormValue): NormSeqItem[] {
+  if (value.kind === 'seq') return value.items;
+  if (value.kind === 'other') return [];
+  return [{ origin: value.origin, value }];
+}
+
 function mergeFieldValue(key: string, base: NormValue, child: NormValue): NormValue {
   if (ADDITIVE_SEQUENCE_KEYS.has(key)) {
-    if (base.kind === 'seq' && child.kind === 'seq') {
-      return { kind: 'seq', items: [...base.items, ...child.items], origin: child.origin };
-    }
-    if (base.kind === 'seq' && child.kind !== 'seq' && child.kind !== 'other') {
-      return {
-        kind: 'seq',
-        items: [...base.items, { origin: child.origin, value: child }],
-        origin: child.origin,
-      };
-    }
-    if (child.kind === 'seq' && base.kind !== 'seq' && base.kind !== 'other') {
-      return {
-        kind: 'seq',
-        items: [{ origin: base.origin, value: base }, ...child.items],
-        origin: child.origin,
-      };
-    }
-    if (base.kind === 'seq') return base;
-    if (child.kind === 'seq') return child;
-    return child;
+    // Normalize every shape (scalar string, object form, sequence) into
+    // additive items so scalar+scalar / object+object / seq+scalar / scalar+seq
+    // all keep base entries followed by child entries (env_file, volumes, ...).
+    return {
+      kind: 'seq',
+      items: [...additiveItems(base), ...additiveItems(child)],
+      origin: child.origin,
+    };
   }
   if (base.kind === 'map' && child.kind === 'map') {
     return mergeNormMaps(base, child);
@@ -1197,6 +1202,10 @@ class ComposeSession {
     }
     const result = loader.read(spec.origin.source.relativePath, spec.path);
     if (!result.ok) {
+      // Compose `required: false` treats a missing optional env_file as absent
+      // without failing; skip it silently. Unsafe/out-of-root/invalid
+      // references still produce limitations regardless of `required`.
+      if (!spec.required && result.reason === 'missing') return;
       this.failReference(result, spec.origin.source);
       return;
     }

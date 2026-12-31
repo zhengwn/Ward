@@ -263,9 +263,9 @@ describe('compose env_file resolution', () => {
     expect(dynamic).toContainEqual(
       expect.stringMatching(/^In \.env file secrets\.env: Unsupported \.env syntax at line 4:/),
     );
-    expect(dynamic).toContain(
-      'Compose reference "optional-missing.env" in docker-compose.yml was skipped: file not found (or broken symbolic link).',
-    );
+    // required: false missing env_file is skipped silently (Compose optional semantics).
+    expect(dynamic.join('\n')).not.toContain('optional-missing.env');
+    expect(result.data).toMatchObject({ truncated: false });
     for (const evidence of secrets.flatMap((finding) => finding.evidence)) {
       expect(evidence.kind).toBe('location');
       expect((evidence.snippet ?? '').length).toBeLessThanOrEqual(200);
@@ -522,6 +522,187 @@ describe('compose extends resolution', () => {
           finding.data['check'] === 'missing-healthcheck' && finding.data['value'] === 'disabled',
       ),
     ).toBe(true);
+    expect(dynamicLimitations(result)).toEqual([]);
+  });
+
+  it('merges env_file across extends for scalar+scalar, object+object, seq+scalar, scalar+seq and seq+seq forms', async () => {
+    const root = makeTempDir();
+    const baseSecret = 'BaseEnvSecret12345';
+    const childSecret = 'ChildEnvSecret12345';
+    writeFile(root, 'base.env', 'DB_PASSWORD=' + baseSecret + '\n');
+    writeFile(root, 'child.env', 'API_TOKEN=' + childSecret + '\n');
+    writeFile(
+      root,
+      'base.yml',
+      fixture([
+        'services:',
+        '  baseScalar:',
+        '    image: nginx:1.27',
+        '    env_file: base.env',
+        '    healthcheck:',
+        '      test: ["CMD", "true"]',
+        '  baseSeq:',
+        '    image: nginx:1.27',
+        '    env_file:',
+        '      - base.env',
+        '    healthcheck:',
+        '      test: ["CMD", "true"]',
+        '  baseObject:',
+        '    image: nginx:1.27',
+        '    env_file:',
+        '      path: base.env',
+        '      required: true',
+        '    healthcheck:',
+        '      test: ["CMD", "true"]',
+      ]),
+    );
+    const children: Array<{ name: string; extendsName: string; envFileLines: string[] }> = [
+      {
+        name: 'scalarScalar',
+        extendsName: 'baseScalar',
+        envFileLines: ['    env_file: child.env'],
+      },
+      {
+        name: 'objectObject',
+        extendsName: 'baseObject',
+        envFileLines: ['    env_file:', '      path: child.env', '      required: true'],
+      },
+      {
+        name: 'seqScalar',
+        extendsName: 'baseSeq',
+        envFileLines: ['    env_file: child.env'],
+      },
+      {
+        name: 'scalarSeq',
+        extendsName: 'baseScalar',
+        envFileLines: ['    env_file:', '      - child.env'],
+      },
+      {
+        name: 'seqSeq',
+        extendsName: 'baseSeq',
+        envFileLines: ['    env_file:', '      - child.env'],
+      },
+    ];
+    const lines: string[] = ['services:'];
+    for (const child of children) {
+      lines.push(
+        '  ' + child.name + ':',
+        '    extends:',
+        '      file: base.yml',
+        '      service: ' + child.extendsName,
+        '    image: nginx:1.27',
+        ...child.envFileLines,
+      );
+    }
+    writeFile(root, 'docker-compose.yml', fixture(lines));
+    const result = await runAudit(path.join(root, 'docker-compose.yml'));
+    expect(validateToolRunResult(result)).toEqual(result);
+    expectNoRawSecrets(serializeAll(result), [baseSecret, childSecret]);
+    expect(observations(result)).toHaveLength(children.length * 2);
+    for (const child of children) {
+      const secrets = observations(result)
+        .filter(
+          (finding) =>
+            finding.data['service'] === child.name && finding.data['check'] === 'plaintext-secret',
+        )
+        .map((finding) => ({
+          keyName: finding.data['keyName'],
+          file: finding.data['file'],
+          maskedValue: finding.data['maskedValue'],
+          source: finding.evidence[0]?.source,
+        }));
+      expect(secrets, child.name).toEqual([
+        {
+          keyName: 'DB_PASSWORD',
+          file: 'base.env',
+          maskedValue: maskSecret(baseSecret),
+          source: 'base.env',
+        },
+        {
+          keyName: 'API_TOKEN',
+          file: 'child.env',
+          maskedValue: maskSecret(childSecret),
+          source: 'child.env',
+        },
+      ]);
+    }
+    expect(dynamicLimitations(result)).toEqual([]);
+  });
+
+  it('masks multi-line YAML scalar environment secrets in inline and extended base services', async () => {
+    const root = makeTempDir();
+    const inlinePart1 = 'InlineMultiPart1';
+    const inlinePart2 = 'InlineMultiPart2';
+    const inlineFull = inlinePart1 + ' ' + inlinePart2;
+    const basePart1 = 'BaseMultiPart1';
+    const basePart2 = 'BaseMultiPart2';
+    const baseFull = basePart1 + ' ' + basePart2;
+    writeFile(
+      root,
+      'base.yml',
+      fixture([
+        'services:',
+        '  base:',
+        '    image: nginx:1.27',
+        '    user: "1000:1000"',
+        '    environment:',
+        '      DB_PASSWORD: ' + basePart1,
+        '        ' + basePart2,
+        '    healthcheck:',
+        '      test: ["CMD", "true"]',
+      ]),
+    );
+    writeFile(
+      root,
+      'docker-compose.yml',
+      fixture([
+        'services:',
+        '  inline:',
+        '    image: nginx:1.27',
+        '    user: "1000:1000"',
+        '    environment:',
+        '      DB_PASSWORD: ' + inlinePart1,
+        '        ' + inlinePart2,
+        '    healthcheck:',
+        '      test: ["CMD", "true"]',
+        '  inherited:',
+        '    extends:',
+        '      file: base.yml',
+        '      service: base',
+        '    image: nginx:1.27',
+      ]),
+    );
+    const result = await runAudit(path.join(root, 'docker-compose.yml'));
+    expect(validateToolRunResult(result)).toEqual(result);
+    const serialized = serializeAll(result);
+    for (const raw of [inlinePart1, inlinePart2, inlineFull, basePart1, basePart2, baseFull]) {
+      expect(serialized.includes(raw), 'raw multiline scalar leaked: ' + raw).toBe(false);
+    }
+    const secrets = observations(result)
+      .filter((finding) => finding.data['check'] === 'plaintext-secret')
+      .map((finding) => ({
+        service: finding.data['service'],
+        file: finding.data['file'],
+        keyName: finding.data['keyName'],
+        maskedValue: finding.data['maskedValue'],
+        snippet: finding.evidence[0]?.snippet,
+      }));
+    expect(secrets).toEqual([
+      {
+        service: 'inline',
+        file: 'docker-compose.yml',
+        keyName: 'DB_PASSWORD',
+        maskedValue: maskSecret(inlineFull),
+        snippet: 'DB_PASSWORD: ' + maskSecret(inlineFull),
+      },
+      {
+        service: 'inherited',
+        file: 'base.yml',
+        keyName: 'DB_PASSWORD',
+        maskedValue: maskSecret(baseFull),
+        snippet: 'DB_PASSWORD: ' + maskSecret(baseFull),
+      },
+    ]);
     expect(dynamicLimitations(result)).toEqual([]);
   });
 
@@ -1190,6 +1371,49 @@ describe('Kubernetes kind: List and JSON manifests', () => {
     expect(validateToolRunResult(rulesResult)).toEqual(rulesResult);
     expect(conclusions(rulesResult).length).toBeGreaterThan(0);
     expectNoRawSecrets(serializeAll(rulesResult), [rawSecret]);
+  });
+
+  it('masks multi-line Kubernetes env scalar values in snippets and never leaks raw parts', async () => {
+    const root = makeTempDir();
+    const part1 = 'K8sMultiPart1';
+    const part2 = 'K8sMultiPart2';
+    const full = part1 + ' ' + part2;
+    writeFile(
+      root,
+      'multiline.yaml',
+      fixture([
+        'apiVersion: v1',
+        'kind: Pod',
+        'metadata:',
+        '  name: multiline-secret',
+        'spec:',
+        '  containers:',
+        '    - name: app',
+        '      securityContext:',
+        '        runAsNonRoot: true',
+        '      env:',
+        '        - value: ' + part1,
+        '            ' + part2,
+        '          name: DB_PASSWORD',
+      ]),
+    );
+    const result = await runAudit(path.join(root, 'multiline.yaml'));
+    expect(validateToolRunResult(result)).toEqual(result);
+    const serialized = serializeAll(result);
+    for (const raw of [part1, part2, full]) {
+      expect(serialized.includes(raw), 'raw multiline k8s secret leaked: ' + raw).toBe(false);
+    }
+    const secret = observations(result).find(
+      (finding) => finding.data['check'] === 'secret-plaintext',
+    );
+    expect(secret?.data).toMatchObject({
+      file: 'multiline.yaml',
+      keyName: 'DB_PASSWORD',
+      maskedValue: maskSecret(full),
+    });
+    expect(secret?.evidence[0]?.snippet).toBe('- value: ' + maskSecret(full));
+    expect(secret?.evidence[0]?.snippet).not.toContain(part1);
+    expect(secret?.evidence[0]?.snippet).not.toContain(part2);
   });
 
   it('strictly validates JSON manifests, rejects YAML-only syntax and skips non-Kubernetes JSON candidates', async () => {

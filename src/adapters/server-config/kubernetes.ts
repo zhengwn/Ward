@@ -320,13 +320,24 @@ function safeSecretSnippet(
   const range = scalarRange(node);
   if (range !== null) {
     const bounds = lineBounds(content, line);
-    if (bounds !== null && range[0] >= bounds.start && range[1] <= bounds.end) {
-      return (
-        content.slice(bounds.start, range[0]) + maskedValue + content.slice(range[1], bounds.end)
-      );
+    if (bounds !== null && range[0] >= bounds.start && range[0] <= bounds.end) {
+      const suffix = range[1] <= bounds.end ? content.slice(range[1], bounds.end) : '';
+      return content.slice(bounds.start, range[0]) + maskedValue + suffix;
     }
   }
+  // Never fall back to raw line text when the line may contain any fragment
+  // of the secret (multi-line or unaligned scalar values).
+  if (lineContainsSecretMaterial(lineText, rawValue)) return maskedValue;
   return lineText;
+}
+
+function lineContainsSecretMaterial(lineText: string, rawValue: string): boolean {
+  if (rawValue.length === 0) return false;
+  if (lineText.includes(rawValue)) return true;
+  for (const token of rawValue.split(/\s+/)) {
+    if (token.length > 0 && lineText.includes(token)) return true;
+  }
+  return false;
 }
 
 function booleanEntryValue(entry: MapEntry | undefined): boolean | undefined {

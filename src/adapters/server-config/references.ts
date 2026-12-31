@@ -166,6 +166,19 @@ export function createComposeReferenceLoader(rootAbs: string): ServerConfigRefer
         return failure('byte_cap', label, true);
       }
 
+      // Re-check the canonical path immediately before open to catch parent
+      // directory symlink swaps; Node.js does not expose openat/dirfd-relative
+      // open, so this plus O_NOFOLLOW and dev/ino confirmation below narrows
+      // (but cannot fully eliminate) the remaining TOCTOU window.
+      try {
+        const rechecked = realpathSync(realPath);
+        if (rechecked !== realPath || !isInsideRoot(rootReal, rechecked)) {
+          return failure('outside_root', label);
+        }
+      } catch {
+        return failure('unreadable', label);
+      }
+
       let fd: number;
       try {
         fd = openSync(realPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
@@ -177,8 +190,14 @@ export function createComposeReferenceLoader(rootAbs: string): ServerConfigRefer
       try {
         const opened = fstatSync(fd);
         if (!opened.isFile()) return failure('not_file', label);
+        if (opened.dev !== stats.dev || opened.ino !== stats.ino) {
+          return failure('unreadable', label);
+        }
         if (opened.size > MAX_COMPOSE_REFERENCED_FILE_BYTES) {
           return failure('too_large', label, true);
+        }
+        if (bytesRead + opened.size > MAX_COMPOSE_REFERENCED_TOTAL_BYTES) {
+          return failure('byte_cap', label, true);
         }
         buffer = Buffer.alloc(opened.size);
         while (bytesActuallyRead < opened.size) {
