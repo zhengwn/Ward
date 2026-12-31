@@ -1042,6 +1042,9 @@ describe('shared redaction and helper functions', () => {
   });
 });
 
+const NGINX_ADD_HEADER_LIMITATION =
+  'nginx add_header inheritance rules and context overrides are not resolved; headers are matched statically per server block.';
+
 const CLEAN_NGINX =
   'server {\n' +
   '  listen 443 ssl;\n' +
@@ -1400,10 +1403,10 @@ describe('single-file targets', () => {
       sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
     const dynamic = result.limitations.slice(serverConfigAuditTool.limitations.length);
-    expect(dynamic).toHaveLength(1);
-    expect(dynamic[0]).toBe(
+    expect(dynamic).toEqual([
       'File read was truncated at the effective cap; only the read portion was analyzed (effective cap: 1024 bytes = min(maxFileSizeBytes, maxTotalBytes)).',
-    );
+      NGINX_ADD_HEADER_LIMITATION,
+    ]);
     expect(result.summary).toContain('truncated');
 
     const minLimit = await runAudit(filePath, {
@@ -1438,7 +1441,10 @@ describe('single-file targets', () => {
       expect(data['rulesEvaluated'], sample.format).toBe(0);
       expect(data['rulesMatched'], sample.format).toBe(0);
       expect(result.findings, sample.format).toEqual([]);
-      expect(result.limitations, sample.format).toEqual(serverConfigAuditTool.limitations);
+      expect(result.limitations, sample.format).toEqual([
+        ...serverConfigAuditTool.limitations,
+        ...(sample.format === 'nginx' ? [NGINX_ADD_HEADER_LIMITATION] : []),
+      ]);
       expect(result.meta.tool, sample.format).toBe('server_config_audit');
       expect(result.meta.adapter, sample.format).toBe('server-config');
       expect(result.meta.timestamp, sample.format).toBe(FIXED_NOW);
@@ -1498,6 +1504,7 @@ describe('single-file targets', () => {
       serverConfigAuditTool.limitations,
     );
     expect(first.limitations.slice(serverConfigAuditTool.limitations.length)).toEqual([
+      NGINX_ADD_HEADER_LIMITATION,
       'Skipped 1 file(s) not recognized as a supported server-config format.',
     ]);
     expect(first.summary).toContain('Scanned 7 server-config file(s)');
