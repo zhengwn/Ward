@@ -24,7 +24,7 @@ export function globalUsage(): string {
     'Commands:',
     '  targets   List registered target kinds with their adapter and tools',
     '  tools     List registered tools, optionally filtered by target kind or adapter id',
-    '  run       Run a registered tool against a target file',
+    '  run       Run a registered tool against a target (file, directory, or URL depending on kind)',
     '',
     'Global options:',
     '  -h, --help     Show this help',
@@ -59,15 +59,15 @@ export function commandUsage(command: CliCommand): string {
       ].join('\n');
     case 'run':
       return [
-        'Usage: ward run <tool> --target <path> [--kind <kind>] [--args <json>] [--json]',
+        'Usage: ward run <tool> --target <target> [--kind <kind>] [--args <json>] [--json]',
         '',
-        'Run a registered tool against a target file.',
+        'Run a registered tool against a target (file, directory, or URL depending on kind).',
         '',
         'Arguments:',
         '  <tool>  Registered tool name, e.g. generic_strings_extract',
         '',
         'Options:',
-        '  --target <path>  Target file path (required)',
+        '  --target <target>  Target path or URL depending on kind (required)',
         '  --kind <kind>    Target kind id, e.g. generic-file (auto-detected when omitted)',
         '  --args <json>    Tool arguments as a JSON object (default: {})',
         '  --json           Output the canonical ToolRunResult JSON',
@@ -204,9 +204,13 @@ export function renderRunResult(result: ToolRunResult): string {
   const { target } = meta;
   const lines: string[] = [];
   lines.push(`Tool: ${meta.tool}  (adapter: ${meta.adapter}, target kind: ${target.kind})`);
-  const size = target.sizeBytes !== undefined ? String(target.sizeBytes) : 'unknown';
-  const sha256 = target.sha256 !== undefined ? target.sha256 : 'unknown';
-  lines.push(`Target: ${target.path} (${size} bytes, sha256: ${sha256})`);
+  if (target.sizeBytes !== undefined && target.sha256 !== undefined) {
+    lines.push(
+      `Target: ${target.path} (${String(target.sizeBytes)} bytes, sha256: ${target.sha256})`,
+    );
+  } else {
+    lines.push(`Target: ${target.path} (kind: ${target.kind})`);
+  }
   lines.push(`Run at: ${meta.timestamp} in ${meta.durationMs} ms (ward ${meta.wardVersion})`);
   if (result.summary !== undefined) lines.push(`Summary: ${result.summary}`);
 
@@ -240,6 +244,23 @@ export function renderRunResult(result: ToolRunResult): string {
       }
       if (finding.references !== undefined && finding.references.length > 0) {
         lines.push(`       references: ${finding.references.join(', ')}`);
+      }
+      if (finding.severity !== undefined) {
+        lines.push(`       severity: ${finding.severity}`);
+      }
+      if (finding.rule !== undefined) {
+        lines.push(
+          `       rule: ${finding.rule.id} (pack ${finding.rule.pack} v${finding.rule.version})`,
+        );
+      }
+      if (finding.remediation !== undefined) {
+        lines.push(`       remediation: ${finding.remediation.summary}`);
+        for (const step of finding.remediation.steps ?? []) {
+          lines.push(`       step: ${step}`);
+        }
+        for (const link of finding.remediation.links ?? []) {
+          lines.push(`       link: ${link}`);
+        }
       }
       lines.push(`       data: ${canonicalJson(finding.data)}`);
     });

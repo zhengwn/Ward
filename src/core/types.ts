@@ -9,6 +9,9 @@ export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue
 export type JsonObject = { [key: string]: JsonValue };
 export type JsonSchema = JsonObject;
 
+/** Locator source type of a target kind. */
+export type TargetKindSource = 'file' | 'directory' | 'url';
+
 /** A domain of artifacts an adapter can analyze, e.g. "generic-file" or "go-binary". */
 export interface TargetKind {
   /** Stable identifier, [a-z0-9-]+. */
@@ -16,11 +19,13 @@ export interface TargetKind {
   /** Human readable name. */
   label: string;
   description: string;
+  /** Locator source type; omitted means 'file' (keeps Phase 1 catalog output stable). */
+  source?: TargetKindSource;
 }
 
 /** Reference to the artifact under analysis. */
 export interface TargetRef {
-  /** Absolute, resolved path of the target file. */
+  /** Target locator: absolute resolved path for file/directory targets, or URL for url targets. */
   path: string;
   /** Target kind id, e.g. "generic-file". */
   kind: string;
@@ -32,7 +37,7 @@ export interface TargetRef {
   sha256?: string;
 }
 
-export type EvidenceKind = 'file' | 'string' | 'address' | 'json' | 'location';
+export type EvidenceKind = 'file' | 'string' | 'address' | 'json' | 'location' | 'http' | 'tls';
 
 export interface EvidenceLocation {
   /** 1-based line number. */
@@ -64,11 +69,35 @@ export interface Evidence {
 
 /**
  * Distinguishes a verifiable fact observed by a tool ("observation") from a
- * vulnerability or risk conclusion derived by an analyst or agent from
- * observations ("conclusion"). Ward tools emit observations; conclusions must
- * cite their observation references and state a confidence.
+ * vulnerability or risk conclusion ("conclusion"). Collection tools emit
+ * observation facts; optional rule-scan tools may emit rule-backed conclusion
+ * findings carrying `rule` metadata. Analyst/agent conclusions omit `rule`.
+ * Every conclusion must cite its observation references and state a confidence.
  */
 export type FindingType = 'observation' | 'conclusion';
+
+/** Severity of a finding, from informational to critical. */
+export type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
+
+/** Structured, actionable fix guidance attached to a finding. */
+export interface Remediation {
+  /** Required when remediation is present; non-empty. */
+  summary: string;
+  /** Optional; when present, non-empty array of non-empty strings. */
+  steps?: string[];
+  /** Optional; when present, non-empty array of non-empty strings (reference URLs). */
+  links?: string[];
+}
+
+/** Provenance of a rule-backed conclusion: which rule, pack and version produced it. */
+export interface RuleRef {
+  /** Rule id, e.g. "web.headers.missing-hsts". */
+  id: string;
+  /** Rule pack id, e.g. "website". */
+  pack: string;
+  /** Rule pack version, e.g. "1.0.0". */
+  version: string;
+}
 
 export type VerificationStatus = 'unverified' | 'verified' | 'refuted';
 
@@ -93,7 +122,11 @@ export interface FindingMeta {
 export interface Finding<TData extends JsonValue = JsonValue> {
   /** Stable id, unique within the result. */
   id: string;
-  /** "observation" = verifiable fact produced by a tool; "conclusion" = analyst/agent-derived security claim. */
+  /**
+   * "observation" = verifiable fact produced by a tool; "conclusion" = a
+   * vulnerability/risk claim. Rule-scan tools may emit rule-backed conclusions
+   * carrying `rule` metadata; analyst/agent conclusions omit `rule`.
+   */
   findingType: FindingType;
   /** Finding kind, e.g. "string.match". */
   kind: string;
@@ -117,9 +150,17 @@ export interface Finding<TData extends JsonValue = JsonValue> {
   verification?: Verification;
   /**
    * Ids of the observation finding(s) this finding is derived from. Required
-   * (non-empty) for conclusions; typically observation ids from other results.
+   * (non-empty for conclusions): rule conclusions reference the observation(s)
+   * in the same result; agent conclusions may reference observations from
+   * other results.
    */
   references?: string[];
+  /** Severity classification (optional for observations and agent conclusions). */
+  severity?: Severity;
+  /** Structured fix guidance (required for rule-backed conclusions). */
+  remediation?: Remediation;
+  /** Rule provenance (present only on rule-backed conclusions). */
+  rule?: RuleRef;
   meta: FindingMeta;
 }
 
@@ -147,7 +188,11 @@ export interface ToolRunResult<TData extends JsonValue = JsonValue> {
 export interface FindingDraft<TData extends JsonValue = JsonValue> {
   /** Optional id; the runner generates one when omitted. */
   id?: string;
-  /** Defaults to "observation" in the runner; see Finding.findingType. */
+  /**
+   * Defaults to "observation" in the runner; see Finding.findingType.
+   * Collection tools emit "observation"; optional rule-scan tools may emit
+   * rule-backed "conclusion" findings carrying `rule` metadata.
+   */
   findingType?: FindingType;
   kind: string;
   title: string;
@@ -164,6 +209,12 @@ export interface FindingDraft<TData extends JsonValue = JsonValue> {
   verification?: Verification;
   /** See Finding.references; required (non-empty) when findingType is "conclusion". */
   references?: string[];
+  /** See Finding.severity. */
+  severity?: Severity;
+  /** See Finding.remediation. */
+  remediation?: Remediation;
+  /** See Finding.rule; only valid on rule-backed conclusions. */
+  rule?: RuleRef;
 }
 
 export interface ToolOutput<TData extends JsonValue = JsonValue> {
@@ -203,16 +254,16 @@ export interface ExternalTool {
 }
 
 export interface TargetInput {
-  /** Absolute, resolved path of the target. */
+  /** Target locator: absolute resolved path for file/directory targets, or URL for url targets. */
   path: string;
   /** Selected target kind id. */
   kind: string;
-  /** Original user-supplied target string. */
+  /** Original user-supplied target string (may be a URL for url targets). */
   raw: string;
 }
 
 export interface ToolContext {
-  /** Resolved target reference (path, kind, adapter, sizeBytes, sha256). */
+  /** Resolved target reference (locator path/URL, kind, adapter; sizeBytes/sha256 for file targets). */
   target: TargetRef;
   /** Validated tool arguments (schema defaults applied). */
   args: JsonObject;
@@ -242,7 +293,8 @@ export interface TargetAdapter {
   /**
    * Optional heuristic used to pick an adapter when the caller does not pass a
    * target kind. Returns a confidence score: 0 = cannot handle, 1 = certain.
-   * Adapters that accept any regular file return a low score (> 0).
+   * Adapters that accept any regular file return a low score (> 0). For
+   * URL-like raw targets, `path` and `raw` are the raw target string.
    */
   detect?(input: { path: string; raw: string }): number | Promise<number>;
   /** Validate that a target is acceptable for this adapter; errors must be actionable. */
@@ -307,7 +359,7 @@ export interface AdapterRegistry {
 
 /** Request accepted by the shared runner (used by CLI and MCP). */
 export interface RunRequest {
-  /** Target path as supplied by the caller (relative or absolute). */
+  /** Target locator as supplied by the caller (path relative/absolute, or URL depending on kind). */
   target: string;
   /** Registered tool name, e.g. "generic_strings_extract". */
   tool: string;

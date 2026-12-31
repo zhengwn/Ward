@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/zhengwn/Ward/main/schema/ward-result.schema.json",
   "title": "Ward ToolRunResult",
-  "description": "Result produced by a Ward analysis tool (CLI --json, MCP tools/call, or the library). Every finding is independently verifiable: evidence + limitations + meta, with optional security semantics (findingType, confidence, cwe, tags, verification, references). This schema enforces the structural rules only; validateToolRunResult additionally enforces semantic rules JSON Schema cannot express: finding ids must be unique within findings, meta.target.adapter must equal meta.adapter, and every finding.meta must equal the result meta for target, tool, adapter and timestamp.",
+  "description": "Result produced by a Ward analysis tool (CLI --json, MCP tools/call, or the library). Every finding is independently verifiable: evidence + limitations + meta, with optional security semantics (findingType, confidence, cwe, tags, verification, references, severity, remediation, rule). Evidence kinds are file, string, address, json, location, http and tls. Rule-backed conclusions (findings carrying rule metadata) are conclusions that must also carry cwe, severity, remediation and verification; collection tools emit observations only. This schema enforces the structural rules only; validateToolRunResult additionally enforces semantic rules JSON Schema cannot express: finding ids must be unique within findings, meta.target.adapter must equal meta.adapter, and every finding.meta must equal the result meta for target, tool, adapter and timestamp.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "meta", "findings", "limitations"],
@@ -75,7 +75,7 @@
       "required": ["kind", "source"],
       "properties": {
         "kind": {
-          "enum": ["file", "string", "address", "json", "location"]
+          "enum": ["file", "string", "address", "json", "location", "http", "tls"]
         },
         "source": {
           "$ref": "#/$defs/nonEmptyString"
@@ -179,6 +179,49 @@
         }
       }
     },
+    "severity": {
+      "enum": ["info", "low", "medium", "high", "critical"]
+    },
+    "remediation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary"],
+      "properties": {
+        "summary": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        },
+        "links": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/nonEmptyString"
+          }
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "pack", "version"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "pack": {
+          "$ref": "#/$defs/nonEmptyString"
+        },
+        "version": {
+          "$ref": "#/$defs/nonEmptyString"
+        }
+      }
+    },
     "finding": {
       "type": "object",
       "additionalProperties": false,
@@ -241,6 +284,15 @@
             "$ref": "#/$defs/nonEmptyString"
           }
         },
+        "severity": {
+          "$ref": "#/$defs/severity"
+        },
+        "remediation": {
+          "$ref": "#/$defs/remediation"
+        },
+        "rule": {
+          "$ref": "#/$defs/rule"
+        },
         "meta": {
           "$ref": "#/$defs/findingMeta"
         }
@@ -269,6 +321,60 @@
                 "items": {
                   "$ref": "#/$defs/nonEmptyString"
                 }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "rule": {}
+            },
+            "required": ["rule"]
+          },
+          "then": {
+            "required": [
+              "findingType",
+              "confidence",
+              "references",
+              "severity",
+              "cwe",
+              "remediation",
+              "verification"
+            ],
+            "properties": {
+              "findingType": {
+                "const": "conclusion"
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "references": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/nonEmptyString"
+                }
+              },
+              "severity": {
+                "$ref": "#/$defs/severity"
+              },
+              "cwe": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^CWE-[1-9][0-9]*$"
+                }
+              },
+              "remediation": {
+                "$ref": "#/$defs/remediation"
+              },
+              "verification": {
+                "$ref": "#/$defs/verification"
               }
             }
           }

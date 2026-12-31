@@ -1,6 +1,6 @@
 # Ward Evidence Contract
 
-**Status:** normative for Ward 0.1.0. **Contract version:** `schemaVersion: 1` (unreleased Phase 1 contract). **Structural contract:** [schema/ward-result.schema.json](../schema/ward-result.schema.json) (JSON Schema 2020-12). **Implementation:** `src/core/types.ts`, `src/core/evidence.ts`.
+**Status:** normative for Ward 0.1.0. **Contract version:** `schemaVersion: 1` (unreleased contract; Phase 2 adds optional `severity`, `remediation` and `rule` finding fields plus `http`/`tls` evidence kinds additively, so all Phase 1 results remain valid). **Structural contract:** [schema/ward-result.schema.json](../schema/ward-result.schema.json) (JSON Schema 2020-12). **Implementation:** `src/core/types.ts`, `src/core/evidence.ts`.
 
 This document is the normative prose for the `ToolRunResult` model shared by the CLI (`--json`), the MCP server (`content[0].text` / `structuredContent`) and the library. The keywords **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT** and **MAY** are to be interpreted as requirements on producers (Ward tools, the runner, analysts/agents packaging conclusions) and consumers (validators, third-party tools).
 
@@ -46,11 +46,11 @@ TargetRef { path, kind, adapter, sizeBytes?, sha256? }
 | `meta.timestamp`   | yes                    | string      | ISO-8601 UTC timestamp matching `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$` and parseable by `Date.parse`; e.g. `2026-12-31T01:25:00.000Z`. |
 | `meta.wardVersion` | yes (result meta only) | string      | Ward package version, e.g. `0.1.0`.                                                                                                                                        |
 | `meta.durationMs`  | yes (result meta only) | number      | Non-negative finite wall-clock duration in milliseconds.                                                                                                                   |
-| `target.path`      | yes                    | string      | Absolute resolved target path (non-empty).                                                                                                                                 |
+| `target.path`      | yes                    | string      | Target locator (non-empty): absolute resolved path for file/directory targets, or the URL for URL targets.                                                                 |
 | `target.kind`      | yes                    | string      | Target kind id handled by the adapter, e.g. `generic-file` (non-empty).                                                                                                    |
 | `target.adapter`   | yes                    | string      | Owning adapter id (non-empty); MUST equal `meta.adapter` (validated semantic rule, §8).                                                                                    |
-| `target.sizeBytes` | no                     | integer     | Non-negative integer byte size.                                                                                                                                            |
-| `target.sha256`    | no                     | string      | Lowercase hexadecimal SHA-256 of the whole target: `^[0-9a-f]{64}$`.                                                                                                       |
+| `target.sizeBytes` | no                     | integer     | Non-negative integer byte size (set for file targets; omitted for directory and URL targets).                                                                              |
+| `target.sha256`    | no                     | string      | Lowercase hexadecimal SHA-256 of the whole target: `^[0-9a-f]{64}$` (set for file targets; omitted for directory and URL targets).                                         |
 
 `FindingMeta` is the same as `ResultMeta` without `wardVersion` and `durationMs`. Every finding's `meta` MUST equal the result `meta` for `target` (deep JSON equality), `tool`, `adapter` and `timestamp`, so it is identical across findings of one result; the runner stamps it from the result context. Both meta-consistency MUSTs are validated semantic rules (§8).
 
@@ -61,32 +61,70 @@ Finding {
   id, findingType, kind, title, summary?,
   data, evidence[], limitations[],
   confidence?, cwe?, tags?, verification?, references?,
+  severity?, remediation?, rule?,
   meta: FindingMeta
 }
 ```
 
-| Field          | Required    | Type          | Rules                                                                                                                                                                                                     |
-| -------------- | ----------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`           | yes         | string        | Non-empty, **unique within the result** (semantic rule; see §8). The runner generates `<tool>:<index+1>` when an adapter omits it.                                                                        |
-| `findingType`  | yes         | enum          | `"observation"` (verifiable fact produced by a tool) or `"conclusion"` (analyst/agent-derived vulnerability or risk claim). Tool output defaults to `"observation"`.                                      |
-| `kind`         | yes         | string        | Finding kind (non-empty), e.g. `string.match` (observations) or `credential.hardcoded` (conclusions).                                                                                                     |
-| `title`        | yes         | string        | Short human-readable title (non-empty).                                                                                                                                                                   |
-| `summary`      | no          | string        | Longer explanation.                                                                                                                                                                                       |
-| `data`         | yes         | any JSON      | Tool- or analyst-specific payload. MUST be present (may be `null`, scalar, array or object).                                                                                                              |
-| `evidence`     | yes         | `Evidence[]`  | MUST contain at least one `Evidence` entry (§6).                                                                                                                                                          |
-| `limitations`  | yes         | string[]      | MUST contain at least one non-empty string: what this finding did NOT inspect or verify.                                                                                                                  |
-| `confidence`   | conditional | number        | Number between `0` and `1`. **Required** when `findingType` is `"conclusion"`. MAY be present on observations. When omitted on an observation, the claim is a deterministic raw observation (treat as 1). |
-| `cwe`          | no          | string[]      | Non-empty array of **unique** CWE identifiers matching `^CWE-[1-9][0-9]*$`, e.g. `["CWE-798"]`.                                                                                                           |
-| `tags`         | no          | string[]      | Non-empty array of non-empty strings (free-form triage labels, e.g. `["credential","api-key"]`).                                                                                                          |
-| `verification` | no          | object        | `{ status, method?, notes? }`; `status` ∈ `"unverified" \| "verified" \| "refuted"` (§4).                                                                                                                 |
-| `references`   | conditional | string[]      | Non-empty array of non-empty strings: ids of the observation finding(s) this finding is derived from. **Required** when `findingType` is `"conclusion"`; optional for observations.                       |
-| `meta`         | yes         | `FindingMeta` | See §2.                                                                                                                                                                                                   |
+| Field          | Required    | Type          | Rules                                                                                                                                                                                                                                                                                                               |
+| -------------- | ----------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`           | yes         | string        | Non-empty, **unique within the result** (semantic rule; see §8). The runner generates `<tool>:<index+1>` when an adapter omits it.                                                                                                                                                                                  |
+| `findingType`  | yes         | enum          | `"observation"` (verifiable fact produced by a tool) or `"conclusion"` (vulnerability or risk claim). Collection tools emit `"observation"` only; optional rule-scan tools may emit rule-backed `"conclusion"` findings carrying `rule`. Tool output defaults to `"observation"`.                                   |
+| `kind`         | yes         | string        | Finding kind (non-empty), e.g. `string.match` (observations) or `credential.hardcoded` (conclusions).                                                                                                                                                                                                               |
+| `title`        | yes         | string        | Short human-readable title (non-empty).                                                                                                                                                                                                                                                                             |
+| `summary`      | no          | string        | Longer explanation.                                                                                                                                                                                                                                                                                                 |
+| `data`         | yes         | any JSON      | Tool- or analyst-specific payload. MUST be present (may be `null`, scalar, array or object).                                                                                                                                                                                                                        |
+| `evidence`     | yes         | `Evidence[]`  | MUST contain at least one `Evidence` entry (§6).                                                                                                                                                                                                                                                                    |
+| `limitations`  | yes         | string[]      | MUST contain at least one non-empty string: what this finding did NOT inspect or verify.                                                                                                                                                                                                                            |
+| `confidence`   | conditional | number        | Number between `0` and `1`. **Required** when `findingType` is `"conclusion"`. MAY be present on observations. When omitted on an observation, the claim is a deterministic raw observation (treat as 1).                                                                                                           |
+| `cwe`          | no          | string[]      | Non-empty array of **unique** CWE identifiers matching `^CWE-[1-9][0-9]*$`, e.g. `["CWE-798"]`.                                                                                                                                                                                                                     |
+| `tags`         | no          | string[]      | Non-empty array of non-empty strings (free-form triage labels, e.g. `["credential","api-key"]`).                                                                                                                                                                                                                    |
+| `verification` | no          | object        | `{ status, method?, notes? }`; `status` ∈ `"unverified" \| "verified" \| "refuted"` (§4).                                                                                                                                                                                                                           |
+| `references`   | conditional | string[]      | Non-empty array of non-empty strings: ids of the observation finding(s) this finding is derived from. **Required** when `findingType` is `"conclusion"`; optional for observations. Rule conclusions reference observation ids in the same result; agent conclusions may reference observations from other results. |
+| `severity`     | no          | enum          | `"info" \| "low" \| "medium" \| "high" \| "critical"`. **Required** on rule-backed conclusions; optional on observations and agent conclusions.                                                                                                                                                                     |
+| `remediation`  | conditional | `Remediation` | `{ summary, steps?, links? }` (§3.1). **Required** on rule-backed conclusions; optional elsewhere.                                                                                                                                                                                                                  |
+| `rule`         | no          | `RuleRef`     | `{ id, pack, version }` — rule provenance (§3.2). Present **only** on rule-backed conclusions produced by rule-scan tools; agent/analyst conclusions MUST omit it.                                                                                                                                                  |
+| `meta`         | yes         | `FindingMeta` | See §2.                                                                                                                                                                                                                                                                                                             |
 
 ### Observation vs conclusion semantics
 
-- **Observation** (`findingType: "observation"`): a verifiable fact observed by a tool — e.g. "printable ASCII string at byte offset 0x120". Its truth is checkable directly from the cited evidence. Observations MUST NOT be phrased as vulnerability claims. Tools emit observations only.
-- **Conclusion** (`findingType: "conclusion"`): a vulnerability or risk claim derived by an analyst or agent from one or more observations. It **MUST** carry `confidence` (0..1) and a non-empty `references` array pointing at the observation finding ids it relies on, and it MUST still carry at least one `evidence` entry (typically copied or summarized from the referenced observation). A conclusion without references or confidence is invalid.
+- **Observation** (`findingType: "observation"`): a verifiable fact observed by a tool — e.g. "printable ASCII string at byte offset 0x120" or "GET response returned status 200 with these headers". Its truth is checkable directly from the cited evidence. Observations MUST NOT be phrased as vulnerability claims. **Raw collection tools emit observations only.**
+- **Conclusion** (`findingType: "conclusion"`): a vulnerability or risk claim derived from one or more observations. It **MUST** carry `confidence` (0..1) and a non-empty `references` array pointing at the observation finding ids it relies on, and it MUST still carry at least one `evidence` entry (typically copied or summarized from the referenced observation). A conclusion without references or confidence is invalid.
+- **Rule-backed conclusions:** optional rule-scan tools may emit `conclusion` findings produced by the rule layer (`src/rules/`). They carry `rule: { id, pack, version }` and MUST additionally carry `cwe` (non-empty), `severity`, `remediation` and `verification`. Their `references` MUST point at observation finding ids in the **same result**, and their `evidence` is copied from (or summarizes) those observations. Rule conclusions come from deterministic rule evaluation over normalized facts; the adapter still emits the backing observations in the same result.
+- **Agent conclusions:** analyst/agent conclusions omit `rule`. They may optionally carry `severity` and `remediation`, and their `references` may point at observations from other results (as in the Phase 1 contract). Agents MUST NOT fabricate `rule` metadata.
 - Observations and conclusions MUST NOT be mixed in one finding: a finding is either a fact or a claim. An observation is never inflated into a conclusion without stated confidence and references.
+
+### 3.1 `Remediation`
+
+```text
+Remediation { summary, steps?, links? }
+```
+
+| Field     | Required | Type     | Rules                                                                                      |
+| --------- | -------- | -------- | ------------------------------------------------------------------------------------------ |
+| `summary` | yes      | string   | Non-empty (contains a non-whitespace character): what to change and why.                   |
+| `steps`   | no       | string[] | When present, non-empty array of non-empty strings: concrete actions or config directives. |
+| `links`   | no       | string[] | When present, non-empty array of non-empty strings (reference URLs, e.g. MDN/OWASP/RFC).   |
+
+Unknown properties are rejected. `remediation` is required on rule-backed conclusions and optional on observations and agent conclusions.
+
+### 3.2 `RuleRef`
+
+```text
+RuleRef { id, pack, version }
+```
+
+| Field     | Required | Type   | Rules                                               |
+| --------- | -------- | ------ | --------------------------------------------------- |
+| `id`      | yes      | string | Non-empty rule id, e.g. `web.headers.missing-hsts`. |
+| `pack`    | yes      | string | Non-empty rule pack id, e.g. `website`.             |
+| `version` | yes      | string | Non-empty rule pack version, e.g. `1.0.0`.          |
+
+Unknown properties are rejected. When `rule` is present, `findingType` MUST be `"conclusion"` and `cwe`, `severity`, `remediation` and `verification` MUST be present (in addition to the `confidence` and `references` required for every conclusion). The semantic validator reports these as `rule conclusions require ...`; the JSON Schema mirrors them with a conditional `if/then` rule.
+
+### Severity guide
+
+`severity` is one of `info`, `low`, `medium`, `high`, `critical`. Rule packs set it per rule; agents reporting agent conclusions should choose severity from the impact described in the finding and keep it consistent with `confidence` and `verification`.
 
 ### `confidence` guide
 
@@ -113,31 +151,33 @@ Evidence {
 }
 ```
 
-| Field      | Required | Type    | Rules                                                                                                            |
-| ---------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------- |
-| `kind`     | yes      | enum    | One of `file`, `string`, `address`, `json`, `location` (§6).                                                     |
-| `source`   | yes      | string  | Non-empty target path (or sub-source, e.g. "package.json inside the asar") this evidence points at.              |
-| `offset`   | no       | integer | Inclusive byte offset in the target, `>= 0` (bytes, not characters).                                             |
-| `length`   | no       | integer | Byte length of the referenced bytes, `>= 0`.                                                                     |
-| `address`  | no       | string  | Instruction or virtual address as hex: `^0x[0-9a-fA-F]+$`, e.g. `"0x401000"`.                                    |
-| `location` | no       | object  | `{ line, column }` — **both required**, 1-based integers `>= 1`; for text targets.                               |
-| `snippet`  | no       | string  | Raw excerpt backing the finding (bounded for very long strings; `generic-strings` uses first 200 chars + `...`). |
-| `note`     | no       | string  | Human-readable explanation of what this evidence shows.                                                          |
-| `extra`    | no       | object  | Extra tool-specific JSON-serializable details.                                                                   |
+| Field      | Required | Type    | Rules                                                                                                                                                                                                         |
+| ---------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`     | yes      | enum    | One of `file`, `string`, `address`, `json`, `location`, `http`, `tls` (§6).                                                                                                                                   |
+| `source`   | yes      | string  | Non-empty target path (or sub-source, e.g. "package.json inside the asar"), URL for `http` evidence, or `host:port` for `tls` evidence, that this evidence points at.                                         |
+| `offset`   | no       | integer | Inclusive byte offset in the target, `>= 0` (bytes, not characters). Not applicable to `http`/`tls` evidence (allowed by the shared shape).                                                                   |
+| `length`   | no       | integer | Byte length of the referenced bytes, `>= 0`. Not applicable to `http`/`tls` evidence (allowed by the shared shape).                                                                                           |
+| `address`  | no       | string  | Instruction or virtual address as hex: `^0x[0-9a-fA-F]+$`, e.g. `"0x401000"`.                                                                                                                                 |
+| `location` | no       | object  | `{ line, column }` — **both required**, 1-based integers `>= 1`; for text targets. Not applicable to `http`/`tls` evidence.                                                                                   |
+| `snippet`  | no       | string  | Raw excerpt backing the finding (bounded for very long strings; `generic-strings` uses first 200 chars + `...`). For `http` evidence a bounded raw header/body excerpt; for `tls` evidence a bounded summary. |
+| `note`     | no       | string  | Human-readable explanation of what this evidence shows.                                                                                                                                                       |
+| `extra`    | no       | object  | Extra tool-specific JSON-serializable details. For `http`/`tls` evidence, the structured details of the exchange/handshake.                                                                                   |
 
-Every finding MUST have at least one `Evidence`. Unknown properties inside `Evidence` or `location` are rejected.
+Every finding MUST have at least one `Evidence`. Unknown properties inside `Evidence` or `location` are rejected. The base `Evidence` shape is unchanged for the Phase 1 kinds; `http` and `tls` reuse the same fields (`source` required; optional `snippet`, `note`, `extra`).
 
 ## 6. Evidence kinds
 
-| Kind       | When to use                                                                  | Required fields beyond `kind` + `source` | Typical optional fields                |
-| ---------- | ---------------------------------------------------------------------------- | ---------------------------------------- | -------------------------------------- |
-| `file`     | Whole-file or byte-range reference (hash, header, region of a binary/file)   | —                                        | `offset`, `length`, `snippet`, `note`  |
-| `string`   | A printable or decoded string located in the target (e.g. `generic-strings`) | —                                        | `offset`, `length`, `snippet`, `note`  |
-| `address`  | A virtual or instruction address (binary-analysis adapters)                  | — (SHOULD set `address`)                 | `address`, `length`, `note`, `extra`   |
-| `json`     | A structured field in an extracted JSON/document object                      | —                                        | `location`, `snippet`, `note`, `extra` |
-| `location` | A line/column position in a text target                                      | — (SHOULD set `location`)                | `location`, `snippet`, `note`          |
+| Kind       | When to use                                                                     | Required fields beyond `kind` + `source` | Typical optional fields                                                                               |
+| ---------- | ------------------------------------------------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `file`     | Whole-file or byte-range reference (hash, header, region of a binary/file)      | —                                        | `offset`, `length`, `snippet`, `note`                                                                 |
+| `string`   | A printable or decoded string located in the target (e.g. `generic-strings`)    | —                                        | `offset`, `length`, `snippet`, `note`                                                                 |
+| `address`  | A virtual or instruction address (binary-analysis adapters)                     | — (SHOULD set `address`)                 | `address`, `length`, `note`, `extra`                                                                  |
+| `json`     | A structured field in an extracted JSON/document object                         | —                                        | `location`, `snippet`, `note`, `extra`                                                                |
+| `location` | A line/column position in a text target                                         | — (SHOULD set `location`)                | `location`, `snippet`, `note`                                                                         |
+| `http`     | An HTTP request/response exchange (status, headers, redirect chain, body facts) | — (SHOULD set `snippet`/`extra`)         | `source` (URL), bounded `snippet`, `note`, `extra` (e.g. `{ method, status, finalUrl, headers }`)     |
+| `tls`      | A TLS handshake, certificate or weak-protocol probe fact                        | — (SHOULD set `snippet`/`extra`)         | `source` (`host:port`), bounded `snippet`, `note`, `extra` (e.g. `{ protocol, cipher, certificate }`) |
 
-`offset` and `length` are byte-based; `location.line` and `location.column` are 1-based; `address` is a `0x`-prefixed hex string. `source` identifies the target path or sub-source.
+`offset` and `length` are byte-based; `location.line` and `location.column` are 1-based; `address` is a `0x`-prefixed hex string. `source` identifies the target path or sub-source; for `http` evidence it is the request/final URL and for `tls` evidence it is `host:port`. For `http`/`tls`, keep `snippet` bounded and redact sensitive values (e.g. `Set-Cookie` values, `Authorization` headers); put structured facts in `extra`. `offset`, `length`, `address` and `location` are not applicable to `http`/`tls` evidence but remain allowed by the shared `Evidence` shape. The Phase 1 kinds are unchanged.
 
 ## 7. Limitations
 
@@ -147,10 +187,10 @@ Every finding MUST have at least one `Evidence`. Unknown properties inside `Evid
 
 ## 8. Hard validation rules
 
-`validateToolRunResult(value)` enforces all of the following; `schema/ward-result.schema.json` mirrors every structural rule with `additionalProperties: false`. The validator also enforces the semantic rules JSON Schema cannot express: **unique finding ids**, **timestamp parseability** (`Date.parse` must not return `NaN`), **meta.target.adapter === meta.adapter**, and **every finding meta equals the result meta** (target/tool/adapter/timestamp).
+`validateToolRunResult(value)` enforces all of the following; `schema/ward-result.schema.json` mirrors every structural rule with `additionalProperties: false`. The validator also enforces the semantic rules JSON Schema cannot express: **unique finding ids**, **timestamp parseability** (`Date.parse` must not return `NaN`), **meta.target.adapter === meta.adapter**, **every finding meta equals the result meta** (target/tool/adapter/timestamp), and the **rule conclusion requirements** (a finding carrying `rule` must be a conclusion with `cwe`, `severity`, `remediation` and `verification`).
 
-1. **Strict objects:** unknown properties are rejected at every level (result, meta, target, finding, evidence, location, verification). This includes `additionalProperties: false` in the schema.
-2. **Non-empty strings:** wherever a string is required to be non-empty (`id`, `kind`, `title`, `tool`, `adapter`, `path`, `target.kind`, `source`, `limitations[]`, `tags[]`, `references[]`, `wardVersion`) it must contain at least one non-whitespace character (`pattern: "\S"` in the schema; `trim().length > 0` in the validator). `summary`, `snippet`, `note`, `verification.method` and `verification.notes` are plain strings.
+1. **Strict objects:** unknown properties are rejected at every level (result, meta, target, finding, evidence, location, verification, remediation, rule). This includes `additionalProperties: false` in the schema.
+2. **Non-empty strings:** wherever a string is required to be non-empty (`id`, `kind`, `title`, `tool`, `adapter`, `path`, `target.kind`, `source`, `limitations[]`, `tags[]`, `references[]`, `remediation.summary`, `remediation.steps[]`, `remediation.links[]`, `rule.id`, `rule.pack`, `rule.version`, `wardVersion`) it must contain at least one non-whitespace character (`pattern: "\S"` in the schema; `trim().length > 0` in the validator). `summary`, `snippet`, `note`, `verification.method` and `verification.notes` are plain strings.
 3. **`schemaVersion`** MUST be `1`.
 4. **Timestamp:** `meta.timestamp` in `ResultMeta` and every `FindingMeta.timestamp` MUST match `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$` and be a valid date (`Date.parse` is not `NaN`). UTC `Z` only.
 5. **`sha256`** MUST match `^[0-9a-f]{64}$`; **`address`** MUST match `^0x[0-9a-fA-F]+$`; **`cwe[]`** MUST match `^CWE-[1-9][0-9]*$` with no duplicates; `cwe` and `tags` MUST be non-empty when present.
@@ -160,6 +200,8 @@ Every finding MUST have at least one `Evidence`. Unknown properties inside `Evid
 9. **Unique ids:** finding `id`s MUST be unique within `findings` (validator-only semantic rule; `RESULT_INVALID` otherwise).
 10. **Meta consistency:** `meta.target.adapter` MUST equal `meta.adapter`; every `findings[i].meta` MUST equal the result `meta` for `target` (deep JSON equality via canonical JSON), `tool`, `adapter` and `timestamp` (validator-only semantic rule; `RESULT_INVALID` otherwise).
 11. **Data shapes:** `finding.data` may be any JSON value; `result.data` and `evidence.extra` MUST be JSON objects.
+12. **Severity, remediation and rule shapes:** `severity`, when present, MUST be one of `info`, `low`, `medium`, `high`, `critical`. `remediation`, when present, MUST have a non-empty, non-whitespace `summary`; `steps` and `links`, when present, MUST be non-empty arrays of non-empty strings. `rule`, when present, MUST have non-empty, non-whitespace `id`, `pack` and `version`. Unknown properties inside `remediation` or `rule` are rejected. Both schema and validator mirror these structural rules.
+13. **Rule conclusions:** when `rule` is present, `findingType` MUST be `"conclusion"`, and `cwe` (non-empty), `severity`, `remediation` and `verification` MUST be present; the existing conclusion requirements (`confidence` and non-empty `references`) also apply. The JSON Schema mirrors this with an `if/then` conditional; `validateToolRunResult` reports semantic issues such as `rule conclusions require severity`. Rule conclusion `references` MUST point at observation finding ids in the same result (enforced by the rule engine and its tests; the validator does not resolve reference ids globally because agent conclusions may reference observations from other results).
 
 Violations throw `WardError` with code `RESULT_INVALID`, a `hint` pointing at this document, and `details.issues` listing every violation.
 
@@ -203,7 +245,7 @@ const second = validateToolRunResult(JSON.parse(resultText));
 const line = serializeResult(second);
 ```
 
-`deserializeResult` / `validateToolRunResult` additionally enforce the semantic rules the JSON Schema cannot express — **finding ids must be unique within a result**, `meta.target.adapter` must equal `meta.adapter`, and every finding `meta` must equal the result `meta` (`target`, `tool`, `adapter`, `timestamp`) — and check timestamp parseability. Use them when you need full conformance; use the JSON Schema alone for structural checks in other languages.
+`deserializeResult` / `validateToolRunResult` additionally enforce the semantic rules the JSON Schema cannot express — **finding ids must be unique within a result**, `meta.target.adapter` must equal `meta.adapter`, every finding `meta` must equal the result `meta` (`target`, `tool`, `adapter`, `timestamp`), and **rule conclusions** must be conclusions with `cwe`, `severity`, `remediation` and `verification` — and check timestamp parseability. Use them when you need full conformance; use the JSON Schema alone for structural checks in other languages.
 
 ## 11. Error payload contract
 
@@ -234,8 +276,8 @@ See [design.md](design.md) §3.5–3.6 for the full error model and CLI/MCP surf
 
 ## 12. Versioning and compatibility policy
 
-- **`schemaVersion`** is `1` for Ward 0.1.0. The security fields (`findingType`, `confidence`, `cwe`, `tags`, `verification`, `references`) are finalized in this unreleased Phase 1 contract; future breaking changes MUST bump `schemaVersion`.
-- **Additive optional fields are still a contract update:** validators reject unknown properties (`additionalProperties: false`), so a new optional field MUST be introduced together in `src/core/types.ts`, `src/core/evidence.ts`, `schema/ward-result.schema.json`, this document, `docs/design.md`, `skills/ward/references/evidence-contract.md` and `AGENTS.md` (shared-contract change — do it serially).
+- **`schemaVersion`** is `1` for Ward 0.1.0. The security fields (`findingType`, `confidence`, `cwe`, `tags`, `verification`, `references`) are finalized in this unreleased contract. Phase 2 adds **additive optional** extensions on the same unreleased `schemaVersion: 1`: finding fields `severity`, `remediation` and `rule`, evidence kinds `http` and `tls`, and target-kind metadata `source` (`file`/`directory`/`url`). Phase 1 results remain valid and unchanged; future breaking changes MUST bump `schemaVersion`.
+- **Additive optional fields are still a contract update:** validators reject unknown properties (`additionalProperties: false`), so a new optional field MUST be introduced together in `src/core/types.ts`, `src/core/evidence.ts`, `schema/ward-result.schema.json`, this document, `docs/design.md`, `AGENTS.md` and the skill references (`skills/ward/references/evidence-contract.md`, updated with the Phase 2 skill stage), with schema/validator agreement tests (shared-contract change — do it serially).
 - **Breaking changes** (removed/renamed fields, changed types/patterns, new required fields, changed observation/conclusion rules) MUST bump `schemaVersion`; validators reject any `schemaVersion` other than `1`.
 - **Compatibility expectations:** consumers SHOULD reject unknown properties (as the official validator does) and MUST NOT rely on key ordering in parsed JSON (only canonical strings are ordered).
 

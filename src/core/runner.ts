@@ -18,6 +18,7 @@ import type {
   FindingDraft,
   FindingMeta,
   JsonObject,
+  ResolvedAdapter,
   ResultMeta,
   RunOptions,
   RunRequest,
@@ -113,6 +114,33 @@ interface FinalizeParams {
 
 function resultInvalid(message: string, hint: string, details: JsonObject): WardError {
   return new WardError({ code: 'RESULT_INVALID', message, hint, details });
+}
+
+function statTargetError(error: unknown, rawTarget: string, absPath: string): WardError {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === 'ENOENT' || code === 'ENOTDIR') {
+    return new WardError({
+      code: 'TARGET_NOT_FOUND',
+      message: `Target "${rawTarget}" does not exist`,
+      hint: 'Check the path and try again.',
+      details: { target: rawTarget, path: absPath },
+    });
+  }
+  return new WardError({
+    code: 'TARGET_REJECTED',
+    message: `Target "${rawTarget}" could not be inspected: ${errorMessage(error)}`,
+    hint: 'Check the file permissions and try again.',
+    details: { target: rawTarget, path: absPath },
+  });
+}
+
+function urlTargetUnsupported(rawTarget: string, knownKinds: string[]): WardError {
+  return new WardError({
+    code: 'TARGET_UNSUPPORTED',
+    message: 'No adapter can analyze this URL target',
+    hint: `Known target kinds: ${knownKinds.join(', ') || '(none)'}. Use --kind <kind>.`,
+    details: { target: rawTarget, knownKinds },
+  });
 }
 
 function finalizeResult(params: FinalizeParams): ToolRunResult {
@@ -215,6 +243,9 @@ function finalizeResult(params: FinalizeParams): ToolRunResult {
     if (draft.tags !== undefined) finding.tags = draft.tags;
     if (draft.verification !== undefined) finding.verification = draft.verification;
     if (draft.references !== undefined) finding.references = draft.references;
+    if (draft.severity !== undefined) finding.severity = draft.severity;
+    if (draft.remediation !== undefined) finding.remediation = draft.remediation;
+    if (draft.rule !== undefined) finding.rule = draft.rule;
     findings.push(finding);
   });
 
@@ -300,47 +331,111 @@ export async function runTool(
   const version = options.version ?? WARD_VERSION;
   const probeExternalTool = options.hasExternalTool ?? hasExecutableOnPath;
 
-  const absPath = path.resolve(rawTarget);
-  let stats: Stats;
-  try {
-    stats = await fs.stat(absPath);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') {
+  const requestedKindId = typeof requestedKind === 'string' ? requestedKind : undefined;
+  const explicitKindRecord =
+    requestedKindId !== undefined ? registry.getTargetKind(requestedKindId) : undefined;
+  const explicitSource = explicitKindRecord?.kind.source;
+  let flow: 'file' | 'directory' | 'url';
+  if (explicitSource === 'url') {
+    flow = 'url';
+  } else if (explicitSource === 'directory') {
+    flow = 'directory';
+  } else if (requestedKindId === undefined && /^https?:\/\//i.test(rawTarget.trim())) {
+    flow = 'url';
+  } else {
+    flow = 'file';
+  }
+
+  let locator: string;
+  let resolvePath: string;
+  let fileInfo: { path: string; stats: Stats } | undefined;
+  if (flow === 'file') {
+    const absPath = path.resolve(rawTarget);
+    let stats: Stats;
+    try {
+      stats = await fs.stat(absPath);
+    } catch (error) {
+      throw statTargetError(error, rawTarget, absPath);
+    }
+    if (!stats.isFile()) {
       throw new WardError({
-        code: 'TARGET_NOT_FOUND',
-        message: `Target "${rawTarget}" does not exist`,
-        hint: 'Check the path and try again.',
+        code: 'TARGET_NOT_A_FILE',
+        message: `Target "${rawTarget}" is not a regular file`,
+        hint: 'Pass a path to a regular file.',
         details: { target: rawTarget, path: absPath },
       });
     }
-    throw new WardError({
-      code: 'TARGET_REJECTED',
-      message: `Target "${rawTarget}" could not be inspected: ${errorMessage(error)}`,
-      hint: 'Check the file permissions and try again.',
-      details: { target: rawTarget, path: absPath },
-    });
-  }
-  if (!stats.isFile()) {
-    throw new WardError({
-      code: 'TARGET_NOT_A_FILE',
-      message: `Target "${rawTarget}" is not a regular file`,
-      hint: 'Pass a path to a regular file.',
-      details: { target: rawTarget, path: absPath },
-    });
+    locator = absPath;
+    resolvePath = absPath;
+    fileInfo = { path: absPath, stats };
+  } else if (flow === 'directory') {
+    const absPath = path.resolve(rawTarget);
+    let stats: Stats;
+    try {
+      stats = await fs.stat(absPath);
+    } catch (error) {
+      throw statTargetError(error, rawTarget, absPath);
+    }
+    if (!stats.isDirectory()) {
+      throw new WardError({
+        code: 'TARGET_REJECTED',
+        message: `Target "${rawTarget}" is not a directory`,
+        hint: 'Pass a directory path for this target kind.',
+        details: {
+          target: rawTarget,
+          path: absPath,
+          kind: explicitKindRecord?.kind.id ?? requestedKindId ?? '',
+        },
+      });
+    }
+    locator = absPath;
+    resolvePath = absPath;
+  } else {
+    locator = rawTarget.trim();
+    resolvePath = rawTarget;
   }
 
-  const { adapter, kind } = await registry.resolveForPath({
-    path: absPath,
-    raw: rawTarget,
-    kind: typeof requestedKind === 'string' ? requestedKind : undefined,
-  });
-  const resolvedKind: TargetKind = kind;
+  let adapter: TargetAdapter;
+  let resolvedKind: TargetKind;
+  if (flow === 'url') {
+    let resolved: ResolvedAdapter;
+    try {
+      resolved = await registry.resolveForPath({
+        path: resolvePath,
+        raw: rawTarget,
+        kind: requestedKindId,
+      });
+    } catch (error) {
+      if (
+        explicitKindRecord === undefined &&
+        isWardError(error) &&
+        error.code === 'TARGET_UNSUPPORTED'
+      ) {
+        const knownKinds = registry.listTargetKinds().map((record) => record.kind.id);
+        throw urlTargetUnsupported(rawTarget, knownKinds);
+      }
+      throw error;
+    }
+    if (explicitKindRecord === undefined && resolved.kind.source !== 'url') {
+      const knownKinds = registry.listTargetKinds().map((record) => record.kind.id);
+      throw urlTargetUnsupported(rawTarget, knownKinds);
+    }
+    adapter = resolved.adapter;
+    resolvedKind = resolved.kind;
+  } else {
+    const resolved = await registry.resolveForPath({
+      path: resolvePath,
+      raw: rawTarget,
+      kind: requestedKindId,
+    });
+    adapter = resolved.adapter;
+    resolvedKind = resolved.kind;
+  }
 
   let validation: { ok: true } | { ok: false; error: unknown };
   try {
     validation = await adapter.validateTarget({
-      path: absPath,
+      path: locator,
       kind: resolvedKind.id,
       raw: rawTarget,
     });
@@ -350,7 +445,7 @@ export async function runTool(
       code: 'TARGET_REJECTED',
       message: `Target "${rawTarget}" was rejected by adapter "${adapter.id}": ${errorMessage(error)}`,
       hint: 'Check that the target is readable and supported by this adapter.',
-      details: { target: rawTarget, path: absPath, adapter: adapter.id },
+      details: { target: rawTarget, path: locator, adapter: adapter.id },
       cause: error,
     });
   }
@@ -360,7 +455,7 @@ export async function runTool(
       code: 'TARGET_REJECTED',
       message: `Target "${rawTarget}" was rejected by adapter "${adapter.id}"`,
       hint: 'Check the target and try again.',
-      details: { target: rawTarget, path: absPath, adapter: adapter.id },
+      details: { target: rawTarget, path: locator, adapter: adapter.id },
     });
   }
 
@@ -417,14 +512,31 @@ export async function runTool(
   }
 
   const validatedArgs = validateToolArgs(adapterTool, rawArgs ?? {});
-  const sha256 = await computeSha256(absPath, rawTarget);
-  const target: TargetRef = {
-    path: absPath,
-    kind: resolvedKind.id,
-    adapter: adapter.id,
-    sizeBytes: stats.size,
-    sha256,
-  };
+  let target: TargetRef;
+  if (flow === 'file') {
+    if (fileInfo === undefined) {
+      throw new WardError({
+        code: 'INTERNAL_ERROR',
+        message: 'File target state was not initialized',
+        hint: 'This is a bug in the Ward runner; please report it.',
+        details: { target: rawTarget },
+      });
+    }
+    const sha256 = await computeSha256(fileInfo.path, rawTarget);
+    target = {
+      path: locator,
+      kind: resolvedKind.id,
+      adapter: adapter.id,
+      sizeBytes: fileInfo.stats.size,
+      sha256,
+    };
+  } else {
+    target = {
+      path: locator,
+      kind: resolvedKind.id,
+      adapter: adapter.id,
+    };
+  }
   const timestamp = now();
 
   let output: ToolOutput;
