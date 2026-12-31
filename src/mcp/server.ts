@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -295,7 +296,15 @@ function isDirectExecution(): boolean {
   const entry = process.argv[1];
   if (entry === undefined) return false;
   try {
-    return pathToFileURL(path.resolve(entry)).href === import.meta.url;
+    // Node resolves the main module through realpath, so a symlinked entry
+    // point only matches import.meta.url after resolving symlinks too.
+    let resolved = path.resolve(entry);
+    try {
+      resolved = realpathSync(resolved);
+    } catch {
+      // Fall back to the unresolved absolute path when realpath fails.
+    }
+    return pathToFileURL(resolved).href === import.meta.url;
   } catch {
     return false;
   }

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -329,6 +329,36 @@ describe('ward MCP stdio server', () => {
 
     const listed = await client.listTools();
     expect(listed.tools.map((tool) => tool.name)).toContain(TOOL);
+  });
+
+  it('starts when the entry point is a symlink (Node realpaths the main module)', async () => {
+    const linkDir = await mkdtemp(path.join(tmpdir(), 'ward-mcp-link-'));
+    const linkPath = path.join(linkDir, 'ward-mcp-link.js');
+    let linkedClient: Client | undefined;
+    try {
+      try {
+        await symlink(distMcp, linkPath, 'file');
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'EPERM' || code === 'ENOSYS') return;
+        throw error;
+      }
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [linkPath],
+        stderr: 'pipe',
+      });
+      linkedClient = new Client({ name: 'ward-symlink-test', version: '0.0.0' });
+      await linkedClient.connect(transport);
+      const listed = await linkedClient.listTools();
+      expect(listed.tools.map((tool) => tool.name)).toContain(TOOL);
+    } finally {
+      try {
+        await linkedClient?.close();
+      } finally {
+        await rm(linkDir, { recursive: true, force: true });
+      }
+    }
   });
 
   it('handles sequential calls on the same connection', async () => {
