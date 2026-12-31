@@ -1,0 +1,379 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { canonicalJson, deserializeResult, listTools, serializeResult } from '../src/core/index.js';
+import type { ErrorPayload, JsonValue, ToolRunResult } from '../src/core/index.js';
+
+const TOOL = 'generic_strings_extract';
+const distMcp = fileURLToPath(new URL('../dist/mcp/server.js', import.meta.url));
+
+const S1 = 'ALPHA_STRING';
+const S2 = 'xy';
+const S3 = 'BETA_MAGIC_ONE';
+const S4 = 'GAMMA_MAGIC_TWO';
+const S5 = 'DELTA';
+
+const asciiBuffer = Buffer.concat([
+  Buffer.from([0x00, 0x01, 0x02]),
+  Buffer.from(S1),
+  Buffer.from([0x0a]),
+  Buffer.from(S2),
+  Buffer.from([0x00]),
+  Buffer.from(S3),
+  Buffer.from([0x0a]),
+  Buffer.from(S4),
+  Buffer.from([0xff]),
+  Buffer.from(S5),
+]);
+
+function offsetIn(buffer: Buffer, text: string): number {
+  const offset = buffer.indexOf(Buffer.from(text));
+  if (offset < 0) throw new Error(`Test fixture does not contain "${text}"`);
+  return offset;
+}
+
+interface StringFindingData {
+  value: string;
+  offset: number;
+  length: number;
+  encoding: string;
+}
+
+function textContent(result: CallToolResult): string {
+  const block = result.content[0];
+  if (block === undefined || block.type !== 'text') {
+    throw new Error('Expected the first CallToolResult content block to be text');
+  }
+  return block.text;
+}
+
+function parseErrorPayload(result: CallToolResult): ErrorPayload {
+  return JSON.parse(textContent(result)) as ErrorPayload;
+}
+
+function stringFindings(result: ToolRunResult): StringFindingData[] {
+  return result.findings.map((finding) => finding.data as unknown as StringFindingData);
+}
+
+describe('ward MCP stdio server', () => {
+  let workDir = '';
+  let asciiFile = '';
+  let utf16File = '';
+  let client: Client;
+
+  beforeAll(async () => {
+    workDir = await mkdtemp(path.join(tmpdir(), 'ward-mcp-'));
+    asciiFile = path.join(workDir, 'sample.bin');
+    utf16File = path.join(workDir, 'wide.bin');
+    await writeFile(asciiFile, asciiBuffer);
+    await writeFile(utf16File, Buffer.from('UTF16_MARKER', 'utf16le'));
+
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [distMcp],
+      stderr: 'pipe',
+    });
+    client = new Client({ name: 'ward-test', version: '0.0.0' });
+    await client.connect(transport);
+  });
+
+  afterAll(async () => {
+    try {
+      await client?.close();
+    } finally {
+      if (workDir !== '') await rm(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it('lists tools mirroring the core catalog with target/kind injected', async () => {
+    const listed = await client.listTools();
+    const catalog = listTools();
+    expect(listed.tools.map((tool) => tool.name)).toEqual(catalog.map((entry) => entry.tool.name));
+    expect(listed.tools.map((tool) => tool.name)).toContain(TOOL);
+
+    const entry = catalog.find((candidate) => candidate.tool.name === TOOL);
+    if (entry === undefined) throw new Error('generic_strings_extract missing from core catalog');
+    const descriptor = entry.tool;
+    const mcpTool = listed.tools.find((tool) => tool.name === TOOL);
+    if (mcpTool === undefined)
+      throw new Error('generic_strings_extract missing from MCP tool list');
+
+    expect(mcpTool.description).toContain(descriptor.description);
+    expect(mcpTool.description).toContain(`Returns: ${descriptor.returns}`);
+    expect(mcpTool.description).toContain('Limitations:');
+    expect(mcpTool.description).toContain('Target arguments:');
+
+    const schema = mcpTool.inputSchema;
+    expect(schema.type).toBe('object');
+    expect(schema.required).toEqual([
+      'target',
+      ...((descriptor.inputSchema['required'] as string[] | undefined) ?? []),
+    ]);
+    expect(schema.required).toContain('target');
+    expect(schema.additionalProperties).toBe(false);
+
+    const exposedProperties = (schema.properties ?? {}) as Record<string, unknown>;
+    const descriptorProperties = descriptor.inputSchema['properties'] as Record<string, unknown>;
+    for (const [key, value] of Object.entries(descriptorProperties)) {
+      expect(exposedProperties[key]).toEqual(value);
+    }
+    for (const key of ['minLength', 'encoding', 'offset', 'limit', 'maxResults', 'pattern']) {
+      expect(exposedProperties).toHaveProperty(key);
+    }
+    const targetProperty = exposedProperties['target'] as { type?: string; description?: string };
+    expect(targetProperty.type).toBe('string');
+    expect(typeof targetProperty.description).toBe('string');
+    const kindProperty = exposedProperties['kind'] as { type?: string; description?: string };
+    expect(kindProperty.type).toBe('string');
+    expect(typeof kindProperty.description).toBe('string');
+
+    expect(mcpTool.annotations?.readOnlyHint).toBe(true);
+    expect(mcpTool.annotations?.destructiveHint).toBe(false);
+    expect(mcpTool.annotations?.idempotentHint).toBe(true);
+    expect(mcpTool.annotations?.openWorldHint).toBe(false);
+  });
+
+  it('extracts strings with byte-offset evidence and canonical shared output', async () => {
+    const result = await client.callTool({
+      name: TOOL,
+      arguments: { target: asciiFile, minLength: 4 },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.content[0]?.type).toBe('text');
+
+    const text = textContent(result);
+    const parsed = deserializeResult(text);
+    expect(serializeResult(parsed)).toBe(text);
+    expect(result.structuredContent).toEqual(parsed);
+
+    const findings = stringFindings(parsed);
+    expect(findings.map((finding) => finding.value)).toEqual([S1, S3, S4, S5]);
+    expect(findings.map((finding) => finding.offset)).toEqual([
+      offsetIn(asciiBuffer, S1),
+      offsetIn(asciiBuffer, S3),
+      offsetIn(asciiBuffer, S4),
+      offsetIn(asciiBuffer, S5),
+    ]);
+    expect(findings.map((finding) => finding.length)).toEqual([
+      S1.length,
+      S3.length,
+      S4.length,
+      S5.length,
+    ]);
+    expect(findings.every((finding) => finding.encoding === 'ascii')).toBe(true);
+
+    expect(parsed.meta.tool).toBe(TOOL);
+    expect(parsed.meta.adapter).toBe('generic-strings');
+    expect(parsed.meta.target.path).toBe(path.resolve(asciiFile));
+    expect(parsed.findings[0]?.evidence[0]?.offset).toBe(offsetIn(asciiBuffer, S1));
+    expect(parsed.findings[0]?.findingType).toBe('observation');
+    for (const finding of parsed.findings) {
+      expect(finding.evidence.length).toBeGreaterThan(0);
+      expect(finding.limitations.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('applies schema defaults when only target is passed', async () => {
+    const result = await client.callTool({ name: TOOL, arguments: { target: asciiFile } });
+    expect(result.isError).not.toBe(true);
+    const parsed = deserializeResult(textContent(result));
+    expect(stringFindings(parsed).map((finding) => finding.value)).toEqual([S1, S3, S4, S5]);
+    expect(parsed.data?.['encoding']).toBe('ascii');
+    expect(parsed.data?.['minLength']).toBe(4);
+    expect(parsed.data?.['returned']).toBe(4);
+    expect(parsed.data?.['truncated']).toBe(false);
+  });
+
+  it('supports pattern, maxResults and utf16le arguments', async () => {
+    const filtered = await client.callTool({
+      name: TOOL,
+      arguments: { target: asciiFile, pattern: 'MAGIC', encoding: 'ascii', maxResults: 1 },
+    });
+    expect(filtered.isError).not.toBe(true);
+    const parsedFiltered = deserializeResult(textContent(filtered));
+    const findings = stringFindings(parsedFiltered);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({
+      value: S3,
+      offset: offsetIn(asciiBuffer, S3),
+      encoding: 'ascii',
+    });
+    expect(parsedFiltered.data?.['returned']).toBe(1);
+    expect(parsedFiltered.data?.['truncated']).toBe(true);
+
+    const wide = await client.callTool({
+      name: TOOL,
+      arguments: { target: utf16File, encoding: 'utf16le', minLength: 4 },
+    });
+    expect(wide.isError).not.toBe(true);
+    const parsedWide = deserializeResult(textContent(wide));
+    expect(stringFindings(parsedWide)).toEqual([
+      { value: 'UTF16_MARKER', offset: 0, length: 24, encoding: 'utf16le' },
+    ]);
+    expect(parsedWide.data?.['encoding']).toBe('utf16le');
+  });
+
+  it('returns INVALID_ARGUMENT with issue details for bad tool arguments', async () => {
+    const result = await client.callTool({
+      name: TOOL,
+      arguments: { target: asciiFile, minLength: 0 },
+    });
+    expect(result.isError).toBe(true);
+    const text = textContent(result);
+    const payload = parseErrorPayload(result);
+    expect(text).toBe(canonicalJson(payload as unknown as JsonValue));
+    expect(payload.error.code).toBe('INVALID_ARGUMENT');
+    expect(payload.error.hint).toBeTruthy();
+    const details = payload.error.details as
+      { tool?: string; issues?: Array<{ path?: string; message?: string }> } | undefined;
+    expect(details?.tool).toBe(TOOL);
+    const issues = details?.issues ?? [];
+    expect(issues.length).toBeGreaterThan(0);
+    expect(issues.some((issue) => `${issue.path} ${issue.message}`.includes('minLength'))).toBe(
+      true,
+    );
+    expect(text).not.toContain('    at ');
+
+    const extra = await client.callTool({
+      name: TOOL,
+      arguments: { target: asciiFile, bogusOption: true },
+    });
+    expect(extra.isError).toBe(true);
+    const extraPayload = parseErrorPayload(extra);
+    expect(extraPayload.error.code).toBe('INVALID_ARGUMENT');
+    expect(JSON.stringify(extraPayload.error.details)).toContain('bogusOption');
+  });
+
+  it('reports target resolution failures as structured tool errors', async () => {
+    const missing = await client.callTool({
+      name: TOOL,
+      arguments: { target: path.join(workDir, 'missing-file.bin') },
+    });
+    expect(missing.isError).toBe(true);
+    const missingPayload = parseErrorPayload(missing);
+    expect(missingPayload.error.code).toBe('TARGET_NOT_FOUND');
+    expect(missingPayload.error.hint).toBeTruthy();
+
+    const directory = await client.callTool({ name: TOOL, arguments: { target: workDir } });
+    expect(directory.isError).toBe(true);
+    expect(parseErrorPayload(directory).error.code).toBe('TARGET_NOT_A_FILE');
+
+    const badKind = await client.callTool({
+      name: TOOL,
+      arguments: { target: asciiFile, kind: 'nope' },
+    });
+    expect(badKind.isError).toBe(true);
+    const kindPayload = parseErrorPayload(badKind);
+    expect(kindPayload.error.code).toBe('TARGET_UNSUPPORTED');
+    expect(kindPayload.error.hint).toBeTruthy();
+    expect(JSON.stringify(kindPayload.error.details)).toContain('generic-file');
+
+    const nonStringKind = await client.callTool({
+      name: TOOL,
+      arguments: { target: asciiFile, kind: 7 },
+    });
+    expect(nonStringKind.isError).toBe(true);
+    expect(parseErrorPayload(nonStringKind).error.code).toBe('INVALID_ARGUMENT');
+  });
+
+  it('requires a target argument and handles non-object arguments gracefully', async () => {
+    for (const args of [{}, { minLength: 4 }]) {
+      const result = await client.callTool({ name: TOOL, arguments: args });
+      expect(result.isError).toBe(true);
+      const payload = parseErrorPayload(result);
+      expect(payload.error.code).toBe('INVALID_ARGUMENT');
+      expect(payload.error.message.toLowerCase()).toContain('target');
+    }
+
+    const missingTargetOnly = await client.callTool({ name: TOOL, arguments: {} });
+    const emptyTarget = await client.callTool({ name: TOOL, arguments: { target: '   ' } });
+    expect(missingTargetOnly.isError).toBe(true);
+    expect(emptyTarget.isError).toBe(true);
+    expect(parseErrorPayload(emptyTarget).error.code).toBe('INVALID_ARGUMENT');
+
+    // Non-object arguments (null): either our handler or the SDK's request
+    // validation rejects it, but the connection must stay healthy.
+    let rejectedAsToolError = false;
+    try {
+      const result = await client.callTool({
+        name: TOOL,
+        arguments: null as unknown as Record<string, unknown>,
+      });
+      expect(result.isError).toBe(true);
+      expect(parseErrorPayload(result).error.code).toBe('INVALID_ARGUMENT');
+      rejectedAsToolError = true;
+    } catch (error) {
+      expect(error).toBeInstanceOf(Error);
+      // The SDK rejects non-record arguments before the handler with a JSON-RPC error.
+      expect(String(error)).toMatch(
+        /Invalid tools\/call request|expected record|InvalidParams|-3260[23]/i,
+      );
+    }
+    expect(typeof rejectedAsToolError).toBe('boolean');
+
+    const listed = await client.listTools();
+    expect(listed.tools.length).toBeGreaterThan(0);
+  });
+
+  it('returns TOOL_NOT_FOUND for unknown tool names without breaking the connection', async () => {
+    const result = await client.callTool({ name: 'nope', arguments: { target: asciiFile } });
+    expect(result.isError).toBe(true);
+    const payload = parseErrorPayload(result);
+    expect(payload.error.code).toBe('TOOL_NOT_FOUND');
+    expect(payload.error.hint).toBeTruthy();
+
+    const listed = await client.listTools();
+    expect(listed.tools.map((tool) => tool.name)).toContain(TOOL);
+  });
+
+  it('handles sequential calls on the same connection', async () => {
+    const first = await client.callTool({
+      name: TOOL,
+      arguments: { target: asciiFile, minLength: 4 },
+    });
+    const second = await client.callTool({
+      name: TOOL,
+      arguments: { target: asciiFile, minLength: 12 },
+    });
+    expect(first.isError).not.toBe(true);
+    expect(second.isError).not.toBe(true);
+    const firstValues = stringFindings(deserializeResult(textContent(first))).map((f) => f.value);
+    const secondValues = stringFindings(deserializeResult(textContent(second))).map((f) => f.value);
+    expect(firstValues).toEqual([S1, S3, S4, S5]);
+    expect(secondValues).toEqual([S1, S3, S4]);
+    expect(secondValues.every((value) => value.length >= 12)).toBe(true);
+
+    const listed = await client.listTools();
+    expect(listed.tools.map((tool) => tool.name)).toContain(TOOL);
+  });
+
+  it('exposes agent guidance: every limitation verbatim and target argument docs', async () => {
+    const catalog = listTools();
+    const entry = catalog.find((candidate) => candidate.tool.name === TOOL);
+    if (entry === undefined) throw new Error('generic_strings_extract missing from core catalog');
+    const listed = await client.listTools();
+    const mcpTool = listed.tools.find((tool) => tool.name === TOOL);
+    if (mcpTool === undefined)
+      throw new Error('generic_strings_extract missing from MCP tool list');
+    const description = mcpTool.description ?? '';
+
+    expect(description).toContain('Returns:');
+    expect(description).toContain('Limitations:\n');
+    for (const limitation of entry.tool.limitations) {
+      expect(description).toContain(`- ${limitation}`);
+    }
+    expect(description).toContain('"target"');
+    expect(description).toContain('"kind"');
+    const properties = (mcpTool.inputSchema.properties ?? {}) as Record<
+      string,
+      { description?: string }
+    >;
+    expect(properties['target']).toBeDefined();
+    expect(properties['kind']?.description).toContain('generic-file');
+  });
+});
