@@ -225,7 +225,7 @@ Entry: `dist/mcp/server.js`, started with `node dist/mcp/server.js`, transport s
 - **`tools/list` is dynamic** from the registry: one MCP tool per registered tool, `name = tool.name` (e.g. `generic_strings_extract`).
 - **Description composition:** `tool.description` + `Returns: <tool.returns>` + `Limitations: <tool.limitations>` + an explanation of the injected target arguments ("target" = file/directory path or URL depending on kind).
 - **`inputSchema`:** the tool's `inputSchema` with two injected properties: `target` (string, **required**: path or URL of the target to analyze depending on the target kind) and `kind` (string, optional: target kind override). `additionalProperties` is preserved from the tool schema (for `generic_strings_extract` it is `false`).
-- **`annotations`:** `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`.
+- **`annotations`:** `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`; `openWorldHint` is `true` for network-facing tools (`website_audit`, `website_tls_audit`) and `false` for local tools (`generic_strings_extract`).
 - **`tools/call`:** arguments are `{ target, kind?, ...toolArgs }`; the server separates `target`/`kind` and passes the remaining object as `args` to `runTool`.
   - **Success:** `CallToolResult` with `content[0].text` = canonical `ToolRunResult` JSON and `structuredContent` = the same result object.
   - **Expected failure** (bad args, missing file, unknown tool, missing external tool): `{ isError: true, content: [{ type: "text", text: canonical ErrorPayload JSON }] }` — no protocol crash.
