@@ -225,6 +225,7 @@ function run(
     facts,
     observations,
     timestamp: options.timestamp ?? FIXED_TIME,
+    packs: [websiteRulePack],
     ...(options.selection === undefined ? {} : { selection: options.selection }),
   };
   return evaluateRules(input);
