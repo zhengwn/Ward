@@ -16,6 +16,10 @@ Phase 1 ships the framework, one zero-dependency example adapter (`generic-strin
 
 Ward is only for legal, authorized use: security research on systems you are allowed to test, education, interoperability, CTF, and debugging your own software. It must not be used to bypass DRM, license checks, anti-cheat or to gain unauthorized access. Do not add features whose purpose is circumvention.
 
+## License
+
+Ward is source-available under the MIT + No Capture License (MITNC-1.1), © 2026 zhengwn; it is not OSI open source. See `LICENSE` for the full text. New dependencies and third-party code must keep their original license notices and attribution; never strip or overwrite them.
+
 ## Commands
 
 | Command                                   | What it does                                        |

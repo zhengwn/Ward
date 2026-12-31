@@ -2,7 +2,7 @@
   "name": "ward",
   "version": "0.1.0",
   "description": "Ward: an extensible, evidence-first analysis toolkit with an MCP server and CLI for authorized security research and software debugging",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
   "engines": {
