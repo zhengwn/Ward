@@ -11,7 +11,7 @@ import type { TargetRef, ToolRunResult } from '../src/core/types.js';
 const target: TargetRef = {
   path: '/tmp/example.bin',
   kind: 'generic-file',
-  adapter: 'generic-strings',
+  adapter: 'example-adapter',
   sizeBytes: 12,
   sha256: '0'.repeat(64),
 };
@@ -117,7 +117,7 @@ describe('serializeResult / deserializeResult', () => {
             target: {
               sha256: '0'.repeat(64),
               sizeBytes: 12,
-              adapter: 'generic-strings',
+              adapter: 'example-adapter',
               kind: 'generic-file',
               path: '/tmp/example.bin',
             },
@@ -150,7 +150,7 @@ describe('serializeResult / deserializeResult', () => {
         target: {
           sha256: '0'.repeat(64),
           sizeBytes: 12,
-          adapter: 'generic-strings',
+          adapter: 'example-adapter',
           kind: 'generic-file',
           path: '/tmp/example.bin',
         },
@@ -230,6 +230,48 @@ describe('validateToolRunResult', () => {
     result.findings.push(duplicate);
     const error = expectResultInvalid(result);
     expect(String(error.details?.['issues'])).toContain('duplicate finding id');
+  });
+
+  it('rejects meta.target.adapter that differs from meta.adapter', () => {
+    const result = makeResult();
+    result.meta.target = { ...result.meta.target, adapter: 'other-adapter' };
+    result.findings[0]!.meta.target = {
+      ...result.findings[0]!.meta.target,
+      adapter: 'other-adapter',
+    };
+    const error = expectResultInvalid(result);
+    expect(String(error.details?.['issues'])).toContain(
+      'meta.target.adapter: must equal meta.adapter',
+    );
+  });
+
+  it('rejects finding meta that differs from the result meta', () => {
+    const targetDiff = makeResult();
+    targetDiff.findings[0]!.meta.target = {
+      ...targetDiff.findings[0]!.meta.target,
+      kind: 'other-kind',
+    };
+    expect(String(expectResultInvalid(targetDiff).details?.['issues'])).toContain(
+      'findings[0].meta.target: must equal meta.target',
+    );
+
+    const toolDiff = makeResult();
+    toolDiff.findings[0]!.meta.tool = 'other_tool';
+    expect(String(expectResultInvalid(toolDiff).details?.['issues'])).toContain(
+      'findings[0].meta.tool: must equal meta.tool',
+    );
+
+    const adapterDiff = makeResult();
+    adapterDiff.findings[0]!.meta.adapter = 'other-adapter';
+    expect(String(expectResultInvalid(adapterDiff).details?.['issues'])).toContain(
+      'findings[0].meta.adapter: must equal meta.adapter',
+    );
+
+    const timestampDiff = makeResult();
+    timestampDiff.findings[0]!.meta.timestamp = '2026-01-02T03:04:06.000Z';
+    expect(String(expectResultInvalid(timestampDiff).details?.['issues'])).toContain(
+      'findings[0].meta.timestamp: must equal meta.timestamp',
+    );
   });
 
   it('rejects bad evidence kind and negative offset', () => {

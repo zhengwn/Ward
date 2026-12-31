@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { afterEach, describe, expect, it } from 'vitest';
+import { validateToolArgs } from '../src/core/args.js';
 import { WardError } from '../src/core/errors.js';
 import { deserializeResult, serializeResult, validateToolRunResult } from '../src/core/evidence.js';
 import { createRegistry } from '../src/core/registry.js';
@@ -37,10 +38,23 @@ function validatorAccepts(value: unknown): boolean {
   }
 }
 
+function expectValidatorInvalid(value: unknown): WardError {
+  let caught: unknown;
+  try {
+    validateToolRunResult(value);
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(WardError);
+  const wardError = caught as WardError;
+  expect(wardError.code).toBe('RESULT_INVALID');
+  return wardError;
+}
+
 const target: TargetRef = {
   path: '/tmp/example.bin',
   kind: 'generic-file',
-  adapter: 'generic-strings',
+  adapter: 'example-adapter',
   sizeBytes: 24,
   sha256: 'a'.repeat(64),
 };
@@ -112,8 +126,8 @@ const conclusionFinding: Finding = {
   references: ['example_tool:1'],
   meta: {
     target,
-    tool: 'analyst',
-    adapter: 'manual',
+    tool: 'example_tool',
+    adapter: 'example-adapter',
     timestamp: FIXED_TIME,
   },
 };
@@ -291,6 +305,53 @@ describe('schema/ward-result.schema.json and validateToolRunResult agreement', (
     const duplicate = clone(observationFinding);
     result.findings = [observationFinding, duplicate];
     expect(validatorAccepts(result)).toBe(false);
+  });
+
+  // The remaining rules are semantic (cross-field equality): the structural
+  // JSON Schema cannot express them, so schemaAccepts stays true while the
+  // validator rejects the fixture.
+  it('validator-only: rejects meta.target.adapter that differs from meta.adapter', () => {
+    const result = makeResult();
+    result.meta.target = { ...result.meta.target, adapter: 'other-adapter' };
+    result.findings[0]!.meta.target = {
+      ...result.findings[0]!.meta.target,
+      adapter: 'other-adapter',
+    };
+    expect(schemaAccepts(result)).toBe(true);
+    const error = expectValidatorInvalid(result);
+    expect(String(error.details?.['issues'])).toContain(
+      'meta.target.adapter: must equal meta.adapter',
+    );
+  });
+
+  it('validator-only: rejects finding.meta.target that differs from result meta.target', () => {
+    const result = makeResult();
+    result.findings[0]!.meta.target = {
+      ...result.findings[0]!.meta.target,
+      path: '/tmp/other.bin',
+    };
+    expect(schemaAccepts(result)).toBe(true);
+    const error = expectValidatorInvalid(result);
+    expect(String(error.details?.['issues'])).toContain(
+      'findings[0].meta.target: must equal meta.target',
+    );
+  });
+
+  it('validator-only: rejects finding.meta.tool, adapter or timestamp differing from result meta', () => {
+    const cases: Array<[string, (meta: Finding['meta']) => void]> = [
+      ['tool', (meta) => (meta.tool = 'other_tool')],
+      ['adapter', (meta) => (meta.adapter = 'other-adapter')],
+      ['timestamp', (meta) => (meta.timestamp = '2026-01-02T03:04:06.000Z')],
+    ];
+    for (const [field, mutate] of cases) {
+      const result = makeResult();
+      mutate(result.findings[0]!.meta);
+      expect(schemaAccepts(result)).toBe(true);
+      const error = expectValidatorInvalid(result);
+      expect(String(error.details?.['issues'])).toContain(
+        `findings[0].meta.${field}: must equal meta.${field}`,
+      );
+    }
   });
 });
 
@@ -481,5 +542,40 @@ describe('registry contract validation for tool descriptors', () => {
       );
       expect(error.message).toContain(reserved);
     }
+  });
+
+  it('accepts an inputSchema declaring JSON Schema draft 2020-12 and applies defaults', () => {
+    const descriptor = tool({
+      name: 'dialect_tool',
+      inputSchema: {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          minLength: { type: 'integer', minimum: 1, default: 4 },
+        },
+      },
+    });
+    const registry = createRegistry({ adapters: [adapter(descriptor)] });
+    expect(registry.findTool('dialect_tool')?.tool).toBe(descriptor);
+    expect(validateToolArgs(descriptor)).toEqual({ minLength: 4 });
+    expect(validateToolArgs(descriptor, { minLength: 7 })).toEqual({ minLength: 7 });
+    expect(() => validateToolArgs(descriptor, { minLength: 0 })).toThrow(WardError);
+  });
+
+  it('rejects an inputSchema declaring another dialect (draft-07) with an actionable hint', () => {
+    const error = expectInvalid(
+      tool({
+        name: 'draft07_tool',
+        inputSchema: {
+          $schema: 'http://json-schema.org/draft-07/schema#',
+          type: 'object',
+          additionalProperties: false,
+          properties: {},
+        },
+      }),
+    );
+    expect(error.message).toContain('invalid inputSchema');
+    expect(error.hint).toContain('2020-12');
   });
 });
