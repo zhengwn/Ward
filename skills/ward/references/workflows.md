@@ -98,20 +98,20 @@
 
 ## C. 错误恢复表（按 error code）
 
-CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical `ErrorPayload`），退出码 = `error.exitCode`。MCP `tools/call` 预期失败返回 `{ isError: true, content: [{ type: "text", text: <ErrorPayload JSON> }] }`。Phase 2 起错误码与退出码保持不变（仍为 10 个 code）；CLI `--json` 的 canonical 输出与错误格式不变。
+CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical `ErrorPayload`），退出码 = `error.exitCode`。MCP `tools/call` 预期失败返回 `{ isError: true, content: [{ type: "text", text: <ErrorPayload JSON> }] }`。Phase 2 起错误码与退出码保持不变（仍为 10 个 code；Phase 3 未新增错误码）；CLI `--json` 的 canonical 输出与错误格式不变。
 
-| Error code              | Exit | 含义                                                                                                                                             | 你该怎么做                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ----------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `INVALID_ARGUMENT`      | 2    | 命令/参数/selector 错误，或工具参数不合法（含无效 `rules` 选择、非法 `scope`）                                                                   | 读 `details.issues`（`path` + `message`）；用 `node dist/cli/main.js tools <kind>` 对照 `inputSchema` 修正；常见：无效 `pattern` 正则、`utf16le` 下奇数 `offset`、未知 `--args` 字段（`additionalProperties: false`）、缺失/非法 `scope`（需要 1..32 项精确 hostname 或 `*.example.com`，不含 scheme/port/path）、未知 `rules` 选择（读 `hint` / `details.availablePacks` / `details.availableRules` 中的可用 ids）。 |
-| `TARGET_NOT_FOUND`      | 3    | file target 的路径不存在                                                                                                                         | 核对 `details.target` / `details.path`（相对路径已解析为绝对路径）；确认文件存在后重试。                                                                                                                                                                                                                                                                                                                              |
-| `TARGET_NOT_A_FILE`     | 3    | file target 是目录或其他非普通文件（directory / URL target 由对应 source 的 adapter 处理）                                                       | 传入普通文件路径；不要尝试让 `generic-strings` 扫描目录。directory 或 URL 目标用正确的 `--kind` 与对应工具（如 website 用 `--kind website`）。                                                                                                                                                                                                                                                                        |
-| `TARGET_UNSUPPORTED`    | 3    | 没有 adapter 能处理该目标，或 `--kind` 不存在                                                                                                    | 对照 `details.knownKinds` 与 `node dist/cli/main.js targets`；用合法 `--kind` 或如实报告当前没有 adapter 支持（Phase 2 已支持 `generic-file` 与 `website`；其他 adapter 仍在 roadmap 中）。                                                                                                                                                                                                                           |
-| `TARGET_REJECTED`       | 3    | Adapter 拒绝目标：文件不可读/读取失败；或 website 目标 host 不在 `scope` allow-list、URL 非法/含凭据、`website_tls_audit` 目标不是 `https://` 等 | 本地目标检查文件权限与可读性；website 检查目标 URL 与 `scope`（目标 host 必须被覆盖，allow-list 只写 hostname 或 `*.example.com`）；`website_tls_audit` 遇到 `http://` 按 `hint` 改用 `website_audit`；scope 外/越权目标不要重试，先向用户确认授权与 scope（拒绝发生在发出任何请求之前）。                                                                                                                            |
-| `TOOL_NOT_FOUND`        | 4    | 未知工具，或该工具不属于当前 target kind                                                                                                         | 用 `node dist/cli/main.js tools <kind>` 查看 `details.availableTools`；不要尝试未注册工具名（例如尚未实现的 Phase 3+ 工具）。                                                                                                                                                                                                                                                                                         |
-| `MISSING_EXTERNAL_TOOL` | 5    | 缺少必需的外部 executable                                                                                                                        | 读 `hint`（即 `installHint`）与 `details.tool` / `details.purpose`；告诉用户安装哪个工具、怎么安装；**绝不伪造结果**。（Phase 2 内置的 `generic_strings_extract`、`website_audit`、`website_tls_audit` 不依赖外部工具。）                                                                                                                                                                                             |
-| `TOOL_EXECUTION_FAILED` | 1    | 工具/adapter 执行失败，包括 website 网络失败（DNS、连接、TLS、超时）                                                                             | 读 `message` / `details` / `details.cause`；website 的 TLS 校验失败时 `hint` 会建议使用 `website_tls_audit` 记录证书事实；重试一次 `--json` 取完整错误；仍失败则向用户报告为工具/网络故障，不要降级猜测、不要关闭 TLS 校验。                                                                                                                                                                                          |
-| `RESULT_INVALID`        | 1    | 结果不符合 evidence contract（含违规的 rule conclusion）                                                                                         | 读 `details.issues`；若来自自己构造的 conclusion envelope，按 `skills/ward/references/evidence-contract.md` 修正（缺 evidence/limitations/confidence/references；rule conclusion 缺 `cwe`/`severity`/`remediation`/`verification`/`rule` 或字段非法；agent conclusion 误带 `rule`；id 重复；`meta.target.adapter !== meta.adapter`；finding `meta` 与 result `meta` 不一致等）。                                      |
-| `INTERNAL_ERROR`        | 1    | 非预期内部错误                                                                                                                                   | 收集 `message` 与 `details` 报告给用户；不要静默忽略。                                                                                                                                                                                                                                                                                                                                                                |
+| Error code              | Exit | 含义                                                                                                                                                                                                                     | 你该怎么做                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INVALID_ARGUMENT`      | 2    | 命令/参数/selector 错误，或工具参数不合法（含无效 `rules` 选择、非法 `scope`、越界的本地审计参数）                                                                                                                       | 读 `details.issues`（`path` + `message`）；用 `node dist/cli/main.js tools <kind>` 对照 `inputSchema` 修正；常见：无效 `pattern` 正则、`utf16le` 下奇数 `offset`、未知 `--args` 字段（`additionalProperties: false`）、缺失/非法 `scope`（需要 1..32 项精确 hostname 或 `*.example.com`，不含 scheme/port/path）、未知 `rules` 选择（读 `hint` / `details.availablePacks` / `details.availableRules` 中的可用 ids）、本地参数越界/非整数（`maxFiles` 1..5000、`maxFileSizeBytes` 1024..16777216、`maxTotalBytes` 1024..67108864、`maxAsarEntries` 1..10000、`maxAsarEntryBytes` 1024..16777216）。 |
+| `TARGET_NOT_FOUND`      | 3    | file target 的路径不存在                                                                                                                                                                                                 | 核对 `details.target` / `details.path`（相对路径已解析为绝对路径）；确认文件存在后重试。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `TARGET_NOT_A_FILE`     | 3    | file target 是目录或其他非普通文件（directory / URL target 由对应 source 的 adapter 处理）                                                                                                                               | 传入普通文件路径；不要尝试让 `generic-strings` 扫描目录。directory 或 URL 目标用正确的 `--kind` 与对应工具（如 website 用 `--kind website`；本地前端目录用 `--kind web-frontend`，Electron 源码目录用 `--kind electron-app`）。                                                                                                                                                                                                                                                                                                                                                                    |
+| `TARGET_UNSUPPORTED`    | 3    | 没有 adapter 能处理该目标，或 `--kind` 不存在                                                                                                                                                                            | 对照 `details.knownKinds` 与 `node dist/cli/main.js targets`；用合法 `--kind` 或如实报告当前没有 adapter 支持（当前已支持 `generic-file`、`website`、`web-frontend`、`javascript-bundle`、`electron-app`、`asar-archive`；Phase 3 本地 kind 必须显式传 `--kind`，因为 `frontend`/`electron` 的 `detect()` 为 0）。                                                                                                                                                                                                                                                                                 |
+| `TARGET_REJECTED`       | 3    | Adapter 拒绝目标：文件不可读/读取失败；website host 不在 `scope`、URL 非法/含凭据、`website_tls_audit` 非 `https://`；本地 `javascript-bundle` 是二进制文件或 `asar-archive` header 畸形/损坏；directory target 不是目录 | 本地目标检查文件权限与可读性；website 检查目标 URL 与 `scope`（目标 host 必须被覆盖，allow-list 只写 hostname 或 `*.example.com`）；`website_tls_audit` 遇到 `http://` 按 `hint` 改用 `website_audit`；畸形/无效 ASAR 按 `hint` 改用 `--kind electron-app` 指向未打包源码目录（不要伪造或强行解析）；二进制 bundle 不可当文本扫描；scope 外/越权目标不要重试，先向用户确认授权与 scope（拒绝发生在发出任何请求之前）。                                                                                                                                                                             |
+| `TOOL_NOT_FOUND`        | 4    | 未知工具，或该工具不属于当前 target kind                                                                                                                                                                                 | 用 `node dist/cli/main.js tools <kind>` 查看 `details.availableTools`；不要尝试未注册工具名（例如尚未实现的 Phase 4+ 工具）。                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `MISSING_EXTERNAL_TOOL` | 5    | 缺少必需的外部 executable                                                                                                                                                                                                | 读 `hint`（即 `installHint`）与 `details.tool` / `details.purpose`；告诉用户安装哪个工具、怎么安装；**绝不伪造结果**。（所有当前内置工具 `generic_strings_extract`、`website_audit`、`website_tls_audit`、`frontend_audit`、`frontend_secret_scan`、`electron_audit` 均不依赖外部工具。）                                                                                                                                                                                                                                                                                                          |
+| `TOOL_EXECUTION_FAILED` | 1    | 工具/adapter 执行失败，包括 website 网络失败（DNS、连接、TLS、超时）或本地扫描中遇到的畸形归档条目/解析异常                                                                                                              | 读 `message` / `details` / `details.cause`；website 的 TLS 校验失败时 `hint` 会建议使用 `website_tls_audit` 记录证书事实；本地目标若为 ASAR 解析异常，检查归档并在适当时改用 `electron-app`；重试一次 `--json` 取完整错误；仍失败则向用户报告为工具/网络故障，不要降级猜测、不要关闭 TLS 校验。                                                                                                                                                                                                                                                                                                    |
+| `RESULT_INVALID`        | 1    | 结果不符合 evidence contract（含违规的 rule conclusion）                                                                                                                                                                 | 读 `details.issues`；若来自自己构造的 conclusion envelope，按 `skills/ward/references/evidence-contract.md` 修正（缺 evidence/limitations/confidence/references；rule conclusion 缺 `cwe`/`severity`/`remediation`/`verification`/`rule` 或字段非法；agent conclusion 误带 `rule`；id 重复；`meta.target.adapter !== meta.adapter`；finding `meta` 与 result `meta` 不一致等）。                                                                                                                                                                                                                   |
+| `INTERNAL_ERROR`        | 1    | 非预期内部错误                                                                                                                                                                                                           | 收集 `message` 与 `details` 报告给用户；不要静默忽略。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 **其他需要处理的情况**
 
@@ -119,27 +119,27 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
 - **`data.truncated: true`（generic-strings）**：不是错误，但结果不完整 → 用 `limitations` 给出的绝对字节偏移 + 1 作为 `offset`（配合 `limit`），或更高 `maxResults` / 更窄 `pattern` 跟进，并在报告中标注截断。
 - **Website 覆盖受限（不是错误）**：`data.truncated`、`bodyTruncated`（响应正文仅捕获前 16 KiB）、`probesSkipped`（因 `maxRequests` / `rateLimitPerSecond` 跳过 probe）、run `limitations` 中 blocked redirect（scope 外或超过 5 跳）或 request cap → 在报告 Limitations 中写明，不要断言未探测路径/未跟随重定向没有问题。
 - **无匹配（`returned: 0` / website 无 findings）**：结果仍合法（`findings: []` 或只有 observations），不能据此断言"文件/站点没有问题"——可能被 `minLength`/`pattern`/`encoding`/`limit` 过滤、文件被压缩/加密，或 website 的 probe 被跳过/响应被 CDN 改写；换个参数再扫或说明未覆盖的原因。
+- **本地前端/Electron 的 `data.truncated` / `filesSkipped` / `asarEntriesSkipped`（不是错误）**：达到 `maxFiles`/`maxFileSizeBytes`/`maxTotalBytes`、跳过超大小文件、符号链接（绝不跟随）、二进制/非文本文件、ASAR 的 `maxAsarEntries`/`maxAsarEntryBytes` 上限或 `node_modules/**` 条目时，run `limitations` 会列出原因；在报告中说明覆盖缺口，必要时在授权范围内提高 cap 重跑。
+- **本地前端/Electron 的 clean fixture 与误报**：干净的前端源码（无 secrets、仅 `.env.example`、无 sourceMappingURL/map、依赖固定、无 debug flag/unsafe pattern、外链带 integrity、严格 CSP meta）和加固后的 Electron 源码/ASAR 应产生 **零条 rule conclusions**；若出现 heuristic 结论，按 §F/§G 的 refutation 指南核对（占位符 key、dev-only 文件、服务端 CSP header、有意发布的 source map、第三方代码、扫描范围外 handler 等），**不要静默删除原始 finding**。
+- **本地 secret 掩码**：`maskedValue` 形如 `AKIA…12`（前 4 字符 + `…` + 后 2 字符；原值长度 < 10 时为 `<redacted>`）；私钥块为 `-----BEGIN ... PRIVATE KEY----- <redacted>`；`.env` 只有 key 名称。报告中只引用掩码值与 key 名称，**不要**索取或回显原始 secret；如用户需要轮换，只说明位置和类型。
 
 ---
 
-## D. Planned adapter workflows（计划中，尚未实现）
+## D. Shipped and planned adapter workflows
 
-**Phase 2 Option A 已实现 `website` adapter**（`website_audit`、`website_tls_audit`、rule pack `website`），其实际 workflow 见 §E；`generic-strings` / `generic-file` / `generic_strings_extract` 仍是 Phase 1 参考 adapter。下面 **D.2–D.6 均尚未实现**（名字与 target kinds 仍为计划/提议，最终以实际发布为准）；不要假装这些工具存在。
+**Phase 1** `generic-strings` / `generic-file` / `generic_strings_extract` 是参考 adapter（§A/§B）。**Phase 2 Option A** 已实现 `website` adapter（`website_audit`、`website_tls_audit`、rule pack `website`，workflow 见 §E）。**Phase 3 Option B** 已实现本地 Web frontend 与 Electron 审计：`frontend` adapter（`web-frontend` / `javascript-bundle`；`frontend_audit`、`frontend_secret_scan`；rule pack `frontend` 17 条，workflow 见 §F）与 `electron` adapter（`electron-app` / `asar-archive`；`electron_audit`；rule pack `electron` 25 条，workflow 见 §G）。下面 **D.3–D.6 仍尚未实现**（名字与 target kinds 仍为计划/提议，最终以实际发布为准）；不要假装这些工具存在。
 
-路线图顺序以 `docs/design.md` §6 为准：**Phase 3 为 Web frontend + Electron**；随后是 **server-config baseline**；`go-binary`、native PE/ELF/Mach-O（`ghidra`/`objdump` 等可选外部工具）、`.NET` assembly、mobile APK/IPA（`jadx`/`apktool`）等 **deferred**（Phase 2 之外）。当用户需要尚未实现的 adapter 时，如实说明尚未实现，并可先用 `generic_strings_extract` 做基础 strings 证据采集。
+路线图顺序以 `docs/design.md` §6 为准：**Phase 4/later Option C** 为 **server-config baseline**；`go-binary`、native PE/ELF/Mach-O（`ghidra`/`objdump` 等可选外部工具）、`.NET` assembly、mobile APK/IPA（`jadx`/`apktool`）等 **deferred**。当用户需要尚未实现的 adapter 时，如实说明尚未实现，并可先用 `generic_strings_extract` 做基础 strings 证据采集（或对本地前端/Electron 使用 Phase 3 工具）。
 
 ### D.1 website（Phase 2 Option A，已实现）
 
 - **Status**：已在 Phase 2 Option A 实现（target kind `website`，`source: "url"`；tools `website_audit`、`website_tls_audit`；rule pack `website` v1.0.0 含 25 条规则；evidence kinds `http`/`tls`）。
 - **Workflow**：见本文 **§E. Website 安全基线审计**（授权与 scope、CLI/MCP 调用、observations 与 rule conclusions 解读、false-positive 处理、报告与 limitations）。
 
-### D.2 javascript / Electron（Phase 3，计划中）
+### D.2 Web frontend / Electron（Phase 3 Option B，已实现）
 
-- **Goal**：分析 JS bundle、source map、`package.json` 与 Electron ASAR 内容，定位原始源码/配置/endpoint/硬编码值。
-- **Prerequisites**：自有或授权的应用产物；未来 target kinds 计划为 `javascript-bundle` / `electron-app` / `asar-archive`（directory/file targets）；仅用 Node 内建能力（可选 source map 解析），无外部 binary。
-- **Steps（计划）**：识别打包类型 → 列出文件（ASAR/archive）→ 解析 source map 还原原始文件与行号 → 检索配置/endpoint/密钥线索 → 用 `location` evidence（`{ line, column }`）交叉核对。
-- **Evidence expectations（计划）**：`kind: "json"`（package.json 字段）、`kind: "string"` 或 `"location"`（源码位置），`extra` 记录原始文件/包内路径。
-- **Limitations to state**：不执行 JS；混淆/压缩代码可能无法还原；source map 缺失时只能给 bundle 级位置。
+- **Status**：已在 Phase 3 Option B 实现。`frontend` adapter（target kinds `web-frontend` directory、`javascript-bundle` file；tools `frontend_audit`、`frontend_secret_scan`；rule pack `frontend` v1.0.0 含 17 条规则）与 `electron` adapter（target kinds `electron-app` directory、`asar-archive` file；tool `electron_audit`；rule pack `electron` v1.0.0 含 25 条规则）。本地只读、离线；无外部工具；无新增 npm 依赖；`detect()` 为 0，需显式 `--kind`。
+- **Workflow**：前端见本文 **§F. Web frontend 审计**；Electron/ASAR 见本文 **§G. Electron 审计**（目标识别、授权边界、参数与 `--kind`、observations/rule conclusions 解读、误报反驳、remediation 模板与 limitations）。
 
 ### D.3 go-binary（deferred，计划中）
 
@@ -173,7 +173,7 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
 - **Evidence expectations（计划）**：元数据 `json`，IL/源码位置 `location`，字符串 `string`。
 - **Limitations to state**：外部工具版本与许可证差异；混淆/加壳程序集覆盖有限；静态结果不等同于运行时行为。
 
-当这些 adapter 实现后，`skills/ward/SKILL.md` 与本文件（以及 `docs/design.md` §6）会一起更新（每个 adapter 必须同时交付 descriptors、tests、skill workflow 与 evidence kinds）。**不要把本节的计划名称当作已发布工具**。
+当这些 deferred adapter 实现后，`skills/ward/SKILL.md` 与本文件（以及 `docs/design.md` §6）会一起更新（每个 adapter 必须同时交付 descriptors、tests、skill workflow 与 evidence kinds）。**不要把 D.3–D.6 的计划名称当作已发布工具**。
 
 ---
 
@@ -261,3 +261,305 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
 - 限速/请求上限（`rateLimitPerSecond`、`maxRequests`）可能截断探测；重定向只在 scope 内跟随（最多 5 跳），scope 外重定向被阻止并写入 run `limitations`。
 - Rule conclusions 是静态 deterministic claims（带 `confidence` 与 `verification`）；heuristic 规则（如有）为 `unverified`；它们不等于可利用性/impact confirmation。
 - 结论受采集时点影响；修复建议由规则/agent 给出，Ward 不修改目标，修复后需重新运行工具验证。
+
+---
+
+## F. Web frontend 审计（`frontend_audit` + `frontend_secret_scan`，Phase 3 Option B 已实现）
+
+**Goal**
+
+对**已获授权**的本地 Web 前端目标（源码树、构建产物目录，或单个 JS/CSS bundle）做只读、离线的静态安全基线审计：采集硬编码 secret、source map 暴露/内嵌源码、提交的 `.env`、debug 配置、依赖版本范围、unsafe DOM/代码 patterns、外部资源 SRI、HTML CSP meta 等 observation 与 normalized facts，并产出 rule-backed conclusions（带 `severity`、`cwe`、`confidence`、`verification`、`remediation`）。**不执行 JavaScript、不发起网络请求、不修改目标。**
+
+**Prerequisites**
+
+- **授权与范围**：目标是你拥有或获授权的本地目录/文件。记录目标路径、授权依据、是否包含构建产物、scope 外内容与停止条件。仅做**本地只读文件**分析：不运行目标代码/构建命令、不安装依赖、不访问发现到的 URL/endpoint、不启动浏览器或应用；发现 secret 只报告掩码值，不在报告/对话中回显原始值。
+- **目标类型与 `--kind`**：`frontend` adapter 的 `detect()` 恒为 `0`，调用时必须显式指定：
+  - `--kind web-frontend`：目录 target（`source: "directory"`），web 前端项目源码树或构建输出。目录 walk 跳过 `.git`、`.hg`、`.svn`、`node_modules`、`.cache`、`.turbo`、`.parcel-cache`、`__pycache__`、`.venv`；隐藏文件/目录（以 `.` 开头）**不会**被自动跳过（除上述 skipDirs），所以 `.env`/`.env.*` 会被发现。二进制文件、非文本扩展名与符号链接被跳过（symlink 绝不跟随）；跳过/截断会计数并写入 run `limitations`，`data.truncated` 标明是否截断。
+  - `--kind javascript-bundle`：单个 JS/CSS bundle 文件（`source: "file"`）；evidence `source` 使用文件 basename；文件按 cap 读取，二进制文件（前 8192 字节含 NUL）会被 `TARGET_REJECTED` 拒绝，绝不按文本乱解析。
+  - `meta.target`：目录 target 为绝对路径且**无 `sizeBytes`/`sha256`**；`javascript-bundle` 为 file target，带 `sizeBytes`/`sha256`。
+- Ward 已 build（`npm run build`），无需外部工具，无额外 npm 依赖；本地工具始终离线。
+
+**Steps**
+
+1. **发现并读取工具描述**（`description`/`returns`/`inputSchema`/`limitations`）：
+   ```sh
+   node dist/cli/main.js targets
+   node dist/cli/main.js tools frontend
+   node dist/cli/main.js tools web-frontend --json
+   node dist/cli/main.js tools javascript-bundle --json
+   ```
+2. **区分源码树与构建产物**：确认目标是源码目录、构建输出目录（如 `dist/`）还是单个 bundle；构建产物中的 `.map`、`.env` 残留、minified patterns 与源码树的 debug 配置可能有不同含义（见 false-positive 部分）。只扫描授权范围内的路径。
+3. **选择工具**：
+   - `frontend_audit`：完整审计（secrets + source maps + env + debug config + dependencies + unsafe patterns + SRI/CSP meta），输出各类 observations 与 rule conclusions。
+   - `frontend_secret_scan`：仅硬编码 secret 扫描（同样扫描 `.map` 的 `sourcesContent` 虚拟源文件；不产出 source map/env/pattern 等 observations），适合快速凭据排查或 CI 门禁。
+   - 只想看原始事实时传 `"rules":"none"`；只想运行前端规则时传 `"rules":"frontend"` 或具体 rule id。
+4. **理解参数与默认值**（两个工具相同；`target`/`kind` 是 CLI/MCP wrapper 参数）：
+   - `rules`（可选，string 或 1..50 项 string 数组）：省略或 `"default"` 评估全部内置 packs（`website` 25 + `frontend` 17 + `electron` 25 = 67 条；本工具只提供 `frontend.*` facts，其他 pack 规则不匹配）；`"none"` 只返回 observations；pack id（`"frontend"`）、rule id（如 `"frontend.sourcemap.exposed"`）或数组选择特定规则；未知选择 → `INVALID_ARGUMENT`，`hint`/`details.availablePacks`/`details.availableRules` 列出可用 ids。
+   - `maxFiles`：整数 1..5000，默认 **1000**；`maxFileSizeBytes`：整数 1024..16777216，默认 **2097152**（2 MiB）；`maxTotalBytes`：整数 1024..67108864，默认 **16777216**（16 MiB）。超 cap 停止扫描并置 `data.truncated: true`，同时写 run `limitations`；超过 `maxFileSizeBytes` 的文件跳过不部分读取并计入 `filesSkipped`。
+5. **运行审计**（占位路径替换为已授权目标）：
+   ```sh
+   node dist/cli/main.js run frontend_audit --target ./my-web-app --kind web-frontend --json
+   node dist/cli/main.js run frontend_audit --target ./my-web-app --kind web-frontend --args '{"rules":"none"}' --json
+   node dist/cli/main.js run frontend_audit --target ./my-web-app --kind web-frontend --args '{"rules":["frontend.sourcemap.exposed","frontend.csp.missing-meta"]}' --json
+   node dist/cli/main.js run frontend_audit --target ./dist/app.js --kind javascript-bundle --args '{"rules":"frontend"}' --json
+   node dist/cli/main.js run frontend_secret_scan --target ./my-web-app --kind web-frontend --json
+   ```
+   MCP `tools/call` 示例：
+   ```json
+   {
+     "name": "frontend_audit",
+     "arguments": {
+       "target": "/abs/path/my-web-app",
+       "kind": "web-frontend",
+       "rules": "frontend",
+       "maxFiles": 1000
+     }
+   }
+   ```
+6. **读取输出**：
+   - **`frontend_audit` observations（先于 rule conclusions）**：确定性 ids 为 `frontend_audit:obs:secret-<n>`、`frontend_audit:obs:sourcemap-<n>`、`frontend_audit:obs:env-<n>`、`frontend_audit:obs:debug-<n>`、`frontend_audit:obs:dependencies`、`frontend_audit:obs:pattern-<n>`、`frontend_audit:obs:sri-<n>`、`frontend_audit:obs:csp-<n>`。每个 fact 的 `observationId` 指向其 observation；多个 dependency facts 共享 `frontend_audit:obs:dependencies`。secret findings 保持 observations（`kind` 与 fact `frontend.secret`，含 `maskedValue` 但**绝无原始 secret**）；rule conclusions 引用这些 observation ids 并复制其掩码后的 evidence。
+   - **`frontend_secret_scan`**：observation id `frontend_secret_scan:obs:secret-<n>`；干净 source map（`sourcesContent` 无 secret）不产生 secret finding。
+   - **`data`**：`frontend_audit` = `{ targetKind, filesScanned, filesSkipped, bytesRead, truncated, observations: { secrets, sourceMaps, envFiles, debugConfigs, dependencies, patterns, sri, csp }, rulePacks, rulesEvaluated, rulesMatched }`（`dependencies` 为 dependency fact/条目数）；`frontend_secret_scan` = `{ targetKind, filesScanned, filesSkipped, bytesRead, truncated, secretsFound, rulePacks, rulesEvaluated, rulesMatched }`。`rulePacks` 为 `[{ id, version }]`。`summary` 是确定性的扫描文件/各类 observation/结论计数。
+   - **Rule conclusions（默认，排在 observations 之后）**：id 为 `frontend_audit:rule:<ruleId>`（重复匹配追加 `:2`、`:3`...；`frontend_secret_scan:rule:<ruleId>`），带 `rule: { id, pack: "frontend", version: "1.0.0" }`、`cwe`、`severity`、`confidence`、`verification`、`references`（同 result 的 backing observation id）、复制自 observation 的掩码 `evidence`、`remediation { summary, steps, links }` 与 `limitations`。
+7. **解读前端规则（pack `frontend` v1.0.0，17 条）**：
+
+   | Rule id                                 | Kind                                    | Severity | CWE      | Confidence | Verification | 检查内容 / 含义                                                                                                           |
+   | --------------------------------------- | --------------------------------------- | -------- | -------- | ---------- | ------------ | ------------------------------------------------------------------------------------------------------------------------- |
+   | `frontend.secret.private-key`           | `frontend.secret.private-key`           | high     | CWE-321  | 0.75       | unverified   | 检测到私钥块（header 掩码，body 不输出）                                                                                  |
+   | `frontend.secret.cloud-key`             | `frontend.secret.cloud-key`             | high     | CWE-798  | 0.7        | unverified   | AWS access key / Google API key / Stripe live key 等云密钥模式                                                            |
+   | `frontend.secret.token`                 | `frontend.secret.token`                 | high     | CWE-798  | 0.7        | unverified   | GitHub/Slack token 或 JWT 模式                                                                                            |
+   | `frontend.secret.generic-assignment`    | `frontend.secret.generic-assignment`    | medium   | CWE-798  | 0.55       | unverified   | 引号赋值形式的 secret key（值长度 >= 12，跳过明显占位符）                                                                 |
+   | `frontend.sourcemap.exposed`            | `frontend.sourcemap.exposed`            | medium   | CWE-540  | 0.9        | verified     | JS/CSS 有 `sourceMappingURL` 且对应 `.map` 存在（或树中存在裸 `.map`）                                                    |
+   | `frontend.sourcemap.sources-content`    | `frontend.sourcemap.sources-content`    | high     | CWE-540  | 0.95       | verified     | 上述 map 可解析且含非空 `sourcesContent`（原始源码泄漏）                                                                  |
+   | `frontend.env.committed`                | `frontend.env-file`                     | medium   | CWE-538  | 0.85       | verified     | 发现 `.env`/`.env.*` 文件（跳过 `.env.example`/`.sample`/`.template`/`.dist`；只记录 key 名称）                           |
+   | `frontend.debug.config`                 | `frontend.debug-config`                 | low      | CWE-489  | 0.65       | unverified   | debug/development 配置指标（`node-env-development`、`debug-true`、`dev-flag-true`、`mode-development`）                   |
+   | `frontend.dependency.unpinned`          | `frontend.dependency`                   | low      | CWE-1395 | 0.9        | verified     | `package.json` 依赖版本范围为 `*`、`latest`、`x`、`>=0`、`>=0.0.0` 或远程地址（`http://`、`https://`、`git+`、`github:`） |
+   | `frontend.pattern.postmessage-wildcard` | `frontend.pattern.postmessage-wildcard` | medium   | CWE-346  | 0.7        | unverified   | `postMessage` 使用通配 `*` 目标源                                                                                         |
+   | `frontend.pattern.eval`                 | `frontend.pattern.eval`                 | medium   | CWE-95   | 0.6        | unverified   | `eval(...)` 调用                                                                                                          |
+   | `frontend.pattern.innerhtml`            | `frontend.pattern.innerhtml`            | medium   | CWE-79   | 0.55       | unverified   | `innerHTML` 赋值                                                                                                          |
+   | `frontend.pattern.target-blank`         | `frontend.pattern.target-blank`         | low      | CWE-1022 | 0.85       | verified     | `<a target="_blank">` 且 `rel` 不含 `noopener`/`noreferrer`                                                               |
+   | `frontend.pattern.token-storage`        | `frontend.pattern.token-storage`        | low      | CWE-922  | 0.55       | unverified   | token 写入浏览器存储（localStorage/sessionStorage 等）                                                                    |
+   | `frontend.sri.missing`                  | `frontend.sri`                          | medium   | CWE-353  | 0.85       | verified     | 外部 `<script src>` / `<link rel="stylesheet" href>`（仅 `http(s)://` 或 `//`）缺少 `integrity`                           |
+   | `frontend.csp.missing-meta`             | `frontend.csp-meta`                     | low      | CWE-693  | 0.8        | verified     | HTML/JSX 中没有 CSP meta（`hasMetaCsp === false`）                                                                        |
+   | `frontend.csp.weak-meta`                | `frontend.csp-meta`                     | medium   | CWE-693  | 0.8        | verified     | 有 CSP meta 但含 `unsafe-inline` 或裸 `*` 源                                                                              |
+   - **Verified vs unverified**：`verified` 是确定性直接检查（map 是否存在/含 `sourcesContent`、env 文件存在、依赖版本字符串、HTML 标签属性、CSP meta 内容）；`unverified` 是静态模式/启发式检查（secret 模式、debug 指标、unsafe patterns 等），存在不等于可利用或真实凭据。Secret 规则全部为 `unverified`（`confidence` 0.55–0.75）：只能说明匹配到该模式，不能证明 secret 有效、属于生产环境或被使用。
+   - **Source-map 规则**：`frontend.sourcemap.exposed` 与 `frontend.sourcemap.sources-content` 均来自 `frontend.source-map` fact（`file`、`mappingUrl`、`mapFile`、`mapIsPresent`、`mapHasSourcesContent`、`mapSourcesCount`、`mapParseError`）；map 无效 JSON 时 `mapParseError` 记入 observation/limitation，不崩溃。内嵌源码中的 secret 会以 `<map 相对路径> → <sources[i]>` 作为 `source` 报告，且值已掩码。
+   - **Secrets/env**：`.env` fact 只包含排序去重的 key 名称（最多 50 个）与 `keyCount`，绝不包含值。有 `frontend.secret` facts 时，`frontend_secret_scan` 与 `frontend_audit` 的 secret observations/结论只显示 `maskedValue`（长度 >= 10：前 4 字符 + `…` + 后 2 字符；否则 `<redacted>`；私钥块为 `-----BEGIN ... PRIVATE KEY----- <redacted>`）。不要尝试从掩码还原或向用户索取原始值。
+
+8. **交叉验证与 false-positive / refutation**：逐条复查 observation 的 `source` + `location { line, column }`、`json` 的 `extra.keyPath` 与掩码 `snippet`，确认 rule conclusion 的 `references` 对应同 result 的 observation。只读复查（读文件/manual inspection），**不要**执行 JS、启动 dev server、访问发现到的 URL、安装依赖或修改目标。常见需要反驳/降级的场景：
+   - **占位符/示例 key**：内置 detector 会跳过 `changeme`、`your_`、`example`、`placeholder`、`<...>`、`redacted`、`undefined`、`null`、`process.env`、`xxx`、`****` 等明显占位符，但自定义示例值（如文档/测试 fixture 中的假 key）仍可能触发；核对是否为测试/示例/已吊销/非生产值，必要时写 refuted 说明。
+   - **Dev-only 文件**：`.env.development`、本地 debug 配置、开发专用 bundle 可能不在生产产物中；确认该文件是否随目标部署/分发，报告中说明上下文并调整 severity/confidence。
+   - **服务端 CSP headers**：工具只检查 HTML/JSX 静态文件中的 `<meta http-equiv="Content-Security-Policy">`；缺少 meta **不证明**站点没有 CSP（可能由服务器 HTTP header 提供）。不要把 `frontend.csp.missing-meta` 直接升级为"无 CSP 防护"；标注还需检查部署层 headers。
+   - **有意发布的 source map**：某些公开库/开源站点有意随产物发布 source map；仍会暴露源码（若含 `sourcesContent` 风险更高），但需结合项目政策判断是否 refute 或降级。
+   - **SRI 不适用**：SRI 只对跨源/外部 `http(s)://` 或 `//` 的 `<script>`/`<link rel=stylesheet>` 有意义；同源相对路径、动态注入脚本或带 CORS 限制的资源可能无法加 `integrity`，应说明原因而非机械修复。
+   - **第三方/vendor 代码**：`node_modules` 被跳过，但仓库内 vendored/minified 第三方 bundle 仍会被扫描；其中的 `eval`/`innerHTML`/`postMessage('*')`/token storage 可能不是你的代码。核对文件来源，报告中区分第一方代码与 vendored 代码，必要时 refute 或降级。
+   - **Patterns 语境**：`innerHTML` 可能来自常量/已净化内容；`eval` 可能仅用于 dev tooling；`postMessage('*')` 可能不携带敏感数据或已校验 `event.origin`；`token-storage` 可能是非敏感 UI 状态或短的公开 token。核对上下文再定结论。
+   - **未固定依赖**：`workspace:*`、内部 registry 或有意跟随主分支的远程依赖可能被标为 unpinned/remote；确认项目依赖策略，必要时 refute/降级。
+   - **截断/跳过**：`data.truncated`、`filesSkipped` 与 run limitations（maxFiles/maxFileSizeBytes/maxTotalBytes、跳过 symlink/binary/非文本）意味着未覆盖全部文件；不要断言未扫描部分安全。
+   - 处理原则：**不要编辑、删除或静默丢弃原始工具 result/finding**。保留原 finding 引用（id + rule id + 被引用 observation id），在报告中写带 `verification: { status: "refuted", method/notes }` 的说明或独立 agent conclusion（`findingType: "conclusion"`、`confidence`、`references`、`evidence`、`limitations`；**省略 `rule`**；`severity`/`remediation` 可选）。
+9. **Remediation 报告模板**：按以下结构输出：
+   1. **Summary** — 一句话结论 + 关键 findings（突出 high 且 verified 的 source map `sourcesContent`、私钥/云密钥/token 模式等；secret 只写掩码值）。
+   2. **Scope & authorization** — 目标本地路径、授权依据、target kind（`web-frontend`/`javascript-bundle`）、范围边界与未覆盖内容（跳过目录/截断）。
+   3. **Target metadata** — `meta.target`（path/kind/adapter；目录无 `sizeBytes`/`sha256`，单文件有）、tool、timestamp、wardVersion；`data` 中 `filesScanned`/`filesSkipped`/`bytesRead`/`truncated`/`observations` 计数/`rulePacks`/`rulesEvaluated`/`rulesMatched`。
+   4. **Observations** — 按类别（secrets/source maps/env/debug/dependencies/patterns/SRI/CSP）列 observation id、关键事实（相对路径 + line/column、掩码值、key 名称列表）与 evidence 引用。
+   5. **Rule-backed conclusions** — 每条列 id、rule `{ id, pack, version }`、CWE、severity、confidence、verification、references、evidence 与 remediation。
+   6. **Agent conclusions & verification** — 独立判断或 refutation（`confidence`、`references`、`evidence`、`limitations`；省略 `rule`）。
+   7. **Remediation** — 按 severity 与 confidence（及 verification 状态）排序：先处理 high 且 verified 的问题（`sourcesContent` 源码泄漏、私钥/云密钥/token 等），再处理 medium/low（未固定依赖、debug 配置、unsafe patterns、SRI、CSP meta）。具体建议：从源码/产物移除并**轮换**泄露的凭据（改为服务端/环境注入）；不要把含 `sourcesContent` 的 source map 随生产发布（或限制访问/关闭 `devtool`）；将 `.env` 移出仓库并加入 `.gitignore`、轮换其中凭据；关闭生产 debug flags；固定依赖版本；用 `textContent`/安全模板替代 `innerHTML`、避免 `eval`、给 `target="_blank"` 加 `rel="noopener noreferrer"`、避免把敏感 token 存入 `localStorage`；为外部脚本/样式加 `integrity`（配合 CORS）；部署严格 CSP（meta 或 header，避免 `unsafe-inline` 与裸 `*`）。说明 **Ward 只给建议、不修改目标**。
+   8. **Limitations** — result/finding limitations + 未测试内容（见下）。
+   9. **Next steps** — 建议的后续只读验证（人工复核、CI 重新运行、轮换凭据后复扫）；不提供 exploitation 步骤。
+
+**Evidence expectations**
+
+- 复用既有 evidence kinds（**无新增 kind**）：文本匹配用 `location`（`source` 为相对 target root 的正斜杠路径，单文件 target 为 basename；`location { line, column }` 为 1-based；`snippet` ≤200 字符、已对 secret 掩码；`note` 说明检查项）；`package.json` 依赖用 `json`（`source: "package.json"`、`extra.keyPath`）；app 级事实用 `file`；source-map 内嵌源码用 `source: "<map 相对路径> → <sources[i]>"`（有界、绝不 dump map 正文）。
+- `env` observation 的 `data` 含 `{ file, keyNames, keyCount }`，绝不包含值；secret observation/fact 只含 `maskedValue` 与 label/category/keyName/file/line/column；任何 result 字段（evidence `data`/`snippet`/`note`/`extra`、finding `data`/`summary`/`limitations`、`result.data`、run limitations）都不得出现原始 secret。
+- 确定性 ids 与 rule conclusions 引用规则同 §E 所述：observations 均有 `<tool>:obs:<group>-<n>`（`dependencies` 无 `-<n>`），rule conclusions 为 `<tool>:rule:<ruleId>`（重复匹配 `:2`、`:3`...），`references` 指向同 result 的 observation ids，`evidence` 复制自对应 observation；确认的 rule conclusion 必须带 `rule`/`cwe`/`severity`/`confidence`/`verification`/`references`/`remediation`。
+- `meta.target.kind` 为 `web-frontend` 或 `javascript-bundle`，`adapter` 为 `frontend`；目录 target 无 `sizeBytes`/`sha256`，单文件 target 有；每个 finding 的 `meta` 与 result `meta`（target/tool/adapter/timestamp）一致。
+
+**Limitations to state**
+
+- 仅做静态、离线、只读的本地文件分析：**不执行 JavaScript**、不构建、不发起网络请求、不验证发现的 secret 是否有效/是否属于生产环境；`frontend_secret_scan` 只匹配 curated 模式，可能漏掉自定义格式的凭据。
+- 目录 walk 只读取 text-like 扩展名与 `.env`/`.env.*`；跳过 `.git`/`.hg`/`.svn`/`node_modules`/`.cache`/`.turbo`/`.parcel-cache`/`__pycache__`/`.venv`、二进制/非文本文件与符号链接（symlink 不跟随）；`maxFiles`/`maxFileSizeBytes`/`maxTotalBytes` 可能截断扫描（`data.truncated`、`filesSkipped`、limitations）；未扫描部分不代表安全。
+- Source map 解析仅针对 JSON 格式且有大小上限；无效/缺失 map 记录为 `mapParseError`/limitation，不还原混淆代码；源码树与构建产物可能不同步。
+- Patterns/debug/SRI/CSP meta 是静态文本/HTML 启发式（如 SRI 只检查外部 `http(s)://`/`//` 资源，CSP 只检查 HTML 中的 meta，不检查服务端 header）；minified/动态生成代码、框架运行时注入、服务端模板可能产生漏报或误报。
+- Secret 检测是静态模式匹配（private key、AWS/Google/Stripe/GitHub/Slack/JWT、通用赋值），不验证/不使用 secret；只输出掩码值；`.env` 只报告 key 名称；`.map` 的 `sourcesContent` 作为虚拟源文件扫描。
+- 结论基于扫描时点的本地文件快照；修复建议由规则/agent 给出，Ward 不修改目标，修复后需重新运行工具验证。
+
+---
+
+## G. Electron 审计（`electron_audit`，Phase 3 Option B 已实现）
+
+**Goal**
+
+对**已获授权**的本地 Electron 应用（未打包源码目录 `electron-app` 或打包归档 `asar-archive`）做只读、离线的静态安全基线审计：采集 `webPreferences`、CSP meta、`contextBridge`/`ipcRenderer` 暴露、导航/权限 handler、`shell.openExternal`、证书校验绕过、auto-update 配置与内嵌 secret 等 observations/normalized facts，并产出 rule-backed conclusions。**不执行目标代码、不启动应用、不发起网络请求、不把 ASAR 解包落盘。**
+
+**Prerequisites**
+
+- **授权与范围**：目标为你拥有或获授权的本地 Electron 源码目录或 `app.asar`；记录路径、授权依据、是否包含 unpacked 资源（`app.asar.unpacked` 不在扫描范围内）、停止条件。仅做本地只读磁盘访问；不启动 Electron 应用、不运行 `npm install`、不执行归档内代码、不联网；发现 secret 只报告掩码值。
+- **目标类型与 `--kind`**：`electron` adapter 的 `detect()` 恒为 `0`，必须显式指定：
+  - `--kind electron-app`：未打包 Electron 应用源码目录（`source: "directory"`），走与前端相同的目录 walk guardrails（跳过 `.git`/`.hg`/`.svn`/`node_modules`/`.cache`/`.turbo`/`.parcel-cache`/`__pycache__`/`.venv`、二进制/非文本、符号链接不跟随；`maxFiles`/`maxFileSizeBytes`/`maxTotalBytes` 上限；`data.truncated` + limitations）。`meta.target` 为绝对路径，无 `sizeBytes`/`sha256`。
+  - `--kind asar-archive`：单个 Electron ASAR 归档（`source: "file"`）。`validateTarget` 先只解析 header 并做大小边界检查；畸形/损坏 header → `TARGET_REJECTED`，`hint` 为 `Pass a valid Electron ASAR archive or use --kind electron-app for unpacked sources.`。`meta.target` 为绝对路径，带 `sizeBytes`/`sha256`。
+- **ASAR 格式与边界（内存解析，纯 TS）**：前 8 字节为 `[uint32LE payloadSize=4][uint32LE headerBufLength]`；`headerBuf`（长度 `headerBufLength`）包含 Pickle `[uint32LE payloadSize][int32LE jsonByteLength][UTF-8 JSON header][4 字节对齐零填充]`；`headerSize = headerBufLength - payloadSize`，JSON 字符串长度 = `int32LE(headerSize)`，JSON 起始于 `headerSize + 4`。JSON header 形如 `{ files: { <name>: directory { files } | file { offset: "<decimal string>", size, executable?, unpacked? } | link { link } } }`，文件数据 offset 相对 `8 + headerBufLength`。**Guardrails**：`headerBufLength > 0` 且 `<= min(archiveSize - 8, 4 MiB)`；JSON 解析失败/缺少 `files`/offset 越界/不支持的 entry shape → 清晰错误（header 畸形在 `validateTarget` → `TARGET_REJECTED`；运行中发现 → `TOOL_EXECUTION_FAILED` 或跳过并记 limitation，绝不崩溃）；文件条目读取 bounds-check（`offset + size <= archiveSize` 且 `size <= maxAsarEntryBytes`，超限条目跳过、计数、`truncated: true` + limitation）；`maxAsarEntries` 上限；目录与 link 跳过；**跳过 `node_modules/**` 条目不进入**（计数 + limitation）；二进制（NUL 字节）与非文本扩展名/名称条目跳过并计数；越界/畸形单个条目跳过并记 limitation + `truncated`。**绝不写盘、不解包、不执行**。归档内条目的证据 `source` 为 `<archive basename>:<entry path>`（如 `app.asar:dist/main.js`），`location` 为条目内容内的 1-based 行/列，`snippet` 已对 secret 掩码。
+- Ward 已 build（`npm run build`），无外部工具，无额外 npm 依赖；本地工具始终离线。
+
+**Steps**
+
+1. **发现并读取工具描述**：
+   ```sh
+   node dist/cli/main.js targets
+   node dist/cli/main.js tools electron
+   node dist/cli/main.js tools electron-app --json
+   node dist/cli/main.js tools asar-archive --json
+   ```
+2. **区分源码目录与 ASAR**：未打包源码用 `--kind electron-app`（可看到 `preload.js`、多个 main 文件、构建脚本；若曾运行过打包工具也可能同时存在 `.map`/`package.json`）；发布产物用 `--kind asar-archive`（只扫描归档内文本条目；`node_modules/**` 被跳过）。不要解包 ASAR 到磁盘，也不要执行应用来"确认"。
+3. **运行审计**：
+   ```sh
+   node dist/cli/main.js run electron_audit --target ./my-electron-app --kind electron-app --json
+   node dist/cli/main.js run electron_audit --target ./my-electron-app --kind electron-app --args '{"rules":"none"}' --json
+   node dist/cli/main.js run electron_audit --target ./my-electron-app --kind electron-app --args '{"rules":"electron","maxFiles":2000}' --json
+   node dist/cli/main.js run electron_audit --target ./app.asar --kind asar-archive --json
+   node dist/cli/main.js run electron_audit --target ./app.asar --kind asar-archive --args '{"maxAsarEntries":2000,"maxAsarEntryBytes":2097152,"rules":"electron"}' --json
+   ```
+   MCP `tools/call` 示例：
+   ```json
+   {
+     "name": "electron_audit",
+     "arguments": {
+       "target": "/abs/path/app.asar",
+       "kind": "asar-archive",
+       "rules": "electron",
+       "maxAsarEntries": 2000
+     }
+   }
+   ```
+4. **理解参数与默认值**（`target`/`kind` 为 wrapper 参数）：
+   - `rules`：省略或 `"default"` 评估全部内置 packs（67 条；只提供 `electron.*` facts，其他 pack 规则不匹配）；`"none"` 只返回 observations；`"electron"`、rule id 或数组选择特定规则；未知选择 → `INVALID_ARGUMENT` 并列出可用 ids。
+   - `maxFiles` 整数 1..5000 默认 **1000**；`maxFileSizeBytes` 整数 1024..16777216 默认 **2097152**；`maxTotalBytes` 整数 1024..67108864 默认 **16777216**；`maxAsarEntries` 整数 1..10000 默认 **2000**；`maxAsarEntryBytes` 整数 1024..16777216 默认 **2097152**。超 cap/跳过条目/越界/超限都在 run `limitations` 说明并置 `data.truncated`（目录 walk 的跳过 symlink/二进制/非文本不会单独置 `truncated`，但会在 limitations 报告）。
+5. **读取输出**：
+   - **Observations（先于 rule conclusions）**：确定性 ids `electron_audit:obs:web-preferences-<n>`、`electron_audit:obs:csp-<n>`、`electron_audit:obs:context-bridge-<n>`、`electron_audit:obs:navigation-<n>`、`electron_audit:obs:open-external-<n>`、`electron_audit:obs:cert-validation-<n>`、`electron_audit:obs:auto-update-<n>`、`electron_audit:obs:secret-<n>`。navigation 与 auto-update 为 app 级事实（同一 observation 可被多个 facts 引用）；可选 `package.json` observation 不是规则所必需。
+   - **`data`**：`{ targetKind, filesScanned, filesSkipped, bytesRead, truncated, asarEntriesScanned, asarEntriesSkipped, observations: { webPreferences, csp, contextBridge, navigation, openExternal, certValidation, autoUpdate, secrets }, rulePacks, rulesEvaluated, rulesMatched }`；`electron-app` 时 `asarEntriesScanned` / `asarEntriesSkipped` 为 `null`；`asar-archive` 时为数字（`filesScanned` = 扫描的条目数）。ASAR 跳过/超限/越界会置 `truncated: true` 并写 limitations。`summary` 为确定性的文件/条目/observation/结论计数。
+   - **Rule conclusions**：id `electron_audit:rule:<ruleId>`（重复匹配 `:2`、`:3`...），带 `rule: { id, pack: "electron", version: "1.0.0" }`、`cwe`、`severity`、`confidence`、`verification`、`references`（同 result observation id）、复制的掩码 `evidence`、`remediation` 与 `limitations`。
+   - **Facts 字段**（`src/rules/facts.ts`）：`electron.web-preferences`（`nodeIntegration`/`contextIsolation`/`sandbox`/`webSecurity`/`allowRunningInsecureContent`/`enableRemoteModule` 为 `true|false|null`，`preload` 为 literal 或 `null`）；`electron.html-csp`（`hasMetaCsp`/`content`/`hasUnsafeInline`/`hasWildcard`）；`electron.context-bridge`（`apiName`/`exposesIpcRenderer`/`genericIpcPassthrough`/`dangerousModules`）；`electron.navigation`（`mainFiles`/`hasWillNavigate`/`hasWindowOpenHandler`/`hasPermissionRequestHandler`/`loadsHttpUrl`）；`electron.open-external`（`argument`/`isLiteral`/`literalUrlScheme`）；`electron.cert-validation`（`indicator`）；`electron.auto-update`（`files`/`feedUrl`/`feedScheme`/`allowDowngrade`/`hasSignatureVerification`）；`electron.secret`（`patternId`/`category`/`label`/`file`/`line`/`column`/`maskedValue`）。
+6. **解读 Electron 规则（pack `electron` v1.0.0，25 条）**：
+
+   | Rule id                                                   | Kind                                 | Severity | CWE     | Confidence | Verification | 检查内容 / 含义                                                                             |
+   | --------------------------------------------------------- | ------------------------------------ | -------- | ------- | ---------- | ------------ | ------------------------------------------------------------------------------------------- |
+   | `electron.web-preferences.node-integration`               | `electron.web-preferences`           | high     | CWE-749 | 0.95       | verified     | `nodeIntegration === true`                                                                  |
+   | `electron.web-preferences.context-isolation-disabled`     | `electron.web-preferences`           | high     | CWE-693 | 0.95       | verified     | `contextIsolation === false`                                                                |
+   | `electron.web-preferences.sandbox-disabled`               | `electron.web-preferences`           | medium   | CWE-693 | 0.9        | verified     | `sandbox === false`                                                                         |
+   | `electron.web-preferences.web-security-disabled`          | `electron.web-preferences`           | high     | CWE-942 | 0.95       | verified     | `webSecurity === false`                                                                     |
+   | `electron.web-preferences.allow-running-insecure-content` | `electron.web-preferences`           | medium   | CWE-319 | 0.9        | verified     | `allowRunningInsecureContent === true`                                                      |
+   | `electron.web-preferences.remote-module`                  | `electron.web-preferences`           | medium   | CWE-749 | 0.9        | verified     | `enableRemoteModule === true`                                                               |
+   | `electron.csp.missing-meta`                               | `electron.csp-meta`                  | medium   | CWE-693 | 0.8        | verified     | HTML/JSX 模板中没有 CSP meta                                                                |
+   | `electron.csp.weak-meta`                                  | `electron.csp-meta`                  | medium   | CWE-693 | 0.8        | verified     | 有 CSP meta 但含 `unsafe-inline` 或裸 `*`                                                   |
+   | `electron.context-bridge.exposes-ipc-renderer`            | `electron.context-bridge`            | high     | CWE-749 | 0.85       | verified     | `exposeInMainWorld` 暴露对象直接包含 `ipcRenderer`                                          |
+   | `electron.context-bridge.generic-ipc-passthrough`         | `electron.context-bridge`            | medium   | CWE-749 | 0.75       | unverified   | 暴露函数把任意 `channel` 传给 `ipcRenderer.send/invoke`                                     |
+   | `electron.context-bridge.dangerous-modules`               | `electron.context-bridge`            | high     | CWE-749 | 0.8        | verified     | 暴露对象文本含 `shell`/`fs`/`child_process`/`require`/`exec` 等危险模块标识符               |
+   | `electron.navigation.missing-will-navigate`               | `electron.navigation`                | medium   | CWE-693 | 0.65       | unverified   | 扫描到 `BrowserWindow` 主文件但未发现 `will-navigate` handler                               |
+   | `electron.navigation.missing-window-open-handler`         | `electron.navigation`                | medium   | CWE-693 | 0.65       | unverified   | 未发现 `setWindowOpenHandler(`                                                              |
+   | `electron.navigation.missing-permission-handler`          | `electron.navigation`                | medium   | CWE-862 | 0.6        | unverified   | 未发现 `setPermissionRequestHandler(`                                                       |
+   | `electron.navigation.insecure-http-load`                  | `electron.navigation`                | medium   | CWE-319 | 0.85       | verified     | 字面 `loadURL('http://...')`（明文 HTTP）                                                   |
+   | `electron.open-external.dynamic-url`                      | `electron.open-external`             | medium   | CWE-20  | 0.7        | unverified   | `shell.openExternal` 首参不是纯字符串字面量（动态/变量）                                    |
+   | `electron.open-external.insecure-http`                    | `electron.open-external`             | low      | CWE-319 | 0.8        | verified     | 字面 `shell.openExternal('http://...')`                                                     |
+   | `electron.cert.validation-disabled`                       | `electron.cert-validation`           | high     | CWE-295 | 0.9        | verified     | `certificate-error` allow / `setCertificateVerifyProc` 返回 0 / `rejectUnauthorized: false` |
+   | `electron.auto-update.insecure-http-feed`                 | `electron.auto-update`               | high     | CWE-345 | 0.9        | verified     | 更新 feed 为 `http`                                                                         |
+   | `electron.auto-update.downgrade-allowed`                  | `electron.auto-update`               | medium   | CWE-345 | 0.85       | verified     | `allowDowngrade === true`                                                                   |
+   | `electron.auto-update.missing-signature-verification`     | `electron.auto-update`               | medium   | CWE-345 | 0.65       | unverified   | 引用 autoUpdater 但扫描源码未发现签名校验标记                                               |
+   | `electron.secret.private-key`                             | `electron.secret.private-key`        | high     | CWE-321 | 0.75       | unverified   | 私钥块模式（掩码）                                                                          |
+   | `electron.secret.cloud-key`                               | `electron.secret.cloud-key`          | high     | CWE-798 | 0.7        | unverified   | 云密钥模式（AWS/Google/Stripe）                                                             |
+   | `electron.secret.token`                                   | `electron.secret.token`              | high     | CWE-798 | 0.7        | unverified   | token 模式（GitHub/Slack/JWT）                                                              |
+   | `electron.secret.generic-assignment`                      | `electron.secret.generic-assignment` | medium   | CWE-798 | 0.55       | unverified   | 通用引号赋值 secret key 模式                                                                |
+   - **Verified vs unverified**：`web-preferences`（literal 选项）、CSP meta、contextBridge 直接暴露 `ipcRenderer`/危险模块、导航 `loadsHttpUrl`、`openExternal` literal http、证书绕过指标、更新 feed/downgrade 是确定性结构检查（`verified`）；contextBridge 的通用 channel 透传、导航 handler 缺失（受扫描范围与写法影响）、动态 `openExternal`、updater 签名校验标记缺失、secret 模式均为 heuristic/静态模式检查（`unverified`，confidence 0.55–0.75）。`unverified` 结论绝不等于"可被利用"或"已确认漏洞"。
+   - **Heuristic 解释要点**：`webPreferences` 检测使用单层对象正则，嵌套/计算属性/展开对象可能漏检；`contextBridge` 分析基于 `exposeInMainWorld` 后续有界文本与简单深度扫描，仅当暴露对象直接含 `ipcRenderer` 时 `exposesIpcRenderer` 为 true（在白名单包装函数内部引用 `ipcRenderer` 不会触发）；`genericIpcPassthrough` 匹配把 `channel` 直接传给 `ipcRenderer.send/invoke` 的写法；`dangerousModules` 在暴露对象文本中按词边界查找 `shell`/`fs`/`child_process`/`require`/`exec`；navigation 事实仅在扫描到引用 `BrowserWindow` 的文件时生成，`will-navigate`/`setWindowOpenHandler`/`setPermissionRequestHandler` 为全局扫描标记；`auto-update` 的 feed/downgrade 取扫描到字面量，签名校验是标记匹配。详见证据：`source` 相对路径 + `location { line, column }`，`file` 用于 app 级事实；ASAR 条目 `source` 为 `app.asar:dist/main.js`。
+
+7. **交叉验证与 false-positive / refutation**：按 `source` + `location` 只读回看文件/ASAR 条目（不要解包落盘、不要运行应用）；核对 rule conclusion 的 `references` 与 evidence 复制自同 result observation。常见需要反驳/降级的场景：
+   - **Handler 在其他文件或扫描范围外**：navigation 的 "missing handler" 是 `unverified`——handler 可能注册在未引用 `BrowserWindow` 的文件、被 `maxFiles`/`maxTotalBytes` 截断、位于 `node_modules` 或 `app.asar` 中未扫描的 `node_modules/**`、或以变量/封装方式注册（如 `const EVENT = 'will-navigate'`）而未匹配静态标记。先在完整源码中确认；若存在，保留原 finding 并写 refuted 说明。
+   - **ContextBridge 白名单包装**：`preload` 通过 contextBridge 暴露的是具体函数（如 `loadProfile: () => ipcRenderer.invoke('profile:load')`）而不是 `ipcRenderer` 本身，不应触发 `exposes-ipc-renderer`；但若包装函数接受任意 `channel` 参数并透传给 `ipcRenderer.send/invoke`，仍是 `generic-ipc-passthrough` 风险（`unverified`，需结合主进程校验确认是否真正可被滥用）。
+   - **动态 `openExternal` 已做校验**：`openExternal` 参数为变量会被标 `dynamic-url`（`unverified`）；若代码已用 URL 解析 + scheme allowlist（只允许 `https:`）校验，可在报告中说明并降级/refute，但仍建议显式限制 `https` 协议。
+   - **导航 handler 写法差异**：`will-navigate`、`setWindowOpenHandler`、`setPermissionRequestHandler` 可能通过其他模块/封装注册；静态标记可能漏掉等价实现。核对后决定 refute/降级。
+   - **更新器签名校验在别处**：`missing-signature-verification` 只检查扫描文本是否出现 `verifyUpdateCodeSignature`/`verifyUpdateSignature`/`verifySignature` 标记（`unverified`）；签名校验可能由平台代码签名/外部发布流程完成或在未扫描文件/其他写法中实现。确认实际发布流程；不要只因标记缺失就断言可被投毒。
+   - **CSP 由 header 或运行时提供**：工具只检查 HTML/JSX 模板中的 CSP meta；缺少 meta 不证明应用没有 CSP（可能通过 `session.webRequest.onHeadersReceived` 注入响应头）。核对主进程 header 注入后再定结论。
+   - **`webPreferences` 误报/漏报**：位于依赖/模板代码中的 `webPreferences` 片段、或单层正则未覆盖的嵌套配置可能有误报/漏报；`nodeIntegration`/`contextIsolation` 等缺失键在 fact 中为 `null`（不触发仅当明确为危险值的规则），需要人工判断默认值是否安全。
+   - **Secret/pattern 语境**：占位符/示例 key、测试 fixture、dev-only 配置、vendored/minified 第三方代码、已吊销/非生产凭据按 §F 的原则处理；secret 规则全部 `unverified`，只表示模式匹配。
+   - **扫描范围与截断**：`data.truncated`、`filesSkipped`、`asarEntriesSkipped`、limitations（跳过 `node_modules`、二进制/非文本、symlink 不跟随、ASAR cap/超限/越界条目）意味着未覆盖全部内容；不要把空白结论当作安全证明。
+   - 处理原则同 §F：不编辑/删除原始 result；用 `verification: { status: "refuted", method/notes }` 的说明或独立 agent conclusion（省略 `rule`）表达分歧。
+8. **Remediation 报告模板与代码示例**：按以下结构输出（示例为最小修复思路，**Ward 只给建议、不修改目标**）：
+   1. **Summary** — 一句话结论 + 关键 findings（突出 high 且 verified 的 `webPreferences` 危险项、暴露 `ipcRenderer`/危险模块、证书校验绕过、http 更新源、私钥/云密钥/token 模式；secret 只写掩码值）。
+   2. **Scope & authorization** — 目标是 `electron-app` 目录还是 `asar-archive`、授权依据、范围边界（未扫描 `node_modules/**`/unpacked 资源/截断）。
+   3. **Target metadata** — `meta.target`（path/kind/adapter；目录无 `sizeBytes`/`sha256`，ASAR file target 有）、tool、timestamp、wardVersion；`data` 中 `filesScanned`/`filesSkipped`/`bytesRead`/`truncated`/`asarEntriesScanned`/`asarEntriesSkipped`/`observations` 计数/`rulePacks`/`rulesEvaluated`/`rulesMatched`。
+   4. **Observations** — 按类别列 observation id（webPreferences/CSP/contextBridge/navigation/openExternal/certValidation/autoUpdate/secrets）与 evidence 引用（相对路径或 `app.asar:<entry>` + line/column；secret 仅掩码值）。
+   5. **Rule-backed conclusions** — 每条列 id、rule `{ id, pack, version }`、CWE、severity、confidence、verification、references、evidence 与 remediation。
+   6. **Agent conclusions & verification** — 独立判断或 refutation（`confidence`、`references`、`evidence`、`limitations`；省略 `rule`）。
+   7. **Remediation** — 按 severity 与 confidence（及 verification 状态）排序；先处理 high 且 verified 的问题，再处理 medium/low（并标注哪些是 `unverified` heuristic 需人工复核）。给出具体可执行步骤与代码示例：
+      - **安全的 `webPreferences` 默认值**（禁用 Node 集成、开启 contextIsolation/sandbox/webSecurity，禁用不安全内容与 remote 模块）：
+        ```js
+        const win = new BrowserWindow({
+          webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            sandbox: true,
+            webSecurity: true,
+            allowRunningInsecureContent: false,
+            enableRemoteModule: false,
+            preload: path.join(__dirname, 'preload.js'),
+          },
+        });
+        ```
+      - **contextBridge 白名单 API**（只暴露具体函数，不暴露 `ipcRenderer` 或任意 channel 透传；主进程仍需校验参数与 sender）：
+        ```js
+        // preload.js
+        const { contextBridge, ipcRenderer } = require('electron');
+        contextBridge.exposeInMainWorld('api', {
+          loadProfile: () => ipcRenderer.invoke('profile:load'),
+          saveNote: (text) => ipcRenderer.invoke('note:save', String(text)),
+        });
+        ```
+      - **导航、新窗口与权限 handler**（限制导航 origin、拒绝未授权新窗口/权限，外部链接仅允许 `https:`）：
+        ```js
+        win.webContents.on('will-navigate', (event, url) => {
+          if (new URL(url).origin !== 'https://app.example.com') event.preventDefault();
+        });
+        win.webContents.setWindowOpenHandler(({ url }) => {
+          const parsed = new URL(url);
+          if (parsed.protocol === 'https:') shell.openExternal(parsed.toString());
+          return { action: 'deny' };
+        });
+        session.defaultSession.setPermissionRequestHandler(
+          (_webContents, _permission, callback) => {
+            callback(false);
+          },
+        );
+        ```
+      - **严格 CSP**（无 `unsafe-inline`、无裸 `*`；优先通过响应头下发，meta 作为兜底）：
+        ```html
+        <meta
+          http-equiv="Content-Security-Policy"
+          content="default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        />
+        ```
+      - **证书校验与更新器**（不要绕过 TLS 校验；更新 feed 使用 `https`、禁止降级、安装前做签名校验）：
+        ```js
+        // 不要写：certificate-error handler 中 callback(true)
+        // 不要写：setCertificateVerifyProc 返回 0
+        // 不要写：rejectUnauthorized: false
+        autoUpdater.setFeedURL({ provider: 'generic', url: 'https://updates.example.com/desktop' });
+        autoUpdater.allowDowngrade = false;
+        // 安装前校验更新包签名（如 verifyUpdateSignature / 平台代码签名校验）
+        ```
+      - **Secret/配置**：轮换并移除源码/归档内嵌凭据，改为服务端或安全存储注入；不要把含 secret 的 `.env`/配置文件打包进 `app.asar`；source map 不随生产产物发布（见 §F）。
+   8. **Limitations** — result/finding limitations + 未测试内容（见下）。
+   9. **Next steps** — 后续只读验证（补齐 handler/签名校验后重跑 `electron_audit`、对比 ASAR 构建产物）；不提供 exploitation 步骤。
+
+**Evidence expectations**
+
+- 复用既有 evidence kinds（**无新增 kind**）：文本匹配用 `location`（`source` 为相对 target root 的正斜杠路径；ASAR 条目为 `<archive basename>:<entry path>`，如 `app.asar:dist/main.js`；`location { line, column }` 1-based；`snippet` ≤200 字符且已掩码）；`package.json`（可选）用 `json`；navigation/auto-update 等 app 级事实用 `file`（每个相关文件一条或 main 文件，含相对路径）。
+- Secret observations/facts 只含 `maskedValue`（前 4 字符 + `…` + 后 2 字符或 `<redacted>`；私钥块为 header + `<redacted>`）与 label/category/keyName/file/line/column；任何 result 字段都不得出现原始 secret；ASAR 归档内容绝不以完整 dump 形式进入 evidence。
+- 确定性 ids 与 rule conclusions 引用规则同 §E/§F：`electron_audit:obs:<group>-<n>`（navigation/auto-update 等 app 级按 group 编号），rule conclusions 为 `electron_audit:rule:<ruleId>`（重复匹配 `:2`、`:3`...），`references` 指向同 result 的 observation ids，`evidence` 复制自对应 observation。
+- `meta.target.kind` 为 `electron-app` 或 `asar-archive`，`adapter` 为 `electron`；目录 target 无 `sizeBytes`/`sha256`，ASAR file target 有；每个 finding 的 `meta` 与 result `meta`（target/tool/adapter/timestamp）一致。
+
+**Limitations to state**
+
+- 仅做静态、离线、只读的本地文件/ASAR 内存解析：**不执行 JavaScript/应用、不启动 Electron、不联网、不验证 secret 有效性**；`electron_audit` 的规则是静态基线检查，不等同于可利用性证明或完整沙箱逃逸评估。
+- 目录 walk 跳过 `.git`/`.hg`/`.svn`/`node_modules`/`.cache`/`.turbo`/`.parcel-cache`/`__pycache__`/`.venv`、二进制/非文本文件与符号链接（不跟随）；`maxFiles`/`maxFileSizeBytes`/`maxTotalBytes` 可能截断。ASAR 跳过目录/link、`node_modules/**`、二进制/非文本、超过 `maxAsarEntries`/`maxAsarEntryBytes` 或 offset/size 越界的条目（计数并写 limitations，`truncated` 标记）；`app.asar.unpacked` 不在扫描范围内。
+- 启发式检测有边界：`webPreferences` 单层正则、contextBridge 暴露对象的有界文本分析、navigation 全局标记、`openExternal` 首参提取、auto-update 标记匹配、secret 静态模式；动态代码、混淆/minified 代码、非常规注册写法、`node_modules` 内的实现可能造成漏报或误报。
+- 缺少 handler/签名校验标记等 `unverified` 规则需人工在完整源码/发布流程中确认；CSP meta 检查不覆盖运行时 header 注入；ASAR 仅扫描 header 允许边界内的文本条目，不解析二进制/native 模块、不验证归档签名/完整性。
+- Secret 只以掩码值报告（原始值绝不进入输出）；`.env` 只报告 key 名称；`node_modules` 内容不扫描（即使打包进 ASAR）。结论基于扫描时点的本地文件快照；修复建议由规则/agent 给出，Ward 不修改目标，修复后需重新运行工具验证。
