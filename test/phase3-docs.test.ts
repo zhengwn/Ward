@@ -366,11 +366,12 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
 
   it('documents the builtin pack summary table, fact kinds and rule counts accurately', () => {
     const factValues = Object.values(FACT_KINDS);
-    expect(factValues).toHaveLength(21);
-    expect(new Set(factValues).size).toBe(21);
+    expect(factValues).toHaveLength(28);
+    expect(new Set(factValues).size).toBe(28);
     expect(factValues.filter((kind) => kind.startsWith('frontend.')).length).toBe(8);
     expect(factValues.filter((kind) => kind.startsWith('electron.')).length).toBe(8);
-    expect(factValues.length - 16).toBe(5);
+    expect(factValues.filter((kind) => kind.startsWith('server-config.')).length).toBe(7);
+    expect(factValues.length - 23).toBe(5);
     expect(design).toContain('21 constants (5 website + 8 frontend + 8 electron)');
     for (const pack of packs) {
       for (const rule of pack.rules) {

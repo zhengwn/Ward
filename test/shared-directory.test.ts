@@ -235,6 +235,74 @@ describe('walkTextFiles', () => {
     expect(result.skippedOther).toBe(1);
   });
 
+  it('uses a custom isCandidateFile predicate instead of the text-like allow-list', async () => {
+    const root = makeTempDir();
+    writeTree(root, {
+      'nginx.conf': 'server {}',
+      sshd_config: 'PermitRootLogin no',
+      Dockerfile: 'FROM nginx',
+      'sub/site.conf': 'server {}',
+      'notes.js': 'console.log(1);',
+      'README.txt': 'readme',
+      'node_modules/pkg/nginx.conf': 'ignored',
+      '.git/config': 'ignored',
+    });
+    const allowed = new Set(['Dockerfile', 'nginx.conf', 'sshd_config', 'sub/site.conf']);
+    const seen: string[] = [];
+    const result = await walkTextFiles(root, {
+      isCandidateFile: (relativePath) => {
+        seen.push(relativePath);
+        return allowed.has(relativePath);
+      },
+    });
+
+    expect(result.files.map((file) => file.relativePath)).toEqual([
+      'Dockerfile',
+      'nginx.conf',
+      'sshd_config',
+      'sub/site.conf',
+    ]);
+    expect(result.filesScanned).toBe(4);
+    expect(result.skippedOther).toBe(2);
+    expect(result.filesSkipped).toBe(2);
+    expect(result.skippedBinary).toBe(0);
+    expect(result.skippedLarge).toBe(0);
+    expect(result.truncated).toBe(false);
+    expect(seen).toContain('notes.js');
+    expect(seen).toContain('README.txt');
+    expect(seen).not.toContain('node_modules/pkg/nginx.conf');
+    expect(seen).not.toContain('.git/config');
+  });
+
+  it('keeps skipDirs, symlink and cap guardrails with a custom isCandidateFile', async () => {
+    const root = makeTempDir();
+    writeTree(root, {
+      'a.conf': 'a',
+      'b.conf': 'b',
+      'vendor/c.conf': 'vendor',
+      'real/target.conf': 'real',
+    });
+    symlinkSync(path.join(root, 'real', 'target.conf'), path.join(root, 'link.conf'));
+
+    const result = await walkTextFiles(root, {
+      isCandidateFile: (relativePath) => relativePath.endsWith('.conf'),
+      maxFiles: 2,
+    });
+
+    expect(result.files.map((file) => file.relativePath)).toEqual(['a.conf', 'b.conf']);
+    expect(result.skippedSymlink).toBe(1);
+    expect(result.skippedOther).toBe(0);
+    expect(result.filesSkipped).toBe(1);
+    expect(result.truncated).toBe(true);
+    expect(result.truncationReasons).toEqual([
+      'Stopped scanning after 2 file(s) (maxFiles limit); remaining files were not scanned.',
+    ]);
+    expect(walkLimitations(result)).toEqual([
+      'Skipped 1 symbolic link(s); symbolic links are not followed.',
+      'Stopped scanning after 2 file(s) (maxFiles limit); remaining files were not scanned.',
+    ]);
+  });
+
   it('reports unreadable files and subdirectories as one limitation without marking truncation', async () => {
     if (typeof process.getuid === 'function' && process.getuid() === 0) return;
     const root = makeTempDir();

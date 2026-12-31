@@ -9,8 +9,12 @@ export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue
 export type JsonObject = { [key: string]: JsonValue };
 export type JsonSchema = JsonObject;
 
-/** Locator source type of a target kind. */
-export type TargetKindSource = 'file' | 'directory' | 'url';
+/**
+ * Locator source type of a target kind. `path` = regular file or directory
+ * path; the adapter validates which one it accepts (the runner stats it first
+ * and chooses the file or directory flow).
+ */
+export type TargetKindSource = 'file' | 'directory' | 'url' | 'path';
 
 /** A domain of artifacts an adapter can analyze, e.g. "generic-file" or "go-binary". */
 export interface TargetKind {

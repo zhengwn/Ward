@@ -27,6 +27,13 @@ export const FACT_KINDS = {
   ELECTRON_CERT_VALIDATION: 'electron.cert-validation',
   ELECTRON_AUTO_UPDATE: 'electron.auto-update',
   ELECTRON_SECRET: 'electron.secret',
+  SERVER_CONFIG_NGINX: 'server-config.nginx',
+  SERVER_CONFIG_SSHD: 'server-config.sshd',
+  SERVER_CONFIG_SYSTEMD: 'server-config.systemd',
+  SERVER_CONFIG_DOCKERFILE: 'server-config.dockerfile',
+  SERVER_CONFIG_COMPOSE: 'server-config.compose',
+  SERVER_CONFIG_KUBERNETES: 'server-config.kubernetes',
+  SERVER_CONFIG_TLS: 'server-config.tls',
 } as const;
 
 /** Union of the normalized fact kind strings. */
@@ -339,4 +346,166 @@ export interface ElectronSecretFactData {
   maskedValue: string;
   /** Present for generic-assignment matches. */
   keyName?: string;
+}
+
+/** Payload check kinds for the "server-config.nginx" fact kind. */
+export type ServerNginxCheck =
+  | 'weak-ssl-protocols'
+  | 'ssl-protocols-missing'
+  | 'weak-ssl-ciphers'
+  | 'missing-security-headers'
+  | 'autoindex-enabled'
+  | 'server-tokens-enabled'
+  | 'cors-wildcard'
+  | 'proxy-pass-http'
+  | 'alias-traversal-risk';
+
+/** Payload for the "server-config.nginx" fact kind. */
+export interface ServerNginxFactData {
+  file: string;
+  line: number;
+  column: number;
+  check: ServerNginxCheck;
+  value: string | null;
+  missing?: string[];
+}
+
+/** Payload check kinds for the "server-config.sshd" fact kind. */
+export type ServerSshdCheck =
+  | 'permit-root-login'
+  | 'permit-empty-passwords'
+  | 'password-authentication'
+  | 'weak-kex'
+  | 'weak-ciphers'
+  | 'weak-macs'
+  | 'max-auth-tries-high'
+  | 'x11-forwarding'
+  | 'allow-tcp-forwarding'
+  | 'permit-user-environment';
+
+/** Payload for the "server-config.sshd" fact kind. */
+export interface ServerSshdFactData {
+  file: string;
+  line: number;
+  column: number;
+  check: ServerSshdCheck;
+  directive: string;
+  value: string;
+  matched?: string[];
+}
+
+/** Payload check kinds for the "server-config.systemd" fact kind. */
+export type ServerSystemdCheck =
+  'runs-as-root' | 'missing-hardening' | 'plaintext-secret' | 'dangerous-command';
+
+/** Payload for the "server-config.systemd" fact kind. */
+export interface ServerSystemdFactData {
+  file: string;
+  line: number;
+  column: number;
+  check: ServerSystemdCheck;
+  unit: string | null;
+  value: string | null;
+  missing?: string[];
+  keyName?: string | null;
+  maskedValue?: string | null;
+}
+
+/** Payload check kinds for the "server-config.dockerfile" fact kind. */
+export type ServerDockerfileCheck =
+  | 'root-user'
+  | 'missing-user'
+  | 'privileged'
+  | 'latest-tag'
+  | 'add-remote-url'
+  | 'curl-pipe-shell'
+  | 'plaintext-secret'
+  | 'docker-sock';
+
+/** Payload for the "server-config.dockerfile" fact kind. */
+export interface ServerDockerfileFactData {
+  file: string;
+  line: number;
+  column: number;
+  check: ServerDockerfileCheck;
+  instruction: string;
+  stage: string | null;
+  value: string | null;
+  keyName?: string | null;
+  maskedValue?: string | null;
+}
+
+/** Payload check kinds for the "server-config.compose" fact kind. */
+export type ServerComposeCheck =
+  | 'privileged'
+  | 'root-user'
+  | 'docker-sock'
+  | 'dangerous-capability'
+  | 'host-network'
+  | 'plaintext-secret'
+  | 'latest-image'
+  | 'missing-healthcheck';
+
+/** Payload for the "server-config.compose" fact kind. */
+export interface ServerComposeFactData {
+  file: string;
+  line: number;
+  column: number;
+  service: string;
+  check: ServerComposeCheck;
+  value: string | null;
+  keyName?: string | null;
+  maskedValue?: string | null;
+}
+
+/** Payload check kinds for the "server-config.kubernetes" fact kind. */
+export type ServerKubernetesCheck =
+  | 'privileged'
+  | 'allow-privilege-escalation'
+  | 'run-as-root'
+  | 'missing-run-as-non-root'
+  | 'hostpath-mount'
+  | 'host-namespace'
+  | 'rbac-wildcard'
+  | 'ingress-missing-tls'
+  | 'secret-plaintext'
+  | 'secret-missing-encryption-annotation';
+
+/** Payload for the "server-config.kubernetes" fact kind. */
+export interface ServerKubernetesFactData {
+  file: string;
+  line: number;
+  column: number;
+  documentIndex: number;
+  kind: string;
+  name: string | null;
+  check: ServerKubernetesCheck;
+  value: string | null;
+  keyName?: string | null;
+  maskedValue?: string | null;
+}
+
+/** Payload check kinds for the "server-config.tls" fact kind. */
+export type ServerTlsCheck =
+  | 'certificate-expired'
+  | 'certificate-not-yet-valid'
+  | 'weak-signature-algorithm'
+  | 'weak-public-key'
+  | 'certificate-key-mismatch';
+
+/** Payload for the "server-config.tls" fact kind. */
+export interface ServerTlsFactData {
+  file: string;
+  line: number;
+  column: number;
+  blockIndex: number;
+  check: ServerTlsCheck;
+  subject: string | null;
+  issuer: string | null;
+  validFrom: string | null;
+  validTo: string | null;
+  signatureAlgorithm: string | null;
+  publicKeyType: string | null;
+  publicKeyBits: number | null;
+  value: string | null;
 }
