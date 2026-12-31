@@ -1,0 +1,7 @@
+import type { ServerConfigFileAnalysis, ServerConfigFormat, FormatAnalysisInput } from './types.js';
+
+export const format: ServerConfigFormat = 'sshd';
+
+export function analyzeFile(_input: FormatAnalysisInput): ServerConfigFileAnalysis {
+  return { findings: [], limitations: [], parseErrors: 0 };
+}
