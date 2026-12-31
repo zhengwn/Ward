@@ -8,11 +8,11 @@ Ward is "REA for security": an extensible, evidence-first analysis toolkit for a
 
 Ward is organized in three layers:
 
-| Layer                    | What it is                                                                                                                                                     | Where it lives                                                                                             |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| **1. MCP tool surface**  | Target adapters expose read-only tools with agent-guiding descriptions, JSON Schema draft 2020-12 arguments and static limitations.                            | `src/core/`, `src/adapters/`, CLI `dist/cli/main.js`, MCP server `dist/mcp/server.js`                      |
-| **2. Skill methodology** | Agent instructions for when and how to use Ward: scope & authorization, tool selection, evidence collection, cross-verification, reporting and citation rules. | `skills/ward/SKILL.md` + `skills/ward/references/`                                                         |
-| **3. Evidence contract** | One shared `ToolRunResult` model (observations vs conclusions, evidence, limitations, meta) with a public JSON Schema.                                         | `src/core/types.ts`, `src/core/evidence.ts`, `schema/ward-result.schema.json`, `docs/evidence-contract.md` |
+| Layer                    | What it is                                                                                                                                                                                                                         | Where it lives                                                                                             |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **1. MCP tool surface**  | Target adapters expose read-only tools with agent-guiding descriptions, JSON Schema draft 2020-12 arguments and static limitations; a separate pure rule layer (`src/rules/`) turns normalized facts into rule-backed conclusions. | `src/core/`, `src/adapters/`, `src/rules/`, CLI `dist/cli/main.js`, MCP server `dist/mcp/server.js`        |
+| **2. Skill methodology** | Agent instructions for when and how to use Ward: scope & authorization, tool selection, evidence collection, cross-verification, reporting and citation rules.                                                                     | `skills/ward/SKILL.md` + `skills/ward/references/`                                                         |
+| **3. Evidence contract** | One shared `ToolRunResult` model (observations vs conclusions, evidence, limitations, meta) with a public JSON Schema.                                                                                                             | `src/core/types.ts`, `src/core/evidence.ts`, `schema/ward-result.schema.json`, `docs/evidence-contract.md` |
 
 ## Compliance and authorized use
 
@@ -22,13 +22,15 @@ Ward **does not support or endorse** bypassing DRM, license or authorization che
 
 Ward is source-available under the [MIT + No Capture License (MITNC-1.1)](LICENSE) © 2026 zhengwn. It is **not OSI open source** (GitHub classifies it as "Other"); the canonical license text is [the-shop/mitnc v1.1](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE).
 
-## Status (Phase 1)
+**Phase 2 direction (Option A):** the owner-approved Phase 2 scope is the website audit minimum closed loop plus the reusable rule layer — additive contract extensions (`severity`, `remediation`, `rule`, `http`/`tls` evidence, target sources `file`/`directory`/`url`), the independent rule engine in `src/rules/`, and the `website` adapter (URL target kind; tools `website_audit`, `website_tls_audit`; rule pack `website`). See [docs/phase2-analysis.md](docs/phase2-analysis.md) for the analysis and roadmap; Web frontend/Electron (Phase 3) and server-config (later) are not implemented yet.
 
-Phase 1 ships the framework and one example adapter:
+## Status (Phase 1 + Phase 2 Option A foundation)
 
-- **Shipped:** core framework (types, errors, evidence serialization/validation, registry, runner, catalog), the zero-dependency `generic-strings` example adapter, a CLI (`ward`, `dist/cli/main.js`), an MCP stdio server (`dist/mcp/server.js`), the public evidence contract + JSON Schema (`schema/ward-result.schema.json`) and the agent skill skeleton (`skills/ward/`).
-- **Not yet implemented:** additional adapters (website, JavaScript/Electron, Go binaries, native binaries, APK, .NET — see the roadmap in [docs/design.md](docs/design.md)), any GUI, and any external-tool integrations (no native-binary / Ghidra / jadx / ilspycmd support in Phase 1).
-- **No npm publish in Phase 1.** Build from source and run `node dist/...` directly.
+- **Shipped (Phase 1):** core framework (types, errors, evidence serialization/validation, registry, runner, catalog), the zero-dependency `generic-strings` adapter (`generic-file`), a CLI (`ward`, `dist/cli/main.js`), an MCP stdio server (`dist/mcp/server.js`), the public evidence contract + JSON Schema (`schema/ward-result.schema.json`) and the agent skill skeleton (`skills/ward/`).
+- **Shipped (Phase 2 Option A foundation):** additive contract extensions (`severity`, `remediation`, `rule`; evidence kinds `http` and `tls`), target sources (`file`/`directory`/`url`) with `TargetKind.source`, and the independent pure rule layer in `src/rules/` (`evaluateRules`, rule-pack/fact types, `FACT_KINDS`).
+- **Landing in the parallel Phase 2 stage:** the `website` adapter (target kind `website` with `source: "url"`; tools `website_audit` and `website_tls_audit`; built-in rule pack `website`) and the website audit workflow in `skills/ward/`. Those tools are not present in this foundation commit yet.
+- **Not yet implemented:** Phase 3 Web frontend/Electron adapters, later server-config baseline, Go/native/APK/.NET adapters (see [docs/design.md](docs/design.md) §6 and [docs/phase2-analysis.md](docs/phase2-analysis.md)), any GUI, and external-tool integrations (no Ghidra / jadx / ilspycmd support yet).
+- **No npm publish.** Build from source and run `node dist/...` directly.
 
 ## Requirements
 
@@ -74,7 +76,7 @@ node dist/cli/main.js run generic_strings_extract --target ./file --args '{"patt
 
 ### Human output vs `--json`
 
-- **Human output** (default): a readable rendering of the same `ToolRunResult` — tool and target path/size/sha256, timestamp and duration, summary, each finding (id, findingType, kind, title, evidence, confidence, cwe, tags, verification, references, data) and the limitations list.
+- **Human output** (default): a readable rendering of the same `ToolRunResult` — tool and target (path/size/sha256 for file targets, or `path (kind: ...)` for directory/URL targets), timestamp and duration, summary, each finding (id, findingType, kind, title, evidence, confidence, cwe, tags, verification, references, severity, rule, remediation, data) and the limitations list.
 - **`--json`**: on success, prints a **canonical single-line `ToolRunResult` JSON** on stdout (sorted keys, no whitespace; identical to the MCP `structuredContent` and `serializeResult()` output).
 - **Errors** always go to **stderr** and stdout stays empty; the exit code is the error's `exitCode`. With `--json`, stderr carries the canonical `ErrorPayload`:
 
@@ -93,11 +95,11 @@ node dist/cli/main.js run generic_strings_extract --target ./file --args '{"patt
 ### `ward run` invocation
 
 ```text
-ward run <tool> --target <path> [--kind <kind>] [--args '<json-object>'] [--json]
+ward run <tool> --target <target> [--kind <kind>] [--args '<json-object>'] [--json]
 ```
 
-- `--target` is required; pass a path to a regular file.
-- `--kind` optionally forces a target kind (e.g. `generic-file`); otherwise adapters are auto-detected via `detect()`.
+- `--target` is required; pass a file path, directory path or URL depending on the target kind (file kinds accept regular files; directory kinds are chosen with `--kind`; URL kinds accept `http(s)://` URLs).
+- `--kind` optionally forces a target kind (e.g. `generic-file`, or `website` for the Phase 2 URL kind); otherwise adapters are auto-detected via `detect()`.
 - `--args` is a JSON object of tool arguments, validated against the tool's `inputSchema` (defaults applied).
 - `ward <command> --help` prints command help.
 
@@ -151,7 +153,7 @@ Always point `args` at the **absolute** path of `dist/mcp/server.js` (run `npm r
 
 - **description** = the tool's `description`, followed by `Returns: ...`, `Limitations: ...` and an explanation of the injected `target` / `kind` arguments;
 - **inputSchema** = the tool's argument schema plus two injected properties:
-  - `target` (string, **required**): path to the file to analyze;
+  - `target` (string, **required**): path (file or directory) or URL of the target to analyze depending on the kind;
   - `kind` (string, optional): target kind override (otherwise auto-detected);
   - the tool's `additionalProperties` setting is preserved (for `generic_strings_extract` it is `false`, so unknown arguments are rejected);
 - **annotations**: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`.
@@ -204,7 +206,7 @@ Every Ward tool returns a `ToolRunResult`:
 { schemaVersion: 1, meta, findings[], limitations[], summary?, data? }
 ```
 
-- **Observations vs conclusions in two sentences:** tool output is always `findingType: "observation"` — a verifiable fact (e.g. an ASCII string at byte offset 0x120, backed by `evidence`). A `findingType: "conclusion"` is an analyst/agent vulnerability or risk claim derived from observations; it **must** carry `confidence` (0..1), non-empty `references` to the observation finding ids it relies on, and at least one `evidence` entry.
+- **Observations vs conclusions:** collection tools emit `findingType: "observation"` — a verifiable fact (e.g. an ASCII string at byte offset 0x120, or an HTTP response's status and headers, backed by `evidence` of kind `file`/`string`/`address`/`json`/`location`/`http`/`tls`). Optional rule-scan tools may emit rule-backed `findingType: "conclusion"` findings via the pure rule layer (`src/rules/`), carrying `rule: { id, pack, version }`, `confidence`, non-empty `references` to same-result observations, `evidence`, `cwe`, `severity`, `remediation` and `verification`. Analyst/agent conclusions omit `rule` and must carry `confidence` (0..1), non-empty `references` and at least one `evidence` entry.
 - Every finding must have at least one `evidence` entry, a non-empty `limitations` list and `meta` (target, tool, adapter, timestamp); finding ids are unique within a result, `meta.target.adapter` equals `meta.adapter`, and every finding `meta` equals the result `meta` (target/tool/adapter/timestamp); unknown properties are rejected.
 - The normative prose is [docs/evidence-contract.md](docs/evidence-contract.md); the structural contract is [schema/ward-result.schema.json](schema/ward-result.schema.json) (JSON Schema 2020-12).
 
@@ -234,13 +236,14 @@ const result = deserializeResult(resultText); // throws WardError RESULT_INVALID
 src/
   core/            contracts + runtime: types, errors, evidence (canonical JSON + validation),
                    registry, args (Ajv validation), runner, catalog, version
-  adapters/        built-in target adapters (generic-strings first) and builtinAdapters registry
+  adapters/        built-in target adapters (generic-strings; website in the Phase 2 stage)
+  rules/           pure rule layer: types, fact payloads (facts.ts), evaluateRules engine, builtin packs
   cli/             CLI entry (src/cli/main.ts -> dist/cli/main.js, bin "ward")
   mcp/             MCP stdio server (src/mcp/server.ts -> dist/mcp/server.js)
-  index.ts         public library surface
+  index.ts         public library surface (core + adapters + rules)
 schema/            public JSON Schema files (ward-result.schema.json = ToolRunResult contract)
 skills/ward/       agent skill: SKILL.md + references/ (evidence contract quick ref, workflows)
-docs/              design (three layers, roadmap), evidence contract (normative)
+docs/              design (three layers, roadmap), evidence contract (normative), phase2 analysis
 test/              vitest specs
 .github/           CI workflow (release published / manual dispatch only)
 ```
@@ -250,6 +253,7 @@ test/              vitest specs
 - [AGENTS.md](AGENTS.md) — working agreement, merge gate and non-negotiable rules
 - [docs/design.md](docs/design.md) — three-layer technical design, interfaces, adapter roadmap
 - [docs/evidence-contract.md](docs/evidence-contract.md) — normative result contract
+- [docs/phase2-analysis.md](docs/phase2-analysis.md) — Phase 2 analysis, rule-scan design and owner-approved Option A scope
 - [schema/ward-result.schema.json](schema/ward-result.schema.json) — public JSON Schema (2020-12)
 - [skills/ward/SKILL.md](skills/ward/SKILL.md) — agent methodology
 
