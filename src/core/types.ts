@@ -62,6 +62,24 @@ export interface Evidence {
   extra?: JsonObject;
 }
 
+/**
+ * Distinguishes a verifiable fact observed by a tool ("observation") from a
+ * vulnerability or risk conclusion derived by an analyst or agent from
+ * observations ("conclusion"). Ward tools emit observations; conclusions must
+ * cite their observation references and state a confidence.
+ */
+export type FindingType = 'observation' | 'conclusion';
+
+export type VerificationStatus = 'unverified' | 'verified' | 'refuted';
+
+/** Optional verification state of a finding, with a reproducible method when known. */
+export interface Verification {
+  status: VerificationStatus;
+  /** Reproducible steps or method used to confirm or refute the finding. */
+  method?: string;
+  notes?: string;
+}
+
 export interface FindingMeta {
   target: TargetRef;
   /** Tool that produced the finding. */
@@ -75,7 +93,9 @@ export interface FindingMeta {
 export interface Finding<TData extends JsonValue = JsonValue> {
   /** Stable id, unique within the result. */
   id: string;
-  /** Finding type, e.g. "string.match". */
+  /** "observation" = verifiable fact produced by a tool; "conclusion" = analyst/agent-derived security claim. */
+  findingType: FindingType;
+  /** Finding kind, e.g. "string.match". */
   kind: string;
   title: string;
   summary?: string;
@@ -84,6 +104,22 @@ export interface Finding<TData extends JsonValue = JsonValue> {
   evidence: Evidence[];
   /** What this finding did NOT inspect or verify. Must contain at least one entry. */
   limitations: string[];
+  /**
+   * Certainty in the claim, 0..1. Required for conclusions. When omitted on an
+   * observation the claim is a deterministic raw observation (treat as 1).
+   */
+  confidence?: number;
+  /** Related CWE identifiers, e.g. ["CWE-787"]. */
+  cwe?: string[];
+  /** Free-form triage labels, e.g. ["credential", "flag"]. */
+  tags?: string[];
+  /** Verification state and reproduction method, when applicable. */
+  verification?: Verification;
+  /**
+   * Ids of the observation finding(s) this finding is derived from. Required
+   * (non-empty) for conclusions; typically observation ids from other results.
+   */
+  references?: string[];
   meta: FindingMeta;
 }
 
@@ -111,6 +147,8 @@ export interface ToolRunResult<TData extends JsonValue = JsonValue> {
 export interface FindingDraft<TData extends JsonValue = JsonValue> {
   /** Optional id; the runner generates one when omitted. */
   id?: string;
+  /** Defaults to "observation" in the runner; see Finding.findingType. */
+  findingType?: FindingType;
   kind: string;
   title: string;
   summary?: string;
@@ -119,6 +157,13 @@ export interface FindingDraft<TData extends JsonValue = JsonValue> {
   evidence: Evidence[];
   /** Finding-specific limitations; falls back to the tool's static limitations when omitted/empty. */
   limitations?: string[];
+  /** See Finding.confidence; required when findingType is "conclusion". */
+  confidence?: number;
+  cwe?: string[];
+  tags?: string[];
+  verification?: Verification;
+  /** See Finding.references; required (non-empty) when findingType is "conclusion". */
+  references?: string[];
 }
 
 export interface ToolOutput<TData extends JsonValue = JsonValue> {
@@ -133,7 +178,10 @@ export interface ToolOutput<TData extends JsonValue = JsonValue> {
 export interface ToolDescriptor {
   /** Globally unique, MCP-safe name: [a-z0-9_]+ */
   name: string;
+  /** Purpose of the tool in agent-guiding terms: what it does and when to use it. */
   description: string;
+  /** Fields the tool returns: finding.data shape, output.data fields and summary. Must be non-empty. */
+  returns: string;
   /** JSON Schema (object) for the tool arguments. Validated by the runner. */
   inputSchema: JsonSchema;
   /** Static limitations of this tool; must be non-empty and is always appended to findings. */

@@ -1,0 +1,436 @@
+# Ward Evidence Contract
+
+**Status:** normative for Ward 0.1.0. **Contract version:** `schemaVersion: 1` (unreleased Phase 1 contract). **Structural contract:** [schema/ward-result.schema.json](../schema/ward-result.schema.json) (JSON Schema 2020-12). **Implementation:** `src/core/types.ts`, `src/core/evidence.ts`.
+
+This document is the normative prose for the `ToolRunResult` model shared by the CLI (`--json`), the MCP server (`content[0].text` / `structuredContent`) and the library. The keywords **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT** and **MAY** are to be interpreted as requirements on producers (Ward tools, the runner, analysts/agents packaging conclusions) and consumers (validators, third-party tools).
+
+Tool argument schemas (`ToolDescriptor.inputSchema`) are a separate contract: JSON Schema draft 2020-12 validated with Ajv 2020-12 (omit `$schema` or set the 2020-12 meta-schema; other dialects such as draft-07 are rejected at registration). The result contract in this document is also JSON Schema 2020-12 (structural) plus validator-enforced semantic rules.
+
+## 1. Top-level `ToolRunResult`
+
+```text
+ToolRunResult {
+  schemaVersion: 1            // required
+  meta: ResultMeta            // required
+  findings: Finding[]         // required (may be empty)
+  limitations: string[]       // required, non-empty
+  summary?: string            // optional
+  data?: JsonObject           // optional, JSON object
+}
+```
+
+| Field           | Required | Type               | Rules                                                                                                        |
+| --------------- | -------- | ------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `schemaVersion` | yes      | integer            | MUST be exactly `1`. Future breaking changes bump this value.                                                |
+| `meta`          | yes      | `ResultMeta`       | See §2.                                                                                                      |
+| `findings`      | yes      | array of `Finding` | MAY be empty (e.g. a scan with zero matches); every item MUST satisfy §4.                                    |
+| `limitations`   | yes      | array of strings   | MUST contain at least one non-empty string; run-level limitations (including the tool's static limitations). |
+| `summary`       | no       | string             | Human-readable run summary.                                                                                  |
+| `data`          | no       | object             | Tool-specific aggregate payload (JSON object).                                                               |
+
+Unknown properties at the top level are rejected.
+
+## 2. `ResultMeta`, `TargetRef`, `FindingMeta`
+
+```text
+ResultMeta { target: TargetRef, tool, adapter, timestamp, wardVersion, durationMs }
+FindingMeta { target: TargetRef, tool, adapter, timestamp }
+TargetRef { path, kind, adapter, sizeBytes?, sha256? }
+```
+
+| Object / field     | Required               | Type        | Rules                                                                                                                                                                      |
+| ------------------ | ---------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `meta.target`      | yes                    | `TargetRef` | See below.                                                                                                                                                                 |
+| `meta.tool`        | yes                    | string      | Tool name (non-empty, contains a non-whitespace character), e.g. `generic_strings_extract`.                                                                                |
+| `meta.adapter`     | yes                    | string      | Adapter id (non-empty), e.g. `generic-strings`.                                                                                                                            |
+| `meta.timestamp`   | yes                    | string      | ISO-8601 UTC timestamp matching `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$` and parseable by `Date.parse`; e.g. `2026-12-31T01:25:00.000Z`. |
+| `meta.wardVersion` | yes (result meta only) | string      | Ward package version, e.g. `0.1.0`.                                                                                                                                        |
+| `meta.durationMs`  | yes (result meta only) | number      | Non-negative finite wall-clock duration in milliseconds.                                                                                                                   |
+| `target.path`      | yes                    | string      | Absolute resolved target path (non-empty).                                                                                                                                 |
+| `target.kind`      | yes                    | string      | Target kind id handled by the adapter, e.g. `generic-file` (non-empty).                                                                                                    |
+| `target.adapter`   | yes                    | string      | Owning adapter id (non-empty); MUST equal `meta.adapter` (validated semantic rule, §8).                                                                                    |
+| `target.sizeBytes` | no                     | integer     | Non-negative integer byte size.                                                                                                                                            |
+| `target.sha256`    | no                     | string      | Lowercase hexadecimal SHA-256 of the whole target: `^[0-9a-f]{64}$`.                                                                                                       |
+
+`FindingMeta` is the same as `ResultMeta` without `wardVersion` and `durationMs`. Every finding's `meta` MUST equal the result `meta` for `target` (deep JSON equality), `tool`, `adapter` and `timestamp`, so it is identical across findings of one result; the runner stamps it from the result context. Both meta-consistency MUSTs are validated semantic rules (§8).
+
+## 3. `Finding`
+
+```text
+Finding {
+  id, findingType, kind, title, summary?,
+  data, evidence[], limitations[],
+  confidence?, cwe?, tags?, verification?, references?,
+  meta: FindingMeta
+}
+```
+
+| Field          | Required    | Type          | Rules                                                                                                                                                                                                     |
+| -------------- | ----------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`           | yes         | string        | Non-empty, **unique within the result** (semantic rule; see §8). The runner generates `<tool>:<index+1>` when an adapter omits it.                                                                        |
+| `findingType`  | yes         | enum          | `"observation"` (verifiable fact produced by a tool) or `"conclusion"` (analyst/agent-derived vulnerability or risk claim). Tool output defaults to `"observation"`.                                      |
+| `kind`         | yes         | string        | Finding kind (non-empty), e.g. `string.match` (observations) or `credential.hardcoded` (conclusions).                                                                                                     |
+| `title`        | yes         | string        | Short human-readable title (non-empty).                                                                                                                                                                   |
+| `summary`      | no          | string        | Longer explanation.                                                                                                                                                                                       |
+| `data`         | yes         | any JSON      | Tool- or analyst-specific payload. MUST be present (may be `null`, scalar, array or object).                                                                                                              |
+| `evidence`     | yes         | `Evidence[]`  | MUST contain at least one `Evidence` entry (§6).                                                                                                                                                          |
+| `limitations`  | yes         | string[]      | MUST contain at least one non-empty string: what this finding did NOT inspect or verify.                                                                                                                  |
+| `confidence`   | conditional | number        | Number between `0` and `1`. **Required** when `findingType` is `"conclusion"`. MAY be present on observations. When omitted on an observation, the claim is a deterministic raw observation (treat as 1). |
+| `cwe`          | no          | string[]      | Non-empty array of **unique** CWE identifiers matching `^CWE-[1-9][0-9]*$`, e.g. `["CWE-798"]`.                                                                                                           |
+| `tags`         | no          | string[]      | Non-empty array of non-empty strings (free-form triage labels, e.g. `["credential","api-key"]`).                                                                                                          |
+| `verification` | no          | object        | `{ status, method?, notes? }`; `status` ∈ `"unverified" \| "verified" \| "refuted"` (§4).                                                                                                                 |
+| `references`   | conditional | string[]      | Non-empty array of non-empty strings: ids of the observation finding(s) this finding is derived from. **Required** when `findingType` is `"conclusion"`; optional for observations.                       |
+| `meta`         | yes         | `FindingMeta` | See §2.                                                                                                                                                                                                   |
+
+### Observation vs conclusion semantics
+
+- **Observation** (`findingType: "observation"`): a verifiable fact observed by a tool — e.g. "printable ASCII string at byte offset 0x120". Its truth is checkable directly from the cited evidence. Observations MUST NOT be phrased as vulnerability claims. Tools emit observations only.
+- **Conclusion** (`findingType: "conclusion"`): a vulnerability or risk claim derived by an analyst or agent from one or more observations. It **MUST** carry `confidence` (0..1) and a non-empty `references` array pointing at the observation finding ids it relies on, and it MUST still carry at least one `evidence` entry (typically copied or summarized from the referenced observation). A conclusion without references or confidence is invalid.
+- Observations and conclusions MUST NOT be mixed in one finding: a finding is either a fact or a claim. An observation is never inflated into a conclusion without stated confidence and references.
+
+### `confidence` guide
+
+`confidence` is a number in `[0, 1]`. Convention used by the Ward skill: verified/reproduced ≥ 0.9; strong static support 0.6–0.9; hypothesis < 0.6 and `verification.status: "unverified"`. For observations, omit `confidence` for deterministic raw facts.
+
+## 4. `Verification`
+
+```text
+Verification { status: "unverified" | "verified" | "refuted", method?: string, notes?: string }
+```
+
+| Field    | Required | Type   | Rules                                                                                                    |
+| -------- | -------- | ------ | -------------------------------------------------------------------------------------------------------- |
+| `status` | yes      | enum   | One of `unverified`, `verified`, `refuted`.                                                              |
+| `method` | no       | string | Reproducible steps or method used to confirm or refute the finding (e.g. "re-read bytes at offset 288"). |
+| `notes`  | no       | string | Additional verification notes.                                                                           |
+
+## 5. `Evidence`
+
+```text
+Evidence {
+  kind, source,
+  offset?, length?, address?, location?, snippet?, note?, extra?
+}
+```
+
+| Field      | Required | Type    | Rules                                                                                                            |
+| ---------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------- |
+| `kind`     | yes      | enum    | One of `file`, `string`, `address`, `json`, `location` (§6).                                                     |
+| `source`   | yes      | string  | Non-empty target path (or sub-source, e.g. "package.json inside the asar") this evidence points at.              |
+| `offset`   | no       | integer | Inclusive byte offset in the target, `>= 0` (bytes, not characters).                                             |
+| `length`   | no       | integer | Byte length of the referenced bytes, `>= 0`.                                                                     |
+| `address`  | no       | string  | Instruction or virtual address as hex: `^0x[0-9a-fA-F]+$`, e.g. `"0x401000"`.                                    |
+| `location` | no       | object  | `{ line, column }` — **both required**, 1-based integers `>= 1`; for text targets.                               |
+| `snippet`  | no       | string  | Raw excerpt backing the finding (bounded for very long strings; `generic-strings` uses first 200 chars + `...`). |
+| `note`     | no       | string  | Human-readable explanation of what this evidence shows.                                                          |
+| `extra`    | no       | object  | Extra tool-specific JSON-serializable details.                                                                   |
+
+Every finding MUST have at least one `Evidence`. Unknown properties inside `Evidence` or `location` are rejected.
+
+## 6. Evidence kinds
+
+| Kind       | When to use                                                                  | Required fields beyond `kind` + `source` | Typical optional fields                |
+| ---------- | ---------------------------------------------------------------------------- | ---------------------------------------- | -------------------------------------- |
+| `file`     | Whole-file or byte-range reference (hash, header, region of a binary/file)   | —                                        | `offset`, `length`, `snippet`, `note`  |
+| `string`   | A printable or decoded string located in the target (e.g. `generic-strings`) | —                                        | `offset`, `length`, `snippet`, `note`  |
+| `address`  | A virtual or instruction address (binary-analysis adapters)                  | — (SHOULD set `address`)                 | `address`, `length`, `note`, `extra`   |
+| `json`     | A structured field in an extracted JSON/document object                      | —                                        | `location`, `snippet`, `note`, `extra` |
+| `location` | A line/column position in a text target                                      | — (SHOULD set `location`)                | `location`, `snippet`, `note`          |
+
+`offset` and `length` are byte-based; `location.line` and `location.column` are 1-based; `address` is a `0x`-prefixed hex string. `source` identifies the target path or sub-source.
+
+## 7. Limitations
+
+- Every finding `limitations` MUST be a non-empty array of non-empty strings (a string must contain a non-whitespace character).
+- Result `limitations` MUST be a non-empty array of non-empty strings. The runner prepends the tool's static `ToolDescriptor.limitations` (in order, deduplicated) and appends tool-run limitations (e.g. generic-strings truncation).
+- When a finding draft omits `limitations` (or gives an empty array), the runner fills it with the tool's static limitations. The runner rejects findings that still lack evidence or data.
+
+## 8. Hard validation rules
+
+`validateToolRunResult(value)` enforces all of the following; `schema/ward-result.schema.json` mirrors every structural rule with `additionalProperties: false`. The validator also enforces the semantic rules JSON Schema cannot express: **unique finding ids**, **timestamp parseability** (`Date.parse` must not return `NaN`), **meta.target.adapter === meta.adapter**, and **every finding meta equals the result meta** (target/tool/adapter/timestamp).
+
+1. **Strict objects:** unknown properties are rejected at every level (result, meta, target, finding, evidence, location, verification). This includes `additionalProperties: false` in the schema.
+2. **Non-empty strings:** wherever a string is required to be non-empty (`id`, `kind`, `title`, `tool`, `adapter`, `path`, `target.kind`, `source`, `limitations[]`, `tags[]`, `references[]`, `wardVersion`) it must contain at least one non-whitespace character (`pattern: "\S"` in the schema; `trim().length > 0` in the validator). `summary`, `snippet`, `note`, `verification.method` and `verification.notes` are plain strings.
+3. **`schemaVersion`** MUST be `1`.
+4. **Timestamp:** `meta.timestamp` in `ResultMeta` and every `FindingMeta.timestamp` MUST match `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$` and be a valid date (`Date.parse` is not `NaN`). UTC `Z` only.
+5. **`sha256`** MUST match `^[0-9a-f]{64}$`; **`address`** MUST match `^0x[0-9a-fA-F]+$`; **`cwe[]`** MUST match `^CWE-[1-9][0-9]*$` with no duplicates; `cwe` and `tags` MUST be non-empty when present.
+6. **Numbers:** `confidence` ∈ [0, 1]; `offset`, `length`, `sizeBytes` non-negative integers; `location.line`, `location.column` integers ≥ 1; `durationMs` a finite number ≥ 0.
+7. **Evidence & limitations:** every finding MUST have ≥ 1 evidence and ≥ 1 non-empty limitation; result limitations MUST be non-empty; every finding MUST include `data`.
+8. **Conclusions:** when `findingType` is `"conclusion"`, both `confidence` and non-empty `references` MUST be present. `references` entries MUST be non-empty strings.
+9. **Unique ids:** finding `id`s MUST be unique within `findings` (validator-only semantic rule; `RESULT_INVALID` otherwise).
+10. **Meta consistency:** `meta.target.adapter` MUST equal `meta.adapter`; every `findings[i].meta` MUST equal the result `meta` for `target` (deep JSON equality via canonical JSON), `tool`, `adapter` and `timestamp` (validator-only semantic rule; `RESULT_INVALID` otherwise).
+11. **Data shapes:** `finding.data` may be any JSON value; `result.data` and `evidence.extra` MUST be JSON objects.
+
+Violations throw `WardError` with code `RESULT_INVALID`, a `hint` pointing at this document, and `details.issues` listing every violation.
+
+## 9. Canonical serialization
+
+- `canonicalJson(value)` produces deterministic JSON: **object keys sorted lexicographically at every depth**, **array order preserved**, no extra whitespace, `undefined` object properties skipped, JSON values only (non-JSON values throw `TypeError`).
+- `serializeResult(result)` validates `result` with `validateToolRunResult` first (throwing `RESULT_INVALID` if invalid) and returns the canonical JSON string. The CLI `--json` output and MCP `content[0].text` use this exact string; MCP `structuredContent` is the same object.
+- `deserializeResult(text)` parses JSON and validates it, throwing `WardError` `RESULT_INVALID` (with `details.issues`) on invalid JSON or contract violations. It returns the typed `ToolRunResult`.
+- **Round-trip guarantee:** for every valid `ToolRunResult` composed of JSON values, `deserializeResult(serializeResult(r))` is structurally equal to `r`, and serialization is deterministic (equal results serialize to identical strings). Object key order in the input does not affect the canonical form.
+
+## 10. Validating a result (third parties)
+
+### JSON Schema 2020-12 with Ajv
+
+```js
+import Ajv2020 from 'ajv/dist/2020.js';
+import { readFileSync } from 'node:fs';
+
+const schema = JSON.parse(readFileSync('schema/ward-result.schema.json', 'utf8'));
+const validate = new Ajv2020().compile(schema);
+const result = JSON.parse(resultText);
+
+if (!validate(result)) {
+  console.error(validate.errors); // [{ instancePath, message, ... }]
+  process.exit(1);
+}
+```
+
+### Built library
+
+```js
+import { deserializeResult, validateToolRunResult, serializeResult } from './dist/index.js';
+
+// From text (CLI --json or MCP content[0].text):
+const first = deserializeResult(resultText);
+
+// From an already-parsed object:
+const second = validateToolRunResult(JSON.parse(resultText));
+
+// Canonical single-line JSON:
+const line = serializeResult(second);
+```
+
+`deserializeResult` / `validateToolRunResult` additionally enforce the semantic rules the JSON Schema cannot express — **finding ids must be unique within a result**, `meta.target.adapter` must equal `meta.adapter`, and every finding `meta` must equal the result `meta` (`target`, `tool`, `adapter`, `timestamp`) — and check timestamp parseability. Use them when you need full conformance; use the JSON Schema alone for structural checks in other languages.
+
+## 11. Error payload contract
+
+Failures do not produce a partial `ToolRunResult`; they produce an `ErrorPayload`:
+
+```text
+ErrorPayload { error: { code, message, hint?, details? } }
+```
+
+- CLI with `--json`: errors go to **stderr** as canonical `ErrorPayload` JSON; stdout stays empty; the process exits with the code below.
+- MCP: expected failures are returned as `{ isError: true, content: [{ type: "text", text: <canonical ErrorPayload> }] }` (no protocol crash).
+- `code` is one of the error codes below; `message` explains what went wrong; `hint` (when present) is actionable; `details` (when present) is a JSON object with context.
+
+| Code                    | Exit | Meaning                                            |
+| ----------------------- | ---- | -------------------------------------------------- |
+| `INVALID_ARGUMENT`      | 2    | Bad request, bad tool arguments, unknown selector  |
+| `TARGET_NOT_FOUND`      | 3    | Target path does not exist                         |
+| `TARGET_NOT_A_FILE`     | 3    | Target is not a regular file                       |
+| `TARGET_UNSUPPORTED`    | 3    | No adapter handles the target, or unknown kind     |
+| `TARGET_REJECTED`       | 3    | Adapter rejected the target (e.g. not readable)    |
+| `TOOL_NOT_FOUND`        | 4    | Unknown tool, or not available for the target kind |
+| `MISSING_EXTERNAL_TOOL` | 5    | Required external executable not found on PATH     |
+| `TOOL_EXECUTION_FAILED` | 1    | Tool failed unexpectedly                           |
+| `RESULT_INVALID`        | 1    | Result violated this contract                      |
+| `INTERNAL_ERROR`        | 1    | Unexpected internal failure                        |
+
+See [design.md](design.md) §3.5–3.6 for the full error model and CLI/MCP surface.
+
+## 12. Versioning and compatibility policy
+
+- **`schemaVersion`** is `1` for Ward 0.1.0. The security fields (`findingType`, `confidence`, `cwe`, `tags`, `verification`, `references`) are finalized in this unreleased Phase 1 contract; future breaking changes MUST bump `schemaVersion`.
+- **Additive optional fields are still a contract update:** validators reject unknown properties (`additionalProperties: false`), so a new optional field MUST be introduced together in `src/core/types.ts`, `src/core/evidence.ts`, `schema/ward-result.schema.json`, this document, `docs/design.md`, `skills/ward/references/evidence-contract.md` and `AGENTS.md` (shared-contract change — do it serially).
+- **Breaking changes** (removed/renamed fields, changed types/patterns, new required fields, changed observation/conclusion rules) MUST bump `schemaVersion`; validators reject any `schemaVersion` other than `1`.
+- **Compatibility expectations:** consumers SHOULD reject unknown properties (as the official validator does) and MUST NOT rely on key ordering in parsed JSON (only canonical strings are ordered).
+
+## 13. Worked examples
+
+Both examples validate against `schema/ward-result.schema.json` (Ajv 2020-12) and against `validateToolRunResult` / `deserializeResult` (including the meta-consistency semantic rules: `meta.target.adapter === meta.adapter` and each finding `meta` equal to the result `meta`). Object key order in the printed blocks is for readability; `serializeResult` sorts keys canonically.
+
+### (a) Full observation `ToolRunResult` from `generic_strings_extract`
+
+```json
+{
+  "schemaVersion": 1,
+  "meta": {
+    "target": {
+      "path": "/home/analyst/ctf/challenge.bin",
+      "kind": "generic-file",
+      "adapter": "generic-strings",
+      "sizeBytes": 4096,
+      "sha256": "9b2c4f8e1a6d3c7b5e0f2a4d6c8e1b3f5a7d9c2e4b6f8a0d2c4e6f8a1b3d5c7e"
+    },
+    "tool": "generic_strings_extract",
+    "adapter": "generic-strings",
+    "timestamp": "2026-12-31T01:25:00.000Z",
+    "wardVersion": "0.1.0",
+    "durationMs": 12
+  },
+  "findings": [
+    {
+      "id": "generic_strings_extract:1",
+      "findingType": "observation",
+      "kind": "string.match",
+      "title": "String \"api_key=EXAMPLE_NOT_A_REAL_KEY\" at offset 0x120",
+      "data": {
+        "value": "api_key=EXAMPLE_NOT_A_REAL_KEY",
+        "offset": 288,
+        "length": 30,
+        "encoding": "ascii"
+      },
+      "evidence": [
+        {
+          "kind": "string",
+          "source": "/home/analyst/ctf/challenge.bin",
+          "offset": 288,
+          "length": 30,
+          "snippet": "api_key=EXAMPLE_NOT_A_REAL_KEY",
+          "note": "Printable ascii string at byte offset 0x120 (length 30 bytes)."
+        }
+      ],
+      "limitations": [
+        "Reads raw bytes only; strings produced by compression, encryption or custom encodings are not decoded.",
+        "Only ASCII printable runs (0x20-0x7E) and UTF-16LE ASCII runs are recognized; UTF-8 multibyte text and other encodings are not decoded into Unicode.",
+        "No semantic, cross-reference or disassembly analysis is performed; findings are raw string matches only."
+      ],
+      "meta": {
+        "target": {
+          "path": "/home/analyst/ctf/challenge.bin",
+          "kind": "generic-file",
+          "adapter": "generic-strings",
+          "sizeBytes": 4096,
+          "sha256": "9b2c4f8e1a6d3c7b5e0f2a4d6c8e1b3f5a7d9c2e4b6f8a0d2c4e6f8a1b3d5c7e"
+        },
+        "tool": "generic_strings_extract",
+        "adapter": "generic-strings",
+        "timestamp": "2026-12-31T01:25:00.000Z"
+      }
+    },
+    {
+      "id": "generic_strings_extract:2",
+      "findingType": "observation",
+      "kind": "string.match",
+      "title": "String \"flag{strings_are_not_enough}\" at offset 0x340",
+      "data": {
+        "value": "flag{strings_are_not_enough}",
+        "offset": 832,
+        "length": 28,
+        "encoding": "ascii"
+      },
+      "evidence": [
+        {
+          "kind": "string",
+          "source": "/home/analyst/ctf/challenge.bin",
+          "offset": 832,
+          "length": 28,
+          "snippet": "flag{strings_are_not_enough}",
+          "note": "Printable ascii string at byte offset 0x340 (length 28 bytes)."
+        }
+      ],
+      "limitations": [
+        "Reads raw bytes only; strings produced by compression, encryption or custom encodings are not decoded.",
+        "Only ASCII printable runs (0x20-0x7E) and UTF-16LE ASCII runs are recognized; UTF-8 multibyte text and other encodings are not decoded into Unicode.",
+        "No semantic, cross-reference or disassembly analysis is performed; findings are raw string matches only."
+      ],
+      "meta": {
+        "target": {
+          "path": "/home/analyst/ctf/challenge.bin",
+          "kind": "generic-file",
+          "adapter": "generic-strings",
+          "sizeBytes": 4096,
+          "sha256": "9b2c4f8e1a6d3c7b5e0f2a4d6c8e1b3f5a7d9c2e4b6f8a0d2c4e6f8a1b3d5c7e"
+        },
+        "tool": "generic_strings_extract",
+        "adapter": "generic-strings",
+        "timestamp": "2026-12-31T01:25:00.000Z"
+      }
+    }
+  ],
+  "limitations": [
+    "Reads raw bytes only; strings produced by compression, encryption or custom encodings are not decoded.",
+    "Only ASCII printable runs (0x20-0x7E) and UTF-16LE ASCII runs are recognized; UTF-8 multibyte text and other encodings are not decoded into Unicode.",
+    "No semantic, cross-reference or disassembly analysis is performed; findings are raw string matches only."
+  ],
+  "summary": "2 string(s) extracted from 4096 scanned byte(s) (encoding: ascii).",
+  "data": {
+    "scannedBytes": 4096,
+    "returned": 2,
+    "truncated": false,
+    "encoding": "ascii",
+    "minLength": 4
+  }
+}
+```
+
+### (b) Conclusion finding (shown inside a `ToolRunResult` envelope so the whole block validates against the root schema)
+
+Phase 1 tools never emit conclusions. An analyst/agent packages a conclusion in a `ToolRunResult` envelope (copying the `meta` target/tool/adapter/wardVersion from the source observation, stamping the report timestamp) so it can be validated with the same schema and validator. The single finding below is the conclusion Finding object; it cites `generic_strings_extract:1` from example (a).
+
+```json
+{
+  "schemaVersion": 1,
+  "meta": {
+    "target": {
+      "path": "/home/analyst/ctf/challenge.bin",
+      "kind": "generic-file",
+      "adapter": "generic-strings",
+      "sizeBytes": 4096,
+      "sha256": "9b2c4f8e1a6d3c7b5e0f2a4d6c8e1b3f5a7d9c2e4b6f8a0d2c4e6f8a1b3d5c7e"
+    },
+    "tool": "generic_strings_extract",
+    "adapter": "generic-strings",
+    "timestamp": "2026-12-31T01:30:00.000Z",
+    "wardVersion": "0.1.0",
+    "durationMs": 0
+  },
+  "findings": [
+    {
+      "id": "conclusion:hardcoded-api-key",
+      "findingType": "conclusion",
+      "kind": "credential.hardcoded",
+      "title": "Embedded API key string suggests a hardcoded credential",
+      "summary": "A printable ASCII assignment at byte offset 0x120 embeds an API key in the target; treat it as a hardcoded-secret candidate until confirmed out of band.",
+      "data": {
+        "claim": "The target embeds a credential-like API key as a plaintext string.",
+        "observedValue": "api_key=EXAMPLE_NOT_A_REAL_KEY",
+        "offset": 288,
+        "encoding": "ascii"
+      },
+      "evidence": [
+        {
+          "kind": "string",
+          "source": "/home/analyst/ctf/challenge.bin",
+          "offset": 288,
+          "length": 30,
+          "snippet": "api_key=EXAMPLE_NOT_A_REAL_KEY",
+          "note": "Printable ascii string at byte offset 0x120 (length 30 bytes)."
+        }
+      ],
+      "limitations": [
+        "No runtime check was performed to confirm whether the embedded key is still valid or privileged.",
+        "Static string presence alone does not prove the value is used as an authentication secret."
+      ],
+      "confidence": 0.86,
+      "cwe": ["CWE-798"],
+      "tags": ["credential", "api-key", "hardcoded-secret"],
+      "verification": {
+        "status": "unverified",
+        "method": "Re-read bytes at offset 288 (for example with xxd) and inspect the surrounding 256 bytes for an api_key assignment"
+      },
+      "references": ["generic_strings_extract:1"],
+      "meta": {
+        "target": {
+          "path": "/home/analyst/ctf/challenge.bin",
+          "kind": "generic-file",
+          "adapter": "generic-strings",
+          "sizeBytes": 4096,
+          "sha256": "9b2c4f8e1a6d3c7b5e0f2a4d6c8e1b3f5a7d9c2e4b6f8a0d2c4e6f8a1b3d5c7e"
+        },
+        "tool": "generic_strings_extract",
+        "adapter": "generic-strings",
+        "timestamp": "2026-12-31T01:30:00.000Z"
+      }
+    }
+  ],
+  "limitations": [
+    "Conclusions are analyst-derived claims built on observation findings; they inherit the limitations of the referenced observations and are not tool output."
+  ],
+  "summary": "1 conclusion derived from observation generic_strings_extract:1."
+}
+```

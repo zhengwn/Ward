@@ -1,9 +1,11 @@
 name: CI
 
+# CI runs only for releases (and manual dispatch). Day-to-day verification is
+# the local merge gate: npm run build && npm run check (see AGENTS.md).
 on:
-  push:
-    branches: [main]
-  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
 
 jobs:
   check:
