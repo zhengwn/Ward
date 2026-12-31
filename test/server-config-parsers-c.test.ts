@@ -264,8 +264,6 @@ describe('compose format module', () => {
       '    environment:',
       '      LOG_LEVEL: info',
       '      DB_PASSWORD: ${DB_PASSWORD}',
-      '    env_file:',
-      '      - .env',
       '    secrets:',
       '      - db_password',
       '    volumes:',
@@ -856,7 +854,7 @@ describe('kubernetes format module', () => {
     const content = fixture(K8S_VULNERABLE_LINES);
     const result = analyzeKubernetes({ relativePath: 'app.yaml', content, now: FIXED_NOW });
     expect(result.parseErrors).toBe(0);
-    expect(result.limitations).toEqual(['kind: List wrappers are not expanded.']);
+    expect(result.limitations).toEqual([]);
     expect(result.findings).toHaveLength(18);
 
     const summaries = result.findings.map((finding) => ({
@@ -1339,7 +1337,7 @@ describe('kubernetes format module', () => {
     expect(result.findings[0]?.data['value']).toBe('hostIPC');
   });
 
-  it('adds the kind: List limitation once even with multiple List documents', () => {
+  it('handles empty kind: List documents without limitations and keeps document indexes', () => {
     const content = fixture([
       'apiVersion: v1',
       'kind: List',
@@ -1361,7 +1359,7 @@ describe('kubernetes format module', () => {
       '        runAsNonRoot: true',
     ]);
     const result = analyzeKubernetes({ relativePath: 'app.yaml', content, now: FIXED_NOW });
-    expect(result.limitations).toEqual(['kind: List wrappers are not expanded.']);
+    expect(result.limitations).toEqual([]);
     expect(result.parseErrors).toBe(0);
     expect(result.findings).toHaveLength(1);
     expect(result.findings[0]?.data['check']).toBe('host-namespace');
@@ -1753,7 +1751,7 @@ describe('server_config_audit integration (compose and kubernetes)', () => {
       rulesEvaluated: 0,
       rulePacks: [],
     });
-    expect(dynamicLimitations(result)).toEqual(['kind: List wrappers are not expanded.']);
+    expect(dynamicLimitations(result)).toEqual([]);
     const serialized = serializeResult(result);
     for (const raw of [
       'k8s-super-secret-1',
@@ -1818,7 +1816,7 @@ describe('server_config_audit integration (compose and kubernetes)', () => {
     expect(dynamicLimitations(result)).toContainEqual(
       expect.stringMatching(/^Failed to parse YAML in a-compose\/docker-compose\.yml: /),
     );
-    expect(dynamicLimitations(result)).toContain('kind: List wrappers are not expanded.');
+    expect(dynamicLimitations(result)).toHaveLength(1);
   });
 
   it('is deterministic across repeated integrated runs', async () => {

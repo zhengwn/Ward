@@ -38,6 +38,52 @@ export interface ServerConfigFileAnalysis {
   findings: ServerConfigFinding[];
   limitations: string[];
   parseErrors: number;
+  /** True when resolving referenced files hit a size/depth/item cap. */
+  truncated?: boolean;
+}
+
+/** Why a composition `env_file`/`extends` reference could not be read. */
+export type ReferenceReadFailureReason =
+  | 'unsupported_path'
+  | 'absolute_path'
+  | 'outside_root'
+  | 'missing'
+  | 'not_file'
+  | 'unreadable'
+  | 'binary'
+  | 'too_large'
+  | 'file_cap'
+  | 'byte_cap';
+
+/** Successful bounded read of a file referenced from inside the target root. */
+export interface ReferenceReadSuccess {
+  ok: true;
+  /** Normalized forward-slash path relative to the target root. */
+  relativePath: string;
+  content: string;
+  sizeBytes: number;
+}
+
+/** Rejected reference read (never contains file content). */
+export interface ReferenceReadFailure {
+  ok: false;
+  reason: ReferenceReadFailureReason;
+  /** Human-readable (possibly raw) reference label; callers must redact. */
+  label: string;
+  /** True when the failure was caused by a size/count cap (sets data.truncated). */
+  truncated: boolean;
+}
+
+/** Result of resolving one compose `env_file`/`extends` path. */
+export type ReferenceReadResult = ReferenceReadSuccess | ReferenceReadFailure;
+
+/**
+ * Read-only resolver for files referenced from inside a server-config target
+ * root (Compose `env_file`/`extends`). Implementations must reject paths that
+ * escape the root, absolute paths and symlinks resolving outside the root.
+ */
+export interface ServerConfigReferenceLoader {
+  read(fromRelativePath: string, spec: string): ReferenceReadResult;
 }
 
 /** Input passed to a format analyzer for one file. */
@@ -48,6 +94,8 @@ export interface FormatAnalysisInput {
   content: string;
   /** Result timestamp (ISO-8601 UTC), used for TLS expiry checks. */
   now: string;
+  /** Optional target-root-bounded resolver for Compose env_file/extends references. */
+  referenceLoader?: ServerConfigReferenceLoader;
 }
 
 /** Per-format analyzer implementation (one object per format module). */
@@ -82,6 +130,8 @@ export interface CollectServerConfigInput {
   maxObservations?: number;
   /** Observation id prefix tool name; defaults to "server_config_audit". */
   toolName?: string;
+  /** Optional target-root-bounded resolver forwarded to format analyzers. */
+  referenceLoader?: ServerConfigReferenceLoader;
 }
 
 /** Deterministic collection result consumed by the adapter and the rule engine. */

@@ -233,7 +233,7 @@ const UNSUPPORTED_CANDIDATE_LIMITATION =
   'Skipped N file(s) not recognized as a supported server-config format.';
 const BINARY_HINT = 'Pass a text configuration file (binary files are not supported).';
 const SUPPORTED_FORMATS_HINT =
-  'Pass a supported server-config format: nginx, sshd_config, systemd unit, Dockerfile, docker-compose, Kubernetes YAML, or PEM TLS certificate/private key.';
+  'Pass a supported server-config format: nginx, sshd_config, systemd unit, Dockerfile, docker-compose, Kubernetes YAML/JSON manifest, or PEM TLS certificate/private key.';
 const NON_REGULAR_HINT = 'Pass a file or directory path.';
 
 function integerRange(
@@ -600,8 +600,10 @@ describe('phase 4 docs consistency', () => {
       'sshd Match blocks and Include directives are not resolved',
       'systemd drop-ins and unit overrides are not resolved',
       'Dockerfile base image contents, multi-stage copy semantics and build-time environment are not inspected',
-      'compose env_file/extends/includes are not resolved',
-      'Kubernetes admission controllers, defaulting, mutating webhooks, policy engines, CRDs and controller behavior are not evaluated and kind: List wrappers are not expanded',
+      'compose env_file (string, list and object path form, basic dotenv syntax',
+      'extends (same-file service or target-root-relative compose file with limited merge semantics',
+      'compose includes',
+      'Kubernetes admission controllers, defaulting, mutating webhooks, policy engines, CRDs and controller behavior are not evaluated, kind: List wrappers are expanded recursively',
       'local yaml package with safe defaults (no custom tags or code execution, bounded alias expansion)',
       'parse errors increment data.parseErrors and add a run limitation',
       'no certificate-chain building, revocation (CRL/OCSP), hostname or network checks',

@@ -201,6 +201,7 @@ export function collectServerConfig(input: CollectServerConfigInput): CollectSer
   let parseErrors = 0;
   let unsupported = 0;
   let capHit = false;
+  let analysisTruncated = false;
 
   for (const file of input.files) {
     const format = classifyServerConfigFormat(file.relativePath, file.content);
@@ -219,11 +220,16 @@ export function collectServerConfig(input: CollectServerConfigInput): CollectSer
     const analyzer = analyzers[format];
     let analysis: ServerConfigFileAnalysis;
     try {
-      analysis = analyzer.analyzeFile({
-        relativePath: file.relativePath,
-        content: file.content,
-        now: input.now,
-      });
+      const analysisInput =
+        input.referenceLoader === undefined
+          ? { relativePath: file.relativePath, content: file.content, now: input.now }
+          : {
+              relativePath: file.relativePath,
+              content: file.content,
+              now: input.now,
+              referenceLoader: input.referenceLoader,
+            };
+      analysis = analyzer.analyzeFile(analysisInput);
     } catch (error) {
       parseErrors += 1;
       const message = error instanceof Error ? error.message : String(error);
@@ -252,6 +258,7 @@ export function collectServerConfig(input: CollectServerConfigInput): CollectSer
         moduleLimitations.push(redactSecretsInText(limitation));
       }
     }
+    if (analysis.truncated === true) analysisTruncated = true;
 
     const fallbackFactKind = ('server-config.' + format) as FactKind;
     const findings = Array.isArray(analysis.findings) ? analysis.findings : [];
@@ -299,7 +306,7 @@ export function collectServerConfig(input: CollectServerConfigInput): CollectSer
         ' file(s) not recognized as a supported server-config format.',
     );
   }
-  let truncated = input.baseTruncated === true;
+  let truncated = input.baseTruncated === true || analysisTruncated;
   if (capHit) {
     truncated = true;
     limitations.push(
