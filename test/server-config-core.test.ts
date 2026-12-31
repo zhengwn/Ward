@@ -39,6 +39,7 @@ import { runTool } from '../src/core/runner.js';
 import type { JsonObject, RunRequest, ToolRunResult } from '../src/core/types.js';
 import { WARD_VERSION } from '../src/core/version.js';
 import { FACT_KINDS } from '../src/rules/facts.js';
+import { TEST_TLS_CERT_PEM } from './fixtures/tls.js';
 
 const FIXED_NOW = '2028-01-01T00:00:00.000Z';
 const SUPPORTED_HINT =
@@ -1041,30 +1042,59 @@ describe('shared redaction and helper functions', () => {
   });
 });
 
+const CLEAN_NGINX =
+  'server {\n' +
+  '  listen 443 ssl;\n' +
+  '  ssl_protocols TLSv1.2 TLSv1.3;\n' +
+  '  ssl_ciphers HIGH:!aNULL:!MD5;\n' +
+  '  add_header X-Content-Type-Options nosniff always;\n' +
+  '  add_header X-Frame-Options DENY always;\n' +
+  '  add_header Referrer-Policy no-referrer always;\n' +
+  '  add_header Content-Security-Policy "default-src \'self\'" always;\n' +
+  '  add_header Strict-Transport-Security "max-age=31536000" always;\n' +
+  '}\n';
+
 const validSamples: Array<{ format: ServerConfigFormat; file: string; content: string }> = [
-  { format: 'nginx', file: 'nginx.conf', content: 'server {\n  listen 443 ssl;\n}\n' },
-  { format: 'sshd', file: 'sshd_config', content: 'PermitRootLogin no\n' },
+  { format: 'nginx', file: 'nginx.conf', content: CLEAN_NGINX },
+  {
+    format: 'sshd',
+    file: 'sshd_config',
+    content:
+      'PermitRootLogin no\n' +
+      'PermitEmptyPasswords no\n' +
+      'PasswordAuthentication no\n' +
+      'MaxAuthTries 4\n' +
+      'X11Forwarding no\n' +
+      'AllowTcpForwarding no\n' +
+      'PermitUserEnvironment no\n' +
+      'KexAlgorithms curve25519-sha256\n' +
+      'Ciphers chacha20-poly1305@openssh.com\n' +
+      'MACs hmac-sha2-256\n',
+  },
   {
     format: 'systemd',
     file: 'app.service',
-    content: '[Unit]\nDescription=Test\n[Service]\nExecStart=/bin/true\n',
+    content:
+      '[Unit]\nDescription=Test\n[Service]\nUser=app\nExecStart=/bin/true\n' +
+      'NoNewPrivileges=yes\nProtectSystem=strict\nPrivateTmp=yes\nProtectHome=yes\n',
   },
-  { format: 'dockerfile', file: 'Dockerfile', content: 'FROM node:22-alpine\n' },
+  { format: 'dockerfile', file: 'Dockerfile', content: 'FROM node:22-alpine\nUSER node\n' },
   {
     format: 'compose',
     file: 'docker-compose.yml',
-    content: 'services:\n  web:\n    image: nginx:1.27\n',
+    content:
+      'services:\n  web:\n    image: nginx:1.27\n    user: "10001:10001"\n' +
+      '    healthcheck:\n      test: ["CMD", "true"]\n',
   },
   {
     format: 'kubernetes',
     file: 'deployment.yaml',
-    content: 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n',
+    content:
+      'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n' +
+      '  template:\n    spec:\n      securityContext:\n        runAsNonRoot: true\n' +
+      '      containers:\n        - name: web\n          image: nginx:1.27\n',
   },
-  {
-    format: 'tls',
-    file: 'cert.pem',
-    content: '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n',
-  },
+  { format: 'tls', file: 'cert.pem', content: TEST_TLS_CERT_PEM },
 ];
 
 describe('validateTarget', () => {
@@ -1203,7 +1233,7 @@ describe('directory guardrails', () => {
   it('skips traps, symlinks, binaries, oversize and unsupported candidates with limitations', async () => {
     const root = makeTempDir();
     const outside = makeTempDir();
-    const nginxContent = 'server { listen 80; }\n';
+    const nginxContent = CLEAN_NGINX;
     const deployContent = 'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n';
     writeFixtureFile(root, 'nginx.conf', nginxContent);
     writeFixtureFile(root, 'deploy.yaml', deployContent);
@@ -1266,7 +1296,7 @@ describe('directory guardrails', () => {
 
   it('enforces maxFiles and reports truncation once', async () => {
     const root = makeTempDir();
-    const content = 'server { listen 80; }\n';
+    const content = CLEAN_NGINX;
     for (const name of ['a/nginx-a.conf', 'b/nginx-b.conf', 'c/nginx-c.conf']) {
       writeFixtureFile(root, name, content);
     }
@@ -1287,7 +1317,7 @@ describe('directory guardrails', () => {
 
   it('enforces maxTotalBytes and reports truncation', async () => {
     const root = makeTempDir();
-    const content = 'server {\n' + 'a'.repeat(850) + '\n}\n';
+    const content = CLEAN_NGINX + '# ' + 'a'.repeat(450) + '\n';
     writeFixtureFile(root, 'a.conf', content);
     writeFixtureFile(root, 'b.conf', content);
     const result = await runAudit(root, {
@@ -1345,7 +1375,7 @@ describe('directory guardrails', () => {
 describe('single-file targets', () => {
   it('partially reads files larger than min(maxFileSizeBytes, maxTotalBytes) and marks truncation', async () => {
     const root = makeTempDir();
-    const content = 'server {\n  listen 80;\n}\n# ' + 'x'.repeat(3000) + '\n';
+    const content = CLEAN_NGINX + '# ' + 'x'.repeat(3000) + '\n';
     const filePath = writeFixtureFile(root, 'nginx.conf', content);
     const result = await runAudit(filePath, { rules: 'none', maxFileSizeBytes: 1024 });
     expect(validateToolRunResult(result)).toEqual(result);
@@ -1389,7 +1419,7 @@ describe('single-file targets', () => {
     );
   });
 
-  it('runs a single-file sample for every format with stub analyzers', async () => {
+  it('runs a single-file sample for every format with clean fixtures', async () => {
     const root = makeTempDir();
     for (const sample of validSamples) {
       const filePath = writeFixtureFile(root, sample.file, sample.content);
