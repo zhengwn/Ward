@@ -38,7 +38,7 @@ const electronAuditLimitations = [
   'Secret detection uses curated text patterns and never validates or uses a detected secret; every reported value is masked and raw secret values are never written to results, evidence, facts or limitations.',
   'Directory targets skip node_modules, VCS metadata, caches, symbolic links, binary files and non-text-like extensions; skipped entries are counted and reported in limitations and hidden content is not analyzed.',
   'ASAR archives are parsed in memory only and entries are never extracted to disk, written or executed; header size (4 MiB), entry count (maxAsarEntries), entry size (maxAsarEntryBytes), file count, file size and total byte caps apply and skipped or truncated content is not analyzed.',
-  'ASAR entries under node_modules, link entries, non-text-like entries, binary entries, over-size entries and entries outside the archive bounds are skipped with counts and limitations; over-size or out-of-bounds entries are never partially parsed.',
+  'ASAR entries under node_modules, link entries, unpacked entries, non-text-like entries, binary entries, over-size entries and entries outside the archive bounds are skipped with counts and limitations; over-size or out-of-bounds entries are never partially parsed and app.asar.unpacked content is not scanned.',
   'Rule-backed conclusions are static claims derived from collected facts, not proof of exploitability; confidence and verification status are set per rule and rule selection is controlled by the rules argument.',
 ];
 

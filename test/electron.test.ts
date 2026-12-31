@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { electronAdapter, electronAuditTool } from '../src/adapters/electron/index.js';
 import { AsarFormatError, readAsarEntry, readAsarHeader } from '../src/adapters/electron/asar.js';
 import type { AsarFileEntry } from '../src/adapters/electron/asar.js';
-import { builtinAdapters } from '../src/adapters/index.js';
+import { genericStringsAdapter } from '../src/adapters/generic-strings/index.js';
 import { checkSchemaCompiles } from '../src/core/args.js';
 import { WardError, toErrorPayload } from '../src/core/errors.js';
 import { deserializeResult, serializeResult, validateToolRunResult } from '../src/core/evidence.js';
@@ -38,7 +38,7 @@ import { ASAR_INVALID_HINT } from '../src/adapters/electron/audit.js';
 
 const FIXED_NOW = (): string => '2026-06-15T12:00:00.000Z';
 const VERSION = '0.1.0-test';
-const registry = createRegistry({ adapters: [...builtinAdapters, electronAdapter] });
+const registry = createRegistry({ adapters: [genericStringsAdapter, electronAdapter] });
 
 type TargetKind = 'electron-app' | 'asar-archive';
 
@@ -1180,6 +1180,32 @@ describe('electron_audit on an asar-archive file', () => {
     });
     expect(result.limitations.some((line) => line.includes('link entry(ies)'))).toBe(true);
     expect(result.limitations.some((line) => line.includes('binary ASAR entry(ies)'))).toBe(true);
+    expectSafeResult(result);
+  });
+
+  it('skips unpacked ASAR entries without reading their archive data', async () => {
+    const fixture = createAsarFixture(
+      {
+        'dist/app.js': 'const ok = true;\n',
+        'native/module.js': {
+          content: "const apiKey = '" + FIXTURE_SECRETS.aws + "';\n",
+          unpacked: true,
+        },
+      },
+      'unpacked.asar',
+    );
+    const result = await audit(fixture.path, 'asar-archive');
+    expect(result.data).toMatchObject({
+      asarEntriesScanned: 1,
+      asarEntriesSkipped: 1,
+      filesScanned: 1,
+      filesSkipped: 1,
+      truncated: false,
+      bytesRead: Buffer.byteLength('const ok = true;\n', 'utf8'),
+    });
+    expect(result.findings).toEqual([]);
+    expect(result.limitations.some((line) => line.includes('unpacked ASAR entry(ies)'))).toBe(true);
+    expect(serializeResult(result)).not.toContain(FIXTURE_SECRETS.aws);
     expectSafeResult(result);
   });
 

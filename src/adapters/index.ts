@@ -1,10 +1,17 @@
 import { createRegistry } from '../core/registry.js';
 import type { AdapterRegistry, TargetAdapter } from '../core/types.js';
+import { electronAdapter } from './electron/index.js';
+import { frontendAdapter } from './frontend/index.js';
 import { genericStringsAdapter } from './generic-strings/index.js';
 import { websiteAdapter } from './website/index.js';
 
 /** Built-in adapters registered in the default Ward registry. */
-export const builtinAdapters: TargetAdapter[] = [genericStringsAdapter, websiteAdapter];
+export const builtinAdapters: TargetAdapter[] = [
+  genericStringsAdapter,
+  websiteAdapter,
+  frontendAdapter,
+  electronAdapter,
+];
 
 /** Create a fresh registry pre-populated with every built-in adapter. */
 export function createBuiltinRegistry(): AdapterRegistry {
@@ -19,4 +26,4 @@ export function getDefaultRegistry(): AdapterRegistry {
   return defaultRegistry;
 }
 
-export { genericStringsAdapter, websiteAdapter };
+export { electronAdapter, frontendAdapter, genericStringsAdapter, websiteAdapter };
