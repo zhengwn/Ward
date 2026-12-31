@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { getDefaultRegistry } from '../adapters/index.js';
+import { redactSecretsInText } from '../adapters/shared/secrets.js';
 import { validateToolArgs } from './args.js';
 import { WardError, isWardError } from './errors.js';
 import { validateToolRunResult } from './evidence.js';
@@ -575,13 +576,20 @@ export async function runTool(
     });
   }
 
+  // The adapter received the raw locator for disk/network access, but the
+  // reported TargetRef (result meta and every finding meta) never exposes
+  // secret-like path labels or URL credentials.
+  const reportedTarget: TargetRef = {
+    ...target,
+    path: redactSecretsInText(target.path),
+  };
   const elapsed = performance.now() - startTime;
   const durationMs = Number.isFinite(elapsed) ? Math.max(0, Math.round(elapsed)) : 0;
   return finalizeResult({
     output,
     tool: adapterTool,
     adapter,
-    target,
+    target: reportedTarget,
     timestamp,
     durationMs,
     version,
