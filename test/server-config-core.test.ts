@@ -48,7 +48,7 @@ const BINARY_HINT = 'Pass a text configuration file (binary files are not suppor
 const RAW_AWS = 'AKIAZ7Q2W8N4R6T1Y3UP';
 const RAW_GENERIC = 'S3cretPassw0rd!Xy';
 
-const registry = createRegistry({ adapters: [...builtinAdapters, serverConfigAdapter] });
+const registry = createRegistry({ adapters: [...builtinAdapters] });
 
 function runWith(request: RunRequest): Promise<ToolRunResult> {
   return runTool(request, { registry, now: () => FIXED_NOW, version: WARD_VERSION });

@@ -205,7 +205,10 @@ function expectNoUnknownRuleRows(docName: string, doc: string, packs: readonly R
     .filter((table) => table.header.includes('Rule id'))
     .flatMap((table) => table.rows)
     .map((row) => stripTicks(row['Rule id']))
-    .filter((id) => id.startsWith('frontend.') || id.startsWith('electron.'));
+    .filter(
+      (id) =>
+        id.startsWith('frontend.') || id.startsWith('electron.') || id.startsWith('server-config.'),
+    );
   for (const id of ruleRows) {
     expect(known.has(id), docName + ' unknown rule row ' + id).toBe(true);
   }
@@ -260,13 +263,14 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
     return descriptor;
   }
 
-  it('documents all 6 tools and 6 target kinds and marks Phase 3 as shipped', () => {
+  it('documents all 7 tools and 7 target kinds and marks Phase 3 and Phase 4 as shipped', () => {
     const toolNames = tools.map((entry) => entry.tool.name);
     expect(toolNames).toEqual([
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
       'generic_strings_extract',
+      'server_config_audit',
       'website_audit',
       'website_tls_audit',
     ]);
@@ -276,6 +280,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
       'electron-app',
       'generic-file',
       'javascript-bundle',
+      'server-config',
       'web-frontend',
       'website',
     ]);
@@ -295,7 +300,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
       for (const kind of kindIds) {
         expect(doc.includes(kind), docName + ' should document target kind ' + kind).toBe(true);
       }
-      for (const packId of ['website', 'frontend', 'electron']) {
+      for (const packId of ['website', 'frontend', 'electron', 'server-config']) {
         expect(doc.includes(packId), docName + ' should document rule pack ' + packId).toBe(true);
       }
     }
@@ -325,12 +330,12 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
     }
   });
 
-  it('keeps all 67 documented rule rows in sync with the builtin rule packs', () => {
+  it('keeps all 120 documented rule rows in sync with the builtin rule packs', () => {
     const packIds = packs.map((pack) => pack.id);
-    expect(packIds).toEqual(['website', 'frontend', 'electron']);
+    expect(packIds).toEqual(['website', 'frontend', 'electron', 'server-config']);
     const counts = packs.map((pack) => pack.rules.length);
-    expect(counts).toEqual([25, 17, 25]);
-    expect(counts.reduce((sum, value) => sum + value, 0)).toBe(67);
+    expect(counts).toEqual([25, 17, 25, 53]);
+    expect(counts.reduce((sum, value) => sum + value, 0)).toBe(120);
     for (const pack of packs) {
       expect(pack.version).toBe('1.0.0');
       for (const rule of pack.rules) {
@@ -342,7 +347,10 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
 
     const frontend = packById.get('frontend');
     const electron = packById.get('electron');
-    if (frontend === undefined || electron === undefined) throw new Error('Missing packs');
+    const serverConfig = packById.get('server-config');
+    if (frontend === undefined || electron === undefined || serverConfig === undefined) {
+      throw new Error('Missing packs');
+    }
 
     for (const [docName, doc] of [
       ['docs/design.md', design],
@@ -351,6 +359,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
     ] as Array<[string, string]>) {
       assertPackRuleTables(docName, doc, frontend);
       assertPackRuleTables(docName, doc, electron);
+      assertPackRuleTables(docName, doc, serverConfig);
       expectNoUnknownRuleRows(docName, doc, packs);
     }
 
@@ -359,7 +368,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
         expect(workflows.includes(rule.id), 'workflows should include rule ' + rule.id).toBe(true);
       }
     }
-    for (const rule of [...frontend.rules, ...electron.rules]) {
+    for (const rule of [...frontend.rules, ...electron.rules, ...serverConfig.rules]) {
       expect(design.includes(rule.id), 'design should include rule ' + rule.id).toBe(true);
     }
   });
@@ -398,6 +407,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
       website: '§E',
       frontend: '§F',
       electron: '§G',
+      'server-config': '§H',
     };
     packs.forEach((pack, index) => {
       const row = summaryTable.rows[index];
