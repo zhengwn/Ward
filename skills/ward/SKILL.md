@@ -34,7 +34,7 @@ Ward 是 "REA for security"：Layer 1 是 MCP tool surface 与 CLI，Layer 2 是
    - `node dist/cli/main.js targets` — 列出 target kinds（`KIND`、`ADAPTER`、`TOOLS`、`EXTERNAL TOOLS`、`DESCRIPTION`）。
    - `node dist/cli/main.js tools generic-file` — 按 target kind id 或 adapter id（`generic-strings`）筛选工具。
    - `node dist/cli/main.js tools --json` — 机器可读的 `{"tools": [...]}`，含 `inputSchema`、`returns`、`limitations`。
-3. **读描述再调用**：每个工具都有 `description`（用途 + 何时使用）、`returns`（返回字段）、`inputSchema`（参数 JSON Schema + 默认值）和 `limitations`（静态限制）。调用前必须读完这三项；不要猜测参数或返回结构。
+3. **读描述再调用**：每个工具都有 `description`（用途 + 何时使用）、`returns`（返回字段）、`inputSchema`（参数 JSON Schema draft 2020-12 + 默认值）和 `limitations`（静态限制）。调用前必须读完这三项；不要猜测参数或返回结构。
 4. **外部工具**：检查工具所需的外部 executable；缺失时 Ward 会返回 `MISSING_EXTERNAL_TOOL`（带 `installHint`），**绝不伪造结果**，应告知用户安装什么（Phase 1 的 `generic_strings_extract` 不需要外部工具）。
 
 ## 3. 标准流程
@@ -89,8 +89,8 @@ MCP `tools/call` 参数示例（`target` 必填，`kind` 可选，其余为工�
 - 用 `target` + 工具参数调用；**完整保留 `ToolRunResult` JSON**（CLI `--json` 的 stdout，或 MCP 的 `content[0].text` / `structuredContent`）。
 - 记录：工具名、参数、`meta.timestamp`、`meta.target.sha256`、`meta.target.path`、`wardVersion`。
 - 检查 `data.truncated` 和 `limitations`：
-  - `generic_strings_extract` 的 `data = { scannedBytes, returned, truncated, encoding, minLength }`；`truncated: true` 表示达到 `maxResults` 提前停止，`limitations` 会给出"additional matching strings may exist after byte offset 0x..."。
-  - 后续跟进用 `offset`（从截断提示的字节位置附近继续）和/或提高 `maxResults`、加 `pattern` 收窄；**不要假设已扫描全文件**。
+  - `generic_strings_extract` 的 `data = { scannedBytes, returned, truncated, encoding, minLength }`；`scannedBytes` 是**本次请求范围（`offset..offset+limit`）内**扫描的字节数，**不是**绝对文件位置；`truncated: true` 表示达到 `maxResults` 提前停止，`limitations` 会给出"additional matching strings may exist after byte offset 0x..."，其中的 `0x...` 是**绝对文件字节偏移**。
+  - 后续跟进用 `offset`（设为该绝对偏移 + 1，或从该位置附近继续）和/或提高 `maxResults`、加 `pattern` 收窄；**不要假设已扫描全文件**。
   - `minLength`、`encoding` 或 `pattern` 可能导致漏掉内容；必要时换参数再扫（如 `utf16le`、较小 `minLength`）。
 - 每条 finding 的 `data`（如 `{ value, offset, length, encoding }`）与 `evidence[0]`（`kind: "string"`、`source`、`offset`、`length`、`snippet`、`note`）互相印证。
 
@@ -208,7 +208,7 @@ MCP `tools/call` 参数示例（`target` 必填，`kind` 可选，其余为工�
 }
 ```
 
-说明：`meta` 沿用来源 observation result 的 `target`/`tool`/`adapter`/`wardVersion` 并打上报告时间戳；`references` 必须是观测 finding 的 id；`confidence` 必须在 0..1。完整契约见 `skills/ward/references/evidence-contract.md` 与 `docs/evidence-contract.md`。
+说明：result 的 `meta` 沿用来源 observation result 的 `target`/`tool`/`adapter`/`wardVersion`，并在 result 与 finding 上使用同一个报告时间戳（validator 要求 `meta.target.adapter === meta.adapter`，且每个 finding 的 `meta` 与 result `meta` 的 `target`/`tool`/`adapter`/`timestamp` 完全一致）；`references` 必须是观测 finding 的 id；`confidence` 必须在 0..1。完整契约见 `skills/ward/references/evidence-contract.md` 与 `docs/evidence-contract.md`。
 
 ## 5. 输出与错误处理
 
@@ -223,7 +223,7 @@ MCP `tools/call` 参数示例（`target` 必填，`kind` 可选，其余为工�
   - `TARGET_UNSUPPORTED` → 查看支持的 target kinds；不要猜测 adapter 能力，如实报告不支持或改用正确 `--kind`。
   - `TOOL_NOT_FOUND` → 该工具不存在或不属于当前 target kind；用 `ward tools <kind>` 查看可用工具。
   - `TOOL_EXECUTION_FAILED` / `RESULT_INVALID` / `INTERNAL_ERROR` → 视为工具/adapter 故障；向用户报告 `message` 与 `details`，不要静默降级或编造结果。
-- **输出被截断**（`data.truncated: true`）→ 按 `limitations` 给出的字节位置用 `offset`/`limit` 跟进，或提高 `maxResults` / 加 `pattern` 收窄后重新取证，并在报告中说明截断。
+- **输出被截断**（`data.truncated: true`）→ `limitations` 给出的是**绝对文件字节偏移**，用 `offset = 该偏移 + 1`（配合 `limit`）继续，或提高 `maxResults` / 加 `pattern` 收窄后重新取证，并在报告中说明截断；注意 `data.scannedBytes` 只是本次请求范围内的扫描字节数，不能当作绝对位置。
 
 ## 6. 合规边界重申
 

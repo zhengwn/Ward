@@ -4,6 +4,8 @@
 
 This document is the normative prose for the `ToolRunResult` model shared by the CLI (`--json`), the MCP server (`content[0].text` / `structuredContent`) and the library. The keywords **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT** and **MAY** are to be interpreted as requirements on producers (Ward tools, the runner, analysts/agents packaging conclusions) and consumers (validators, third-party tools).
 
+Tool argument schemas (`ToolDescriptor.inputSchema`) are a separate contract: JSON Schema draft 2020-12 validated with Ajv 2020-12 (omit `$schema` or set the 2020-12 meta-schema; other dialects such as draft-07 are rejected at registration). The result contract in this document is also JSON Schema 2020-12 (structural) plus validator-enforced semantic rules.
+
 ## 1. Top-level `ToolRunResult`
 
 ```text
@@ -46,11 +48,11 @@ TargetRef { path, kind, adapter, sizeBytes?, sha256? }
 | `meta.durationMs`  | yes (result meta only) | number      | Non-negative finite wall-clock duration in milliseconds.                                                                                                                   |
 | `target.path`      | yes                    | string      | Absolute resolved target path (non-empty).                                                                                                                                 |
 | `target.kind`      | yes                    | string      | Target kind id handled by the adapter, e.g. `generic-file` (non-empty).                                                                                                    |
-| `target.adapter`   | yes                    | string      | Owning adapter id (non-empty); MUST equal `meta.adapter`.                                                                                                                  |
+| `target.adapter`   | yes                    | string      | Owning adapter id (non-empty); MUST equal `meta.adapter` (validated semantic rule, §8).                                                                                    |
 | `target.sizeBytes` | no                     | integer     | Non-negative integer byte size.                                                                                                                                            |
 | `target.sha256`    | no                     | string      | Lowercase hexadecimal SHA-256 of the whole target: `^[0-9a-f]{64}$`.                                                                                                       |
 
-`FindingMeta` is the same as `ResultMeta` without `wardVersion` and `durationMs`. `FindingMeta` MUST be identical (target, tool, adapter, timestamp) across findings of one result; the runner stamps it from the result context.
+`FindingMeta` is the same as `ResultMeta` without `wardVersion` and `durationMs`. Every finding's `meta` MUST equal the result `meta` for `target` (deep JSON equality), `tool`, `adapter` and `timestamp`, so it is identical across findings of one result; the runner stamps it from the result context. Both meta-consistency MUSTs are validated semantic rules (§8).
 
 ## 3. `Finding`
 
@@ -145,7 +147,7 @@ Every finding MUST have at least one `Evidence`. Unknown properties inside `Evid
 
 ## 8. Hard validation rules
 
-`validateToolRunResult(value)` enforces all of the following; `schema/ward-result.schema.json` mirrors every structural rule with `additionalProperties: false`. The validator also enforces semantic rules JSON Schema cannot express: **unique finding ids** and **timestamp parseability** (`Date.parse` must not return `NaN`).
+`validateToolRunResult(value)` enforces all of the following; `schema/ward-result.schema.json` mirrors every structural rule with `additionalProperties: false`. The validator also enforces the semantic rules JSON Schema cannot express: **unique finding ids**, **timestamp parseability** (`Date.parse` must not return `NaN`), **meta.target.adapter === meta.adapter**, and **every finding meta equals the result meta** (target/tool/adapter/timestamp).
 
 1. **Strict objects:** unknown properties are rejected at every level (result, meta, target, finding, evidence, location, verification). This includes `additionalProperties: false` in the schema.
 2. **Non-empty strings:** wherever a string is required to be non-empty (`id`, `kind`, `title`, `tool`, `adapter`, `path`, `target.kind`, `source`, `limitations[]`, `tags[]`, `references[]`, `wardVersion`) it must contain at least one non-whitespace character (`pattern: "\S"` in the schema; `trim().length > 0` in the validator). `summary`, `snippet`, `note`, `verification.method` and `verification.notes` are plain strings.
@@ -156,7 +158,8 @@ Every finding MUST have at least one `Evidence`. Unknown properties inside `Evid
 7. **Evidence & limitations:** every finding MUST have ≥ 1 evidence and ≥ 1 non-empty limitation; result limitations MUST be non-empty; every finding MUST include `data`.
 8. **Conclusions:** when `findingType` is `"conclusion"`, both `confidence` and non-empty `references` MUST be present. `references` entries MUST be non-empty strings.
 9. **Unique ids:** finding `id`s MUST be unique within `findings` (validator-only semantic rule; `RESULT_INVALID` otherwise).
-10. **Data shapes:** `finding.data` may be any JSON value; `result.data` and `evidence.extra` MUST be JSON objects.
+10. **Meta consistency:** `meta.target.adapter` MUST equal `meta.adapter`; every `findings[i].meta` MUST equal the result `meta` for `target` (deep JSON equality via canonical JSON), `tool`, `adapter` and `timestamp` (validator-only semantic rule; `RESULT_INVALID` otherwise).
+11. **Data shapes:** `finding.data` may be any JSON value; `result.data` and `evidence.extra` MUST be JSON objects.
 
 Violations throw `WardError` with code `RESULT_INVALID`, a `hint` pointing at this document, and `details.issues` listing every violation.
 
@@ -200,7 +203,7 @@ const second = validateToolRunResult(JSON.parse(resultText));
 const line = serializeResult(second);
 ```
 
-`deserializeResult` / `validateToolRunResult` additionally enforce the semantic rule the JSON Schema cannot express — **finding ids must be unique within a result** — and check timestamp parseability. Use them when you need full conformance; use the JSON Schema alone for structural checks in other languages.
+`deserializeResult` / `validateToolRunResult` additionally enforce the semantic rules the JSON Schema cannot express — **finding ids must be unique within a result**, `meta.target.adapter` must equal `meta.adapter`, and every finding `meta` must equal the result `meta` (`target`, `tool`, `adapter`, `timestamp`) — and check timestamp parseability. Use them when you need full conformance; use the JSON Schema alone for structural checks in other languages.
 
 ## 11. Error payload contract
 
@@ -238,7 +241,7 @@ See [design.md](design.md) §3.5–3.6 for the full error model and CLI/MCP surf
 
 ## 13. Worked examples
 
-Both examples validate against `schema/ward-result.schema.json` (Ajv 2020-12) and against `validateToolRunResult` / `deserializeResult`. Object key order in the printed blocks is for readability; `serializeResult` sorts keys canonically.
+Both examples validate against `schema/ward-result.schema.json` (Ajv 2020-12) and against `validateToolRunResult` / `deserializeResult` (including the meta-consistency semantic rules: `meta.target.adapter === meta.adapter` and each finding `meta` equal to the result `meta`). Object key order in the printed blocks is for readability; `serializeResult` sorts keys canonically.
 
 ### (a) Full observation `ToolRunResult` from `generic_strings_extract`
 

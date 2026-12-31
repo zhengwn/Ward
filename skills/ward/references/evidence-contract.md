@@ -26,6 +26,8 @@ ResultMeta  { target, tool, adapter, timestamp, wardVersion, durationMs }
 - `timestamp`：ISO-8601 UTC，形如 `2026-12-31T01:25:00.000Z`（`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?Z$` 且可被 `Date.parse` 解析）。
 - `sha256`：64 位小写 hex；`sizeBytes`：非负整数。
 - 文本字段要求"非空"时指至少包含一个非空白字符（`\S`）。
+- `meta.target.adapter` 必须等于 `meta.adapter`（validator 语义规则，schema 无法表达）。
+- 每个 finding 的 `meta` 必须与 result `meta` 一致：`target` 深比较相等，`tool`、`adapter`、`timestamp` 相同（validator 语义规则）。
 
 ## 3. `Finding`
 
@@ -88,7 +90,7 @@ ResultMeta  { target, tool, adapter, timestamp, wardVersion, durationMs }
 
 ## 8. 可校验的 conclusion 模板
 
-下面的完整 `ToolRunResult` 可直接通过 `schema/ward-result.schema.json` 与 `deserializeResult` 校验（Phase 1 工具不产出 conclusion；由 analyst/agent 生成，`meta` 沿用来源 result 并在报告时间戳更新）：
+下面的完整 `ToolRunResult` 可直接通过 `schema/ward-result.schema.json` 与 `deserializeResult` 校验（Phase 1 工具不产出 conclusion；由 analyst/agent 生成。result 与 finding 的 `meta` 必须一致：`meta.target.adapter === meta.adapter`，finding 的 `target`/`tool`/`adapter`/`timestamp` 与 result `meta` 相同，因此报告时间戳同时写入 result 与 finding meta）：
 
 ```json
 {
@@ -166,10 +168,10 @@ ResultMeta  { target, tool, adapter, timestamp, wardVersion, durationMs }
 ## 9. 如何校验
 
 - **JSON Schema 2020-12（Ajv）**：`import Ajv2020 from 'ajv/dist/2020.js'`，编译 `schema/ward-result.schema.json`，校验解析后的对象。
-- **Built library**（推荐，额外检查 finding id 唯一性与 timestamp 可解析性）：
+- **Built library**（推荐，额外检查 finding id 唯一性、`meta.target.adapter === meta.adapter`、finding `meta` 与 result `meta` 一致（target/tool/adapter/timestamp）以及 timestamp 可解析性）：
   - `import { deserializeResult, validateToolRunResult, serializeResult } from './dist/index.js'`
   - `deserializeResult(text)`：解析并校验 canonical JSON 文本（CLI `--json` stdout / MCP `content[0].text`）；失败抛 `WardError`（`RESULT_INVALID`，`details.issues`）。
   - `validateToolRunResult(obj)`：校验已解析对象。
   - `serializeResult(result)`：校验后输出 canonical 单行 JSON（key 排序、无空白、数组顺序保留）。
-- **注意**：JSON Schema 无法表达"finding id 在 result 内唯一"，这是 validator 额外强制的一条语义规则。
+- **注意**：JSON Schema 只校验结构；validator 额外强制这些语义规则：finding id 在 result 内唯一、`meta.target.adapter === meta.adapter`、每个 finding 的 `meta`（target/tool/adapter/timestamp）与 result `meta` 完全一致，以及 timestamp 可被 `Date.parse` 解析。
 - **错误输出**不是 `ToolRunResult`，而是 `ErrorPayload`：`{"error":{"code","message","hint?","details?"}}`；错误码与退出码：`INVALID_ARGUMENT` 2、`TARGET_*` 3、`TOOL_NOT_FOUND` 4、`MISSING_EXTERNAL_TOOL` 5、`TOOL_EXECUTION_FAILED`/`RESULT_INVALID`/`INTERNAL_ERROR` 1。
