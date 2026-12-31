@@ -369,6 +369,8 @@ const EXTENDED_SENSITIVE_PAIRS: ReadonlySet<string> = new Set([
   'database_url',
   'connection_string',
   'signing_key',
+  'aws_key',
+  'aws_secret_key',
 ]);
 
 const EXTENDED_ENV_REFERENCE_REGEX =
@@ -383,7 +385,7 @@ const EXTENDED_BOOLEAN_VALUE_REGEX = /^(?:true|false|none|null|undefined)$/i;
 // is enforced by the caller: detection requires >= 8 chars and skips benign
 // values, while redaction masks every non-placeholder assignment value.
 const EXTENDED_ASSIGNMENT_REGEX =
-  /(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_.-]*)([ \t]*[:=][ \t]*)(?:"((?:(?!\$\{)[^"\\\r\n]|\\.)*)"|'((?:(?!\$\{)[^'\\\r\n]|\\.)*)'|`((?:(?!\$\{)[^`\\\r\n]|\\.)*)`|([^\s"'`,;&|<>]+))/g;
+  /(?<![A-Za-z0-9_.])(?:"([A-Za-z_][A-Za-z0-9_.-]*)"|'([A-Za-z_][A-Za-z0-9_.-]*)'|([A-Za-z_][A-Za-z0-9_.-]*))([ \t]*[:=][ \t]*)(?:"((?:(?!\$\{)[^"\\\r\n]|\\.)*)"|'((?:(?!\$\{)[^'\\\r\n]|\\.)*)'|`((?:(?!\$\{)[^`\\\r\n]|\\.)*)`|([^\s"'`,;&|<>]+))/g;
 
 function isExtendedSensitiveKey(key: string): boolean {
   const normalized = key
@@ -399,18 +401,25 @@ function isExtendedSensitiveKey(key: string): boolean {
   return false;
 }
 
-function isExtendedAssignmentValue(rawValue: string, redactMode: boolean): boolean {
+function isExtendedAssignmentValue(
+  rawValue: string,
+  redactMode: boolean,
+  valueQuoted: boolean,
+): boolean {
   const value = rawValue.trim();
   if (value.length === 0) return false;
   if (isPlaceholderValue(value) || isAlreadyMaskedValue(value)) return false;
   if (EXTENDED_ENV_REFERENCE_REGEX.test(value)) return false;
   if (redactMode) return true;
-  if (value.length < 8) return false;
-  if (EXTENDED_NUMERIC_VALUE_REGEX.test(value)) return false;
-  if (EXTENDED_BOOLEAN_VALUE_REGEX.test(value)) return false;
-  if (isBenignIdentifierLikeValue(value)) return false;
-  // Function calls/expressions in source/config code are not literal secrets.
-  if (/[()[\]{}]/.test(value)) return false;
+  // Quoted JSON/YAML/INI literals under a sensitive key are reported even
+  // when short or lowercase (e.g. "password": "short"); unquoted values still
+  // skip numeric/boolean/expression shapes to avoid config/code noise.
+  if (!valueQuoted) {
+    if (EXTENDED_NUMERIC_VALUE_REGEX.test(value)) return false;
+    if (EXTENDED_BOOLEAN_VALUE_REGEX.test(value)) return false;
+    // Function calls/expressions in source/config code are not literal secrets.
+    if (/[()[\]{}]/.test(value)) return false;
+  }
   return true;
 }
 
@@ -431,10 +440,16 @@ function collectExtendedAssignmentSpans(
       regex.lastIndex += 1;
       continue;
     }
-    const keyName = found[1];
+    let keyName: string | undefined;
+    for (const keyGroup of [1, 2, 3]) {
+      if (found[keyGroup] !== undefined) {
+        keyName = found[keyGroup];
+        break;
+      }
+    }
     if (keyName === undefined || !isExtendedSensitiveKey(keyName)) continue;
     let valueGroup = 0;
-    for (const candidateGroup of [3, 4, 5, 6]) {
+    for (const candidateGroup of [5, 6, 7, 8]) {
       if (found[candidateGroup] !== undefined) {
         valueGroup = candidateGroup;
         break;
@@ -443,7 +458,7 @@ function collectExtendedAssignmentSpans(
     if (valueGroup === 0) continue;
     const rawValue = found[valueGroup];
     if (rawValue === undefined) continue;
-    if (!isExtendedAssignmentValue(rawValue, redactMode)) continue;
+    if (!isExtendedAssignmentValue(rawValue, redactMode, valueGroup !== 8)) continue;
     const valueRange = found.indices?.[valueGroup];
     if (valueRange === undefined) continue;
     const start = found.index;
@@ -612,11 +627,12 @@ export interface SecretScanOptions {
 /** Options for redaction helpers. */
 export interface SecretRedactionOptions {
   /**
-   * Also mask extended sensitive-key assignments. Unlike detection, redaction
-   * masks every non-placeholder value (including short or lowercase values
-   * that detection intentionally skips), so snippets/labels/errors cannot leak
-   * adjacent `DB_PASSWORD=...`-style assignments. Placeholders, env
-   * references and already-masked values are preserved. Default false.
+   * Also mask extended sensitive-key assignments (unquoted or quoted keys,
+   * including JSON `"api_token": "..."` / `"password": "short"` forms).
+   * Redaction masks every non-placeholder value (short/lowercase/numeric),
+   * so snippets/labels/errors cannot leak adjacent `DB_PASSWORD=...`-style
+   * assignments. Placeholders, env references and already-masked values are
+   * preserved. Default false.
    */
   extendedAssignments?: boolean;
 }

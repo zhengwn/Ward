@@ -56,12 +56,12 @@ export const secretScanTool: ToolDescriptor = {
   readOnly: true,
   limitations: [
     'Local read-only offline scan only: reads bytes from the target file, never connects to hosts, never writes files, never executes commands or target content and never modifies the target.',
-    'Secret detection is deterministic static pattern matching only (shared curated patterns plus extended quoted/unquoted sensitive-key assignments such as API_TOKEN=...): matches are not validated or used, false positives and false negatives are possible, and findings remain unverified observations.',
+    'Secret detection is deterministic static pattern matching only (shared curated patterns plus extended sensitive-key assignments with unquoted or quoted keys, including JSON "api_token": "..." and "password": "..." forms, API_TOKEN=..., aws_secret_key: ... and --password=...): brief or lowercase quoted literals under sensitive keys are detected; matches are not validated or used, false positives and false negatives are possible, and findings remain unverified observations.',
     'Scans raw bytes decoded as latin1 (byte offset equals character offset); UTF-16LE/UTF-32, compressed, encrypted or custom-encoded content is not decoded, so only ASCII/UTF-8 byte sequences in plain files or printable binary runs are detected.',
     'Files are scanned in bounded 64 KiB chunks with 64 KiB overlap (a <= 128 KiB window, plus 512 bytes of left context per window) and continuation scans look back up to 64 KiB before offset; a single match or PEM block longer than the scan/lookbehind window may be missed or only partially matched, and output is marked truncated when adjacent unterminated PEM headers are merged.',
-    'Continuation scans (using offset after a maxBytes/limit truncation) detect secrets crossing the previous cut and suppress matches ending at or before offset so earlier matches are not repeated; matches entirely before offset are not emitted.',
+    'Truncated range scans (maxBytes/limit before EOF) do not commit matches ending at the range cut, so variable-length assignments/PEM spans crossing the cut are reported once in the continuation with their full length. Continuation scans look back up to 64 KiB before offset to detect secrets crossing the previous cut and suppress matches ending at or before offset so earlier matches are not repeated; matches entirely before offset are not emitted.',
     'Findings are capped at maxResults (default and maximum 1000); scanned bytes are capped by maxBytes (default 16777216, maximum 67108864) and optional offset/limit; capped or truncated output sets data.truncated true and adds a run limitation.',
-    'All output is masked and bounded: raw secret values never appear in findings, evidence, data, limitations or errors; values of length >= 10 show first 4 characters + … (U+2026) + last 2 characters, shorter values become <redacted>, private-key blocks collapse to the BEGIN header + <redacted>, and snippets are passed through redactSecretsInText()/redactSecretsInJsonValue()/boundSnippetsInJsonValue() and bounded to <= 200 characters.',
+    'All output is masked and bounded: raw secret values never appear in findings, evidence, data, limitations or errors; values of length >= 10 show first 4 characters + … (U+2026) + last 2 characters, values below 10 characters become <redacted>, private-key blocks collapse to the BEGIN header + <redacted>, and snippets (including quoted JSON keys and adjacent/brief/lowercase assignments, except placeholders/env references) are masked and passed through redactSecretsInText()/redactSecretsInJsonValue()/boundSnippetsInJsonValue() and bounded to <= 200 characters.',
   ],
   inputSchema: {
     type: 'object',
@@ -463,6 +463,7 @@ export async function executeSecretScan(context: ToolContext): Promise<ToolOutpu
     const limitEnd = limit !== undefined ? Math.min(fileSize, rangeStart + limit) : fileSize;
     const rangeEnd = Math.min(maxBytesEnd, limitEnd);
     const rangeLength = Math.max(0, rangeEnd - rangeStart);
+    const cappedByRange = rangeEnd < fileSize;
     const scanStart = Math.max(0, rangeStart - SECRET_SCAN_CONTINUATION_LOOKBEHIND_BYTES);
 
     let binary: boolean;
@@ -540,6 +541,11 @@ export async function executeSecretScan(context: ToolContext): Promise<ToolOutpu
           // requested offset; only emit matches overlapping the requested
           // range (ending after offset) so earlier matches are not repeated.
           if (absoluteEnd <= rangeStart) continue;
+          // A range cut before EOF may truncate a variable-length assignment
+          // or unterminated PEM block at rangeEnd; do not commit that partial
+          // match (the continuation rescan with lookbehind reports the full
+          // match once with its complete length).
+          if (cappedByRange && absoluteEnd >= rangeEnd) continue;
           if (!isFinal && absoluteEnd > actualWindowEnd - SECRET_SCAN_SNIPPET_MARGIN) continue;
           const key = `${match.patternId}:${String(absoluteOffset)}`;
           if (seen.has(key) || pending.has(key)) continue;
@@ -558,11 +564,11 @@ export async function executeSecretScan(context: ToolContext): Promise<ToolOutpu
     }
     if (!capped) flush(Number.POSITIVE_INFINITY, true);
 
-    const truncatedByRange = rangeEnd < fileSize;
+    const truncatedByRange = cappedByRange;
     const truncated = truncatedByRange || capped || mergedPrivateKeyHeaders;
     if (truncatedByRange) {
       const lastByte = rangeEnd > rangeStart ? rangeEnd - 1 : rangeStart;
-      const continuationNote = `Continuation scans look back up to ${SECRET_SCAN_CONTINUATION_LOOKBEHIND_BYTES} bytes before offset so secrets crossing the cut are found without repeating matches ending at or before offset.`;
+      const continuationNote = `Matches ending at the cut are not committed as partial findings; continuation scans look back up to ${SECRET_SCAN_CONTINUATION_LOOKBEHIND_BYTES} bytes before offset so secrets crossing the cut are found once with their full span without repeating matches ending at or before offset.`;
       if (limit !== undefined && limitEnd <= maxBytesEnd) {
         outputLimitations.push(
           `Scan stopped at limit=${limit} byte(s) from offset ${offset} (absolute byte offset 0x${lastByte.toString(16)}); remaining file bytes were not scanned. Use offset=${rangeEnd} to continue or omit limit. ${continuationNote}`,

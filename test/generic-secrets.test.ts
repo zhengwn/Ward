@@ -507,7 +507,16 @@ describe('generic_secret_scan', () => {
     const result = await runScan(targetPath);
 
     expect(validateToolRunResult(result)).toEqual(result);
-    expect(result.findings).toHaveLength(4);
+    expect(result.findings).toHaveLength(7);
+    expect(result.findings.map((finding) => (finding.data as JsonObject)['keyName'])).toEqual([
+      'API_TOKEN',
+      'DB_PASSWORD',
+      'API_KEY',
+      'DB_PASSWORD',
+      'AUTH_TOKEN',
+      'DB_PASSWORD',
+      'ACCESS_TOKEN',
+    ]);
     const serialized = serializeResult(result);
     for (const raw of [
       'SuperSecret12345',
@@ -626,6 +635,120 @@ describe('generic_secret_scan', () => {
     ).toBe(false);
   });
 
+  it('detects and masks quoted/JSON sensitive-key assignments including short values', async () => {
+    const raw = [
+      '{"aws_key":"AKIAZ7Q2W8N4R6T1Y3UP","api_token":"SuperSecret12345",',
+      '"password":"short","aws_secret_key":"wJalrXUtnFEMI/K7MDENG/bPxRfiCYFAKEFIXTURE",',
+      '"nested":{"api_key":"short2"}}',
+    ].join('');
+    const targetPath = writeTarget('secrets.json', raw);
+    const result = await runScan(targetPath);
+
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(result.findings).toHaveLength(5);
+    const dataList = result.findings.map((finding) => finding.data as JsonObject);
+    expect(dataList).toMatchObject([
+      { patternId: 'aws-access-key', maskedValue: 'AKIA\u2026UP' },
+      {
+        patternId: 'generic-assignment',
+        keyName: 'api_token',
+        maskedValue: 'Supe\u202645',
+      },
+      { patternId: 'generic-assignment', keyName: 'password', maskedValue: '<redacted>' },
+      {
+        patternId: 'generic-assignment',
+        keyName: 'aws_secret_key',
+        maskedValue: 'wJal\u2026RE',
+      },
+      { patternId: 'generic-assignment', keyName: 'api_key', maskedValue: '<redacted>' },
+    ]);
+    for (const finding of result.findings) {
+      const snippet = finding.evidence[0]!.snippet ?? '';
+      expect(snippet.length).toBeLessThanOrEqual(200);
+      expect(snippet).not.toContain('SuperSecret12345');
+      expect(snippet).not.toContain('wJalrXUtnFEMI');
+      expect(snippet).not.toContain('short2');
+      expect(snippet).not.toContain('"short"');
+    }
+    const serialized = serializeResult(result);
+    for (const rawValue of [
+      'SuperSecret12345',
+      'wJalrXUtnFEMI/K7MDENG/bPxRfiCYFAKEFIXTURE',
+      'short2',
+    ]) {
+      expect(serialized, rawValue).not.toContain(rawValue);
+    }
+    expect(serialized).not.toContain('"short"');
+    expect(serialized).not.toContain('\\"short\\"');
+    expect(serialized).not.toContain('short');
+    expect(deserializeResult(serialized)).toEqual(result);
+  });
+
+  it('does not emit partial variable-length assignments at a limit/maxBytes cut and continues once', async () => {
+    const assignment = 'API_TOKEN=SuperSecret12345';
+    expect(assignment.length).toBe(26);
+    const content = assignment + '\n';
+    const targetPath = writeTarget('truncated-assignment.txt', content);
+    for (const args of [{ limit: 18 }, { maxBytes: 18 }]) {
+      const first = await runScan(targetPath, args);
+      expect(first.findings).toEqual([]);
+      expect(first.data).toMatchObject({ truncated: true, returned: 0 });
+      const limitation = first.limitations.join('\n');
+      expect(limitation).toContain('Matches ending at the cut are not committed');
+      const offsetMatch = /Use offset=(\d+)/.exec(limitation);
+      expect(offsetMatch?.[1]).toBe('18');
+      const continuation = await runScan(targetPath, { offset: Number(offsetMatch![1]) });
+      expect(continuation.data).toMatchObject({ truncated: false, returned: 1 });
+      expect(continuation.findings).toHaveLength(1);
+      expect(continuation.findings[0]!.data).toMatchObject({
+        patternId: 'generic-assignment',
+        keyName: 'API_TOKEN',
+        offset: 0,
+        length: assignment.length,
+        maskedValue: 'Supe\u202645',
+      });
+      expect(continuation.findings[0]!.evidence[0]!.length).toBe(assignment.length);
+      const combinedKeys = [...first.findings, ...continuation.findings].map((finding) => {
+        const data = finding.data as JsonObject;
+        return `${String(data['patternId'])}:${String(data['offset'])}`;
+      });
+      expect(new Set(combinedKeys).size).toBe(combinedKeys.length);
+      expectNoRawSecrets(continuation, ['SuperSecret12345']);
+    }
+  });
+
+  it('reports a PEM block crossing a limit/maxBytes cut once with full length on continuation', async () => {
+    const bodyOffset = PEM_BLOCK.indexOf(PEM_BODY_LINE);
+    const cut = bodyOffset + Math.floor(PEM_BODY_LINE.length / 2);
+    const content = PEM_BLOCK + '\n';
+    const targetPath = writeTarget('truncated-pem.pem', content);
+    for (const args of [{ limit: cut }, { maxBytes: cut }]) {
+      const first = await runScan(targetPath, args);
+      expect(first.findings).toEqual([]);
+      expect(first.data).toMatchObject({ truncated: true, returned: 0 });
+      const offsetMatch = /Use offset=(\d+)/.exec(first.limitations.join('\n'));
+      expect(offsetMatch?.[1]).toBe(String(cut));
+      const continuation = await runScan(targetPath, { offset: Number(offsetMatch![1]) });
+      expect(continuation.data).toMatchObject({ truncated: false, returned: 1 });
+      expect(continuation.findings).toHaveLength(1);
+      expect(continuation.findings[0]!.data).toMatchObject({
+        patternId: 'private-key',
+        offset: 0,
+        length: PEM_BLOCK.length,
+        maskedValue: PEM_HEADER + ' <redacted>',
+      });
+      expect(continuation.findings[0]!.evidence[0]!.offset).toBe(0);
+      expect(continuation.findings[0]!.evidence[0]!.length).toBe(PEM_BLOCK.length);
+      const combinedKeys = [...first.findings, ...continuation.findings].map((finding) => {
+        const data = finding.data as JsonObject;
+        return `${String(data['patternId'])}:${String(data['offset'])}`;
+      });
+      expect(new Set(combinedKeys).size).toBe(combinedKeys.length);
+      expect(serializeResult(continuation)).not.toContain(PEM_BODY_LINE);
+      expect(serializeResult(continuation)).not.toContain('-----END RSA PRIVATE KEY-----');
+    }
+  });
+
   it('honours offset, limit and maxBytes with truncation limitations and continuation offsets', async () => {
     const content =
       'first ' + AWS_KEY + '\n' + 'z'.repeat(200) + '\n' + 'second ' + GITHUB_TOKEN + '\n';
@@ -718,7 +841,7 @@ describe('generic_secret_scan', () => {
       "aws_secret_key = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYFAKEFIXTURE'",
       'MAX_TOKENS=4096',
       'author: "audit-author-value"',
-      'token = "short"',
+      'token = "changeme"',
       '',
     ].join('\n');
     const targetPath = writeTarget('assignments.ini', content);
