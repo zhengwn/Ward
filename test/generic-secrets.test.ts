@@ -927,6 +927,86 @@ describe('generic_secret_scan', () => {
     expect(exact.limitations.join('\n')).not.toContain('Secret findings were capped at maxResults');
   });
 
+  it('emits one effective continuation offset when maxResults and range caps both fire', async () => {
+    const keys = Array.from({ length: 50 }, (_, index) => 'AKIA' + String(index).padStart(16, '0'));
+    const content = keys.join('\n') + '\n';
+    const targetPath = writeTarget('cap-range-50.txt', content);
+
+    for (const capArgs of [{ limit: 200 }, { maxBytes: 200 }] as const) {
+      let offset = 0;
+      let first = true;
+      let rounds = 0;
+      const collected = new Map<string, number>();
+      for (;;) {
+        const args: JsonObject = { maxResults: 3, ...capArgs };
+        if (offset > 0) args['offset'] = offset;
+        const result = await runScan(targetPath, args);
+        const hints = [...result.limitations.join('\n').matchAll(/Use offset=(\d+)/g)].map(
+          (match) => Number(match[1]),
+        );
+        if (first) {
+          first = false;
+          expect(result.findings).toHaveLength(3);
+          expect(result.findings.map((finding) => (finding.data as JsonObject)['offset'])).toEqual([
+            0, 21, 42,
+          ]);
+          expect(result.data?.['truncated']).toBe(true);
+          expect(hints).toEqual([62]);
+          const limitationsText = result.limitations.join('\n');
+          expect(limitationsText).toContain('limit' in capArgs ? 'limit=200' : 'maxBytes=200');
+          expect(limitationsText).toContain('do not jump directly to the range end');
+          expect(limitationsText).not.toContain('Use offset=200');
+        }
+        for (const finding of result.findings) {
+          const data = finding.data as JsonObject;
+          const matchOffset = Number(data['offset']);
+          const keyId = `${String(data['patternId'])}:${String(matchOffset)}`;
+          expect(collected.has(keyId), keyId).toBe(false);
+          collected.set(keyId, Number(data['length']));
+          const keyIndex = matchOffset / 21;
+          expect(Number.isInteger(keyIndex)).toBe(true);
+          expect(data['maskedValue']).toBe('AKIA\u2026' + keys[keyIndex]!.slice(-2));
+        }
+        if (!result.data?.['truncated']) {
+          expect(hints).toEqual([]);
+          break;
+        }
+        expect(hints, result.limitations.join('\n')).toHaveLength(1);
+        const next = hints[0]!;
+        expect(next).toBeGreaterThan(offset);
+        offset = next;
+        rounds += 1;
+        expect(rounds).toBeLessThan(100);
+      }
+      expect(collected.size).toBe(50);
+      for (let index = 0; index < 50; index += 1) {
+        expect(collected.has(`aws-access-key:${String(index * 21)}`)).toBe(true);
+      }
+    }
+
+    // Without maxResults capping the range-only continuation semantics are unchanged.
+    const rangeOnly = await runScan(targetPath, { limit: 200 });
+    expect(rangeOnly.findings).toHaveLength(9);
+    expect(rangeOnly.findings.map((finding) => (finding.data as JsonObject)['offset'])).toEqual([
+      0, 21, 42, 63, 84, 105, 126, 147, 168,
+    ]);
+    expect(rangeOnly.data?.['truncated']).toBe(true);
+    const rangeHints = [...rangeOnly.limitations.join('\n').matchAll(/Use offset=(\d+)/g)].map(
+      (match) => Number(match[1]),
+    );
+    expect(rangeHints).toEqual([200]);
+    const rangeContinuation = await runScan(targetPath, { offset: 200 });
+    expect(rangeContinuation.findings).toHaveLength(41);
+    expect(rangeContinuation.data?.['truncated']).toBe(false);
+    const combinedKeys = new Set(
+      [...rangeOnly.findings, ...rangeContinuation.findings].map((finding) => {
+        const data = finding.data as JsonObject;
+        return `${String(data['patternId'])}:${String(data['offset'])}`;
+      }),
+    );
+    expect(combinedKeys.size).toBe(50);
+  });
+
   it('filters matches shorter than minLength', async () => {
     const content = AWS_KEY + '\napi_key: "' + GENERIC_VALUE + '"\n';
     const targetPath = writeTarget('minlength.txt', content);

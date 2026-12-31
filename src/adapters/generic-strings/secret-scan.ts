@@ -58,14 +58,14 @@ export const secretScanTool: ToolDescriptor = {
   description:
     'Scan any regular local file (text, JSON/YAML/INI/config, scripts, logs, binary printable strings or dumps) for credential-like secrets with masked, offset-and-line evidence. Use it for authorized local secret checks when you need classified patterns (private keys, cloud keys, tokens, generic secret assignments) without dumping raw values; use generic_strings_extract for raw printable strings and generic-string extraction. Read-only, local and offline; every match is an unverified observation backed by a redacted snippet, and raw secret values are never emitted.',
   returns:
-    'findings[] are observation findings with kind "secret.match": data = { patternId, category, label, keyName? (generic assignments), maskedValue, offset (absolute byte offset), length (byte length), line/column (1-based, text files only), binary }; evidence[0] is kind "location" for text (source, offset, length, location { line, column }, masked bounded snippet <= 200 chars, note, extra { patternId, category, keyName? }) or kind "string" for binary/raw matches (source, offset, length, printable bounded snippet <= 200 chars, note, extra). output.data = { scannedBytes (bytes scanned inside the requested range), returned, truncated, offset, maxResults, maxBytes, minLength, binary }; output.summary = count of masked matches. When output.data.truncated is true, run limitations explain whether maxBytes/limit range capping, maxResults capping or adjacent unterminated PEM header merging truncated the output and report the absolute byte offset for continuing with offset; a continuation scan looks back up to 64 KiB before offset so a secret crossing the previous cut is found once with its true absolute offset and full length, while complete matches ending at the cut are reported in the first scan and matches ending at or before offset are not repeated.',
+    'findings[] are observation findings with kind "secret.match": data = { patternId, category, label, keyName? (generic assignments), maskedValue, offset (absolute byte offset), length (byte length), line/column (1-based, text files only), binary }; evidence[0] is kind "location" for text (source, offset, length, location { line, column }, masked bounded snippet <= 200 chars, note, extra { patternId, category, keyName? }) or kind "string" for binary/raw matches (source, offset, length, printable bounded snippet <= 200 chars, note, extra). output.data = { scannedBytes (bytes scanned inside the requested range), returned, truncated, offset, maxResults, maxBytes, minLength, binary }; output.summary = count of masked matches. When output.data.truncated is true, run limitations explain whether maxBytes/limit range capping, maxResults capping or adjacent unterminated PEM header merging truncated the output and report the single effective continuation offset (when maxResults and a range cap both trigger, only the capped lastEmittedEnd offset is emitted and the range limitation carries no conflicting Use offset); a continuation scan looks back up to 64 KiB before offset so a secret crossing the previous cut is found once with its true absolute offset and full length, while complete matches ending at the cut are reported in the first scan and matches ending at or before offset are not repeated.',
   readOnly: true,
   limitations: [
     'Local read-only offline scan only: reads bytes from the target file, never connects to hosts, never writes files, never executes commands or target content and never modifies the target.',
     'Secret detection is deterministic static pattern matching only (shared curated patterns plus extended sensitive-key assignments with unquoted or quoted keys, including JSON "api_token": "..." and "password": "..." forms, API_TOKEN=..., aws_secret_key: ... and --password=...): brief or lowercase quoted literals under sensitive keys are detected; matches are not validated or used, false positives and false negatives are possible, and findings remain unverified observations.',
     'Scans raw bytes decoded as latin1 (byte offset equals character offset); UTF-16LE/UTF-32, compressed, encrypted or custom-encoded content is not decoded, so only ASCII/UTF-8 byte sequences in plain files or printable binary runs are detected.',
     'Files are scanned in bounded 64 KiB chunks with 64 KiB overlap (a <= 128 KiB window, plus 512 bytes of left context per window) and continuation scans look back up to 64 KiB before offset; a single match or PEM block longer than the scan/lookbehind window may be missed or only partially matched, and output is marked truncated when adjacent unterminated PEM headers are merged.',
-    'Truncated range scans (maxBytes/limit before EOF) read up to 64 KiB of lookahead past the cut: complete matches ending at the cut are reported normally, while matches that continue past the cut (unclosed assignments/PEM bodies or tokens extended by later bytes) are deferred to the continuation scan, which looks back up to 64 KiB before offset and reports the complete match once with its full span without repeating matches ending at or before offset; matches entirely before offset are not emitted. Continuation offsets always advance to rangeEnd, so repeated continuation calls make progress.',
+    'Truncated range scans (maxBytes/limit before EOF) read up to 64 KiB of lookahead past the cut: complete matches ending at the cut are reported normally, while matches that continue past the cut (unclosed assignments/PEM bodies or tokens extended by later bytes) are deferred to the continuation scan, which looks back up to 64 KiB before offset and reports the complete match once with its full span without repeating matches ending at or before offset; matches entirely before offset are not emitted. When maxResults is also reached, only one continuation offset is emitted and it is the maxResults offset (lastEmittedEnd) because unreturned matches remain inside the scanned range; the range limitation does not emit a conflicting offset. Continuation offsets always advance (to rangeEnd for range-only cuts or lastEmittedEnd for maxResults cuts), so repeated continuation calls make progress.',
     'Findings are capped at maxResults (default and maximum 1000); scanned bytes are capped by maxBytes (default 16777216, maximum 67108864) and optional offset/limit; capped or truncated output sets data.truncated true and adds a run limitation.',
     'All output is masked and bounded: raw secret values never appear in findings, evidence, data, limitations or errors; values of length >= 10 show first 4 characters + … (U+2026) + last 2 characters, values below 10 characters become <redacted>, private-key blocks collapse to the BEGIN header + <redacted>, and snippets (including quoted JSON keys and adjacent/brief/lowercase assignments, except placeholders/env references) are masked and passed through redactSecretsInText()/redactSecretsInJsonValue()/boundSnippetsInJsonValue() and bounded to <= 200 characters.',
   ],
@@ -78,7 +78,7 @@ export const secretScanTool: ToolDescriptor = {
         minimum: 0,
         default: DEFAULT_OFFSET,
         description:
-          'Start byte offset in the file. Complete matches ending at the previous cut were already reported; continuation scans look back up to 64 KiB before offset so incomplete secrets crossing the boundary are found once with full length, and do not repeat matches ending at or before offset.',
+          'Start byte offset in the file. Complete matches ending at the previous cut were already reported; continuation scans look back up to 64 KiB before offset so incomplete secrets crossing the boundary are found once with full length, and do not repeat matches ending at or before offset. When maxResults and a range cap both trigger, use the single capped continuation offset reported by limitations (not the range end).',
       },
       limit: {
         type: 'integer',
@@ -580,20 +580,34 @@ export async function executeSecretScan(context: ToolContext): Promise<ToolOutpu
     if (truncatedByRange) {
       const lastByte = rangeEnd > rangeStart ? rangeEnd - 1 : rangeStart;
       const continuationNote = `Complete matches ending at the cut are reported here; matches continuing past the cut are deferred to a continuation scan. Continuation scans look back up to ${SECRET_SCAN_CONTINUATION_LOOKBEHIND_BYTES} bytes before offset so crossing secrets are found once with their full span without repeating matches ending at or before offset.`;
-      if (limit !== undefined && limitEnd <= maxBytesEnd) {
+      const rangeMessage =
+        limit !== undefined && limitEnd <= maxBytesEnd
+          ? `Scan stopped at limit=${limit} byte(s) from offset ${offset} (absolute byte offset 0x${lastByte.toString(16)}); remaining file bytes were not scanned.`
+          : `Scan reached maxBytes=${maxBytes} at absolute byte offset 0x${lastByte.toString(16)}; remaining file bytes were not scanned.`;
+      if (capped) {
+        // Both caps fired: the maxResults continuation offset (lastEmittedEnd)
+        // takes precedence because matches already scanned inside this range
+        // were not returned yet; do not emit a second conflicting Use offset.
         outputLimitations.push(
-          `Scan stopped at limit=${limit} byte(s) from offset ${offset} (absolute byte offset 0x${lastByte.toString(16)}); remaining file bytes were not scanned. Use offset=${rangeEnd} to continue or omit limit. ${continuationNote}`,
+          `${rangeMessage} The range was also truncated before EOF, but maxResults was reached first; follow only the maxResults continuation offset below (do not jump directly to the range end) so matches already scanned in this range are not skipped.`,
+        );
+      } else if (limit !== undefined && limitEnd <= maxBytesEnd) {
+        outputLimitations.push(
+          `${rangeMessage} Use offset=${rangeEnd} to continue or omit limit. ${continuationNote}`,
         );
       } else {
         outputLimitations.push(
-          `Scan reached maxBytes=${maxBytes} at absolute byte offset 0x${lastByte.toString(16)}; remaining file bytes were not scanned. Use offset=${rangeEnd} with a higher maxBytes to continue. ${continuationNote}`,
+          `${rangeMessage} Use offset=${rangeEnd} with a higher maxBytes to continue. ${continuationNote}`,
         );
       }
     }
     if (capped) {
       const lastScannedByte = lastEmittedEnd > 0 ? lastEmittedEnd - 1 : 0;
+      const rangeSuffix = truncatedByRange
+        ? ' The range cap remains in effect on subsequent scans.'
+        : '';
       outputLimitations.push(
-        `Secret findings were capped at maxResults=${maxResults}; additional secret matches may exist after byte offset 0x${lastScannedByte.toString(16)}. Use offset=${lastEmittedEnd} to continue (matches ending at or before offset are not repeated).`,
+        `Secret findings were capped at maxResults=${maxResults}; additional secret matches may exist after byte offset 0x${lastScannedByte.toString(16)}. Use offset=${lastEmittedEnd} to continue (matches ending at or before offset are not repeated).${rangeSuffix}`,
       );
     }
     if (mergedPrivateKeyHeaders) {
