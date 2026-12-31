@@ -11,7 +11,11 @@ import type {
   HtmlCspMetaFactData,
 } from '../../rules/facts.js';
 import type { RuleFact } from '../../rules/types.js';
-import { findSecretsInText, redactSecretsInText } from '../shared/secrets.js';
+import {
+  findSecretsInText,
+  redactSecretsInJsonValue,
+  redactSecretsInText,
+} from '../shared/secrets.js';
 import { lineColumnAt, boundText } from '../shared/text.js';
 
 /** One scanned text source: a relative path (electron-app) or an ASAR entry. */
@@ -1004,5 +1008,10 @@ export function analyzeSources(sources: ScannedSource[]): ElectronAnalysis {
     ...autoUpdateBucket.facts,
     ...secretBucket.facts,
   ];
-  return { observations, facts, counts, packageParseError: packaged.parseError };
+  return redactSecretsInJsonValue({
+    observations,
+    facts,
+    counts,
+    packageParseError: packaged.parseError,
+  });
 }

@@ -11,7 +11,11 @@ import type {
   HtmlCspMetaFactData,
 } from '../../rules/facts.js';
 import type { RuleFact } from '../../rules/types.js';
-import { findSecretsInText, redactSecretsInText } from '../shared/secrets.js';
+import {
+  findSecretsInText,
+  redactSecretsInJsonValue,
+  redactSecretsInText,
+} from '../shared/secrets.js';
 import { boundText, lineColumnAt } from '../shared/text.js';
 import { detectDebugIndicators, isEnvFileName, parseEnvKeys } from './env.js';
 import { detectCspMeta, detectSriMissingIntegrity } from './html.js';
@@ -672,5 +676,10 @@ export function collectFrontendArtifacts(
     }
   }
 
-  return { observations, facts, counts, limitations };
+  return {
+    observations: redactSecretsInJsonValue(observations),
+    facts: redactSecretsInJsonValue(facts),
+    counts,
+    limitations: redactSecretsInJsonValue(limitations),
+  };
 }

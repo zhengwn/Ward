@@ -12,6 +12,7 @@ import {
   walkTextFiles,
 } from '../shared/directory.js';
 import type { DirectoryWalkResult } from '../shared/directory.js';
+import { redactSecretsInJsonValue } from '../shared/secrets.js';
 import { boundText } from '../shared/text.js';
 import { AsarFormatError, readAsarEntry, readAsarHeader } from './asar.js';
 import type { AsarHeader } from './asar.js';
@@ -126,11 +127,19 @@ export async function executeElectronAudit(context: ToolContext): Promise<ToolOu
     let outOfBoundsSkipped = 0;
     let unpackedSkipped = 0;
     let remainingAfterCap = 0;
+    let remainingAfterMaxFiles = 0;
+    let remainingAfterMaxTotalBytes = 0;
     let examined = 0;
     for (let index = 0; index < header.entries.length; index += 1) {
       if (examined >= maxAsarEntries) {
         remainingAfterCap = header.entries.length - index;
         skipped += remainingAfterCap;
+        asarTruncated = true;
+        break;
+      }
+      if (scanned >= maxFiles) {
+        remainingAfterMaxFiles = header.entries.length - index;
+        skipped += remainingAfterMaxFiles;
         asarTruncated = true;
         break;
       }
@@ -162,6 +171,12 @@ export async function executeElectronAudit(context: ToolContext): Promise<ToolOu
         oversizeSkipped += 1;
         asarTruncated = true;
         continue;
+      }
+      if (bytes + entry.size > maxTotalBytes) {
+        remainingAfterMaxTotalBytes = header.entries.length - index;
+        skipped += remainingAfterMaxTotalBytes;
+        asarTruncated = true;
+        break;
       }
       let buffer: Buffer;
       try {
@@ -263,6 +278,26 @@ export async function executeElectronAudit(context: ToolContext): Promise<ToolOu
           ' remaining entry(ies) were not scanned.',
       );
     }
+    if (remainingAfterMaxFiles > 0) {
+      runLimitations.push(
+        'Stopped scanning ASAR entries after maxFiles=' +
+          String(maxFiles) +
+          ' scanned entry(ies) limit; ' +
+          String(remainingAfterMaxFiles) +
+          ' remaining entry(ies) were not scanned.',
+      );
+    }
+    if (remainingAfterMaxTotalBytes > 0) {
+      runLimitations.push(
+        'Stopped scanning ASAR entries after ' +
+          String(bytes) +
+          ' byte(s) (maxTotalBytes=' +
+          String(maxTotalBytes) +
+          ' limit); ' +
+          String(remainingAfterMaxTotalBytes) +
+          ' remaining entry(ies) were not scanned.',
+      );
+    }
     asarEntriesScanned = scanned;
     asarEntriesSkipped = skipped;
     filesScanned = scanned;
@@ -355,5 +390,5 @@ export async function executeElectronAudit(context: ToolContext): Promise<ToolOu
     ' observation(s) and ' +
     String(engine.conclusions.length) +
     ' conclusion(s).';
-  return { findings, limitations: runLimitations, summary, data };
+  return redactSecretsInJsonValue({ findings, limitations: runLimitations, summary, data });
 }

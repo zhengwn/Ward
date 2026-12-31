@@ -12,6 +12,7 @@ import type {
 } from '../../core/types.js';
 import { evaluateRules } from '../../rules/engine.js';
 import { readIntegerArg, readRulesSelectionArg } from '../shared/args.js';
+import { redactSecretsInJsonValue } from '../shared/secrets.js';
 import {
   DEFAULT_MAX_FILES,
   DEFAULT_MAX_FILE_SIZE_BYTES,
@@ -538,7 +539,7 @@ async function executeFrontendTool(tool: string, context: ToolContext): Promise<
       ' HTML CSP check(s); ' +
       engine.conclusions.length +
       ' conclusion(s).';
-    return { findings, limitations: runLimitations, summary, data };
+    return redactSecretsInJsonValue({ findings, limitations: runLimitations, summary, data });
   }
 
   const data: JsonObject = {
@@ -564,7 +565,7 @@ async function executeFrontendTool(tool: string, context: ToolContext): Promise<
     ' potential secret(s) found; ' +
     engine.conclusions.length +
     ' conclusion(s).';
-  return { findings, limitations: runLimitations, summary, data };
+  return redactSecretsInJsonValue({ findings, limitations: runLimitations, summary, data });
 }
 
 export const frontendAdapter: TargetAdapter = {

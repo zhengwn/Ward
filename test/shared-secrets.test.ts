@@ -3,7 +3,9 @@ import {
   SECRET_PATTERNS,
   findSecretsInText,
   maskSecret,
+  redactSecretsInJsonValue,
   redactSecretsInText,
+  redactUrlCredentials,
 } from '../src/adapters/shared/secrets.js';
 
 const AWS_KEY = 'AKIAFAKEFIXTURE12345';
@@ -242,7 +244,21 @@ describe('generic assignment detection', () => {
   it('does not match unquoted or unlisted keys', () => {
     expect(findSecretsInText('api_key: ' + GENERIC_VALUE)).toEqual([]);
     expect(findSecretsInText('my_password: "' + GENERIC_VALUE + '"')).toEqual([]);
-    expect(findSecretsInText('token: "' + GENERIC_VALUE + '"')).toEqual([]);
+    expect(findSecretsInText('session_token: "' + GENERIC_VALUE + '"')).toEqual([]);
+  });
+
+  it('matches token, jwt, auth and credential assignments', () => {
+    for (const key of ['token', 'jwt', 'auth', 'credential']) {
+      const text = key + ': "' + GENERIC_VALUE + '"';
+      const matches = findSecretsInText(text);
+      expect(matches, key).toHaveLength(1);
+      expect(matches[0]).toMatchObject({
+        patternId: 'generic-assignment',
+        keyName: key,
+        maskedValue: 'FAKE…90',
+      });
+      expect(redactSecretsInText(text)).not.toContain(GENERIC_VALUE);
+    }
   });
 });
 
@@ -357,5 +373,125 @@ describe('redactSecretsInText', () => {
       const redacted = redactSecretsInText(fixture.text);
       expect(redacted).not.toContain(fixture.raw);
     }
+  });
+});
+
+describe('browser storage assignments', () => {
+  it('masks literal values stored under sensitive keys', () => {
+    const tokenValue = 'rawtokenvalue1234567890';
+    const text = 'localStorage.setItem("token", "' + tokenValue + '");';
+
+    const matches = findSecretsInText(text);
+    expect(matches).toHaveLength(1);
+    expect(matches[0]).toMatchObject({
+      patternId: 'generic-assignment',
+      keyName: 'token',
+      maskedValue: 'rawt…90',
+    });
+    expect(JSON.stringify(matches)).not.toContain(tokenValue);
+
+    const redacted = redactSecretsInText(text);
+    expect(redacted).toBe('localStorage.setItem("token", "rawt…90");');
+    expect(redacted).not.toContain(tokenValue);
+    expect(redactSecretsInText(redacted)).toBe(redacted);
+  });
+
+  it('handles sessionStorage, single quotes and template literals', () => {
+    const value = 'tokenValue123456789';
+    expect(redactSecretsInText("sessionStorage.setItem('apiKey', '" + value + "');")).toBe(
+      "sessionStorage.setItem('apiKey', 'toke…89');",
+    );
+    expect(redactSecretsInText('localStorage.setItem("access_token", `' + value + '`)')).toContain(
+      'toke…89',
+    );
+  });
+
+  it('ignores non-sensitive keys, dynamic values and placeholders', () => {
+    expect(findSecretsInText('localStorage.setItem("uiTheme", "someLongUiValue123")')).toEqual([]);
+    expect(findSecretsInText("localStorage.setItem('authToken', userInput)")).toEqual([]);
+    expect(findSecretsInText('localStorage.setItem("token", "changeme123456789")')).toEqual([]);
+  });
+});
+
+describe('redactUrlCredentials', () => {
+  it('strips userinfo from URLs', () => {
+    const text = 'const url = "https://user:UrlPassw0rdSecret99@registry.example.invalid/pkg.tgz";';
+    const redacted = redactUrlCredentials(text);
+    expect(redacted).toBe('const url = "https://registry.example.invalid/pkg.tgz";');
+    expect(redacted).not.toContain('UrlPassw0rdSecret99');
+    expect(redacted).not.toContain('user');
+  });
+
+  it('redacts sensitive query parameters case-insensitively', () => {
+    const text =
+      'https://a.example.invalid/p?access_token=QueryTok1234567890abcd&page=2&API_KEY=Key1234567890abcd&monkey=keep&Sign=yes';
+    const redacted = redactUrlCredentials(text);
+    expect(redacted).toContain('access_token=<redacted>');
+    expect(redacted).toContain('API_KEY=<redacted>');
+    expect(redacted).toContain('page=2');
+    expect(redacted).toContain('monkey=keep');
+    expect(redacted).not.toContain('QueryTok1234567890abcd');
+    expect(redacted).not.toContain('Key1234567890abcd');
+  });
+
+  it('handles multiple URLs and unparseable URLs in one text without throwing', () => {
+    const text = [
+      'first https://u1:p1@one.example.invalid/a?token=tok1&x=1',
+      'second https://u2:p2@two.example.invalid/b?password=secret2',
+      'bad https://u3:p3@:badport/c?signature=sig3',
+      'bare https://u4:p4@',
+    ].join(' then ');
+    const redacted = redactUrlCredentials(text);
+    for (const raw of ['u1:p1', 'p1@', 'tok1', 'u2:p2', 'secret2', 'u3:p3', 'sig3', 'u4:p4']) {
+      expect(redacted, raw).not.toContain(raw);
+    }
+    expect(redacted).toContain('https://one.example.invalid/a?token=<redacted>&x=1');
+    expect(redacted).toContain('https://two.example.invalid/b?password=<redacted>');
+    expect(redactUrlCredentials(redacted)).toBe(redacted);
+  });
+
+  it('is applied by redactSecretsInText and deep JSON redaction', () => {
+    const payload = {
+      url: 'https://deploy:FeedPass1234567890@updates.example.invalid/feed?api_key=QueryApiKey1234567890',
+      nested: ['https://example.invalid/help?access_token=QueryTok1234567890abcd'],
+    };
+    const redacted = redactSecretsInJsonValue(payload);
+    const serialized = JSON.stringify(redacted);
+    expect(serialized).not.toContain('FeedPass1234567890');
+    expect(serialized).not.toContain('QueryApiKey1234567890');
+    expect(serialized).not.toContain('QueryTok1234567890abcd');
+    expect(redacted.url).toBe('https://updates.example.invalid/feed?api_key=<redacted>');
+    expect(redacted.nested[0]).toBe('https://example.invalid/help?access_token=<redacted>');
+  });
+});
+
+describe('long private key blocks', () => {
+  it('scrubs an oversized single-line PEM body and END marker completely', () => {
+    const body = 'Q'.repeat(10000);
+    const text = 'const k = "-----BEGIN PRIVATE KEY-----' + body + '-----END PRIVATE KEY-----";';
+
+    const redacted = redactSecretsInText(text);
+    expect(redacted).toBe('const k = "-----BEGIN PRIVATE KEY----- <redacted>";');
+    expect(redacted).not.toContain('QQQQQQ');
+    expect(redacted).not.toContain('-----END');
+    expect(redactSecretsInText(redacted)).toBe(redacted);
+
+    const matches = findSecretsInText(text);
+    expect(matches).toHaveLength(1);
+    expect(matches[0]?.patternId).toBe('private-key');
+    expect(matches[0]?.length).toBe(
+      text.indexOf('-----END PRIVATE KEY-----') +
+        '-----END PRIVATE KEY-----'.length -
+        text.indexOf('-----BEGIN PRIVATE KEY-----'),
+    );
+    expect(JSON.stringify(matches)).not.toContain('QQQQQQ');
+  });
+
+  it('scrubs an unterminated oversized PEM body without leaving base64 fragments', () => {
+    const body = 'A'.repeat(12000);
+    const text = 'const k = "-----BEGIN RSA PRIVATE KEY-----' + body + '";';
+    const redacted = redactSecretsInText(text);
+    expect(redacted).toBe('const k = "-----BEGIN RSA PRIVATE KEY----- <redacted>";');
+    expect(redacted).not.toContain('AAAAAAAAAA');
   });
 });

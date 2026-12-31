@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -233,6 +233,34 @@ describe('walkTextFiles', () => {
     expect(result.files.map((file) => file.relativePath)).toEqual(['src/app.custom']);
     expect(result.files[0]?.content).toBe('custom');
     expect(result.skippedOther).toBe(1);
+  });
+
+  it('reports unreadable files and subdirectories as one limitation without marking truncation', async () => {
+    if (typeof process.getuid === 'function' && process.getuid() === 0) return;
+    const root = makeTempDir();
+    writeTree(root, {
+      'ok.js': 'const ok = 1;',
+      'locked.js': 'const locked = 1;',
+      'locked-dir/x.js': 'export const x = 1;',
+    });
+    const lockedFile = path.join(root, 'locked.js');
+    const lockedDir = path.join(root, 'locked-dir');
+    chmodSync(lockedFile, 0o000);
+    chmodSync(lockedDir, 0o000);
+    try {
+      const result = await walkTextFiles(root);
+
+      expect(result.files.map((file) => file.relativePath)).toEqual(['ok.js']);
+      expect(result.filesSkipped).toBe(2);
+      expect(result.skippedUnreadable).toBe(2);
+      expect(result.skippedOther).toBe(0);
+      expect(result.truncated).toBe(false);
+      const limitations = walkLimitations(result);
+      expect(limitations).toEqual(['Skipped 2 unreadable file(s) or director(ies).']);
+    } finally {
+      chmodSync(lockedDir, 0o755);
+      chmodSync(lockedFile, 0o644);
+    }
   });
 
   it('throws on an unreadable root directory', async () => {

@@ -153,6 +153,17 @@ function parseHeaderBuffer(
   return { jsonText, jsonByteLength };
 }
 
+/** Maximum directory nesting accepted in an ASAR header before rejecting it. */
+const MAX_ASAR_NESTING_DEPTH = 256;
+
+interface EntryVisitFrame {
+  nodes: Record<string, unknown>;
+  parentPath: string;
+  depth: number;
+  names: string[];
+  index: number;
+}
+
 function parseEntries(rootFiles: Record<string, unknown>): {
   entries: AsarEntry[];
   directoryCount: number;
@@ -164,99 +175,125 @@ function parseEntries(rootFiles: Record<string, unknown>): {
   let fileCount = 0;
   let linkCount = 0;
 
-  const visit = (nodes: Record<string, unknown>, parentPath: string): void => {
-    const names = Object.keys(nodes).sort(compareStrings);
-    for (const name of names) {
-      validateEntryName(name, parentPath);
-      const entryPath = parentPath === '' ? name : `${parentPath}/${name}`;
-      const node = nodes[name];
-      if (!isRecord(node)) {
+  const stack: EntryVisitFrame[] = [
+    {
+      nodes: rootFiles,
+      parentPath: '',
+      depth: 0,
+      names: Object.keys(rootFiles).sort(compareStrings),
+      index: 0,
+    },
+  ];
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1];
+    if (frame === undefined) break;
+    if (frame.index >= frame.names.length) {
+      stack.pop();
+      continue;
+    }
+    const name = frame.names[frame.index] ?? '';
+    frame.index += 1;
+    const parentPath = frame.parentPath;
+    validateEntryName(name, parentPath);
+    const entryPath = parentPath === '' ? name : `${parentPath}/${name}`;
+    const node = frame.nodes[name];
+    if (!isRecord(node)) {
+      throw new AsarFormatError(
+        `ASAR entry "${boundText(entryPath, 120)}" is not an object.`,
+        'entry-shape',
+      );
+    }
+    if (Object.prototype.hasOwnProperty.call(node, 'files')) {
+      const children = node['files'];
+      if (!isRecord(children)) {
         throw new AsarFormatError(
-          `ASAR entry "${boundText(entryPath, 120)}" is not an object.`,
+          `ASAR directory entry "${boundText(entryPath, 120)}" has an invalid "files" map.`,
           'entry-shape',
         );
       }
-      if (Object.prototype.hasOwnProperty.call(node, 'files')) {
-        const children = node['files'];
-        if (!isRecord(children)) {
-          throw new AsarFormatError(
-            `ASAR directory entry "${boundText(entryPath, 120)}" has an invalid "files" map.`,
-            'entry-shape',
-          );
-        }
-        directoryCount += 1;
-        visit(children, entryPath);
-        continue;
-      }
-      if (Object.prototype.hasOwnProperty.call(node, 'link')) {
-        if (
-          Object.prototype.hasOwnProperty.call(node, 'offset') ||
-          Object.prototype.hasOwnProperty.call(node, 'size')
-        ) {
-          throw new AsarFormatError(
-            `ASAR entry "${boundText(entryPath, 120)}" mixes link and file fields.`,
-            'entry-shape',
-          );
-        }
-        const link = node['link'];
-        if (typeof link !== 'string' || link.length === 0) {
-          throw new AsarFormatError(
-            `ASAR link entry "${boundText(entryPath, 120)}" has an invalid "link" target.`,
-            'entry-shape',
-          );
-        }
-        linkCount += 1;
-        entries.push({ type: 'link', path: entryPath, link });
-        continue;
-      }
-      const rawOffset = node['offset'];
-      const rawSize = node['size'];
-      if (rawOffset === undefined || rawSize === undefined) {
+      if (frame.depth + 1 > MAX_ASAR_NESTING_DEPTH) {
         throw new AsarFormatError(
-          `ASAR entry "${boundText(entryPath, 120)}" has an unsupported shape (expected a directory with "files", a "link" entry, or a file with "offset" and "size").`,
-          'entry-shape',
+          `ASAR directory nesting exceeds the maximum supported depth of ${MAX_ASAR_NESTING_DEPTH} at "${boundText(entryPath, 120)}".`,
+          'invalid-structure',
         );
       }
-      if (typeof rawOffset !== 'string' || !/^\d+$/.test(rawOffset)) {
-        throw new AsarFormatError(
-          `ASAR file entry "${boundText(entryPath, 120)}" has an invalid offset (expected a non-negative decimal string).`,
-          'entry-shape',
-        );
-      }
-      const offset = Number(rawOffset);
-      if (!Number.isSafeInteger(offset) || offset < 0) {
-        throw new AsarFormatError(
-          `ASAR file entry "${boundText(entryPath, 120)}" has an out-of-range offset "${boundText(rawOffset, 40)}".`,
-          'entry-shape',
-        );
-      }
+      directoryCount += 1;
+      stack.push({
+        nodes: children,
+        parentPath: entryPath,
+        depth: frame.depth + 1,
+        names: Object.keys(children).sort(compareStrings),
+        index: 0,
+      });
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(node, 'link')) {
       if (
-        typeof rawSize !== 'number' ||
-        !Number.isFinite(rawSize) ||
-        !Number.isSafeInteger(rawSize) ||
-        rawSize < 0
+        Object.prototype.hasOwnProperty.call(node, 'offset') ||
+        Object.prototype.hasOwnProperty.call(node, 'size')
       ) {
         throw new AsarFormatError(
-          `ASAR file entry "${boundText(entryPath, 120)}" has an invalid size (expected a finite non-negative integer).`,
+          `ASAR entry "${boundText(entryPath, 120)}" mixes link and file fields.`,
           'entry-shape',
         );
       }
-      const executable = optionalBoolean(node, 'executable', entryPath);
-      const unpacked = optionalBoolean(node, 'unpacked', entryPath);
-      fileCount += 1;
-      entries.push({
-        type: 'file',
-        path: entryPath,
-        offset,
-        size: rawSize,
-        rawOffset,
-        executable,
-        unpacked,
-      });
+      const link = node['link'];
+      if (typeof link !== 'string' || link.length === 0) {
+        throw new AsarFormatError(
+          `ASAR link entry "${boundText(entryPath, 120)}" has an invalid "link" target.`,
+          'entry-shape',
+        );
+      }
+      linkCount += 1;
+      entries.push({ type: 'link', path: entryPath, link });
+      continue;
     }
-  };
+    const rawOffset = node['offset'];
+    const rawSize = node['size'];
+    if (rawOffset === undefined || rawSize === undefined) {
+      throw new AsarFormatError(
+        `ASAR entry "${boundText(entryPath, 120)}" has an unsupported shape (expected a directory with "files", a "link" entry, or a file with "offset" and "size").`,
+        'entry-shape',
+      );
+    }
+    if (typeof rawOffset !== 'string' || !/^\d+$/.test(rawOffset)) {
+      throw new AsarFormatError(
+        `ASAR file entry "${boundText(entryPath, 120)}" has an invalid offset (expected a non-negative decimal string).`,
+        'entry-shape',
+      );
+    }
+    const offset = Number(rawOffset);
+    if (!Number.isSafeInteger(offset) || offset < 0) {
+      throw new AsarFormatError(
+        `ASAR file entry "${boundText(entryPath, 120)}" has an out-of-range offset "${boundText(rawOffset, 40)}".`,
+        'entry-shape',
+      );
+    }
+    if (
+      typeof rawSize !== 'number' ||
+      !Number.isFinite(rawSize) ||
+      !Number.isSafeInteger(rawSize) ||
+      rawSize < 0
+    ) {
+      throw new AsarFormatError(
+        `ASAR file entry "${boundText(entryPath, 120)}" has an invalid size (expected a finite non-negative integer).`,
+        'entry-shape',
+      );
+    }
+    const executable = optionalBoolean(node, 'executable', entryPath);
+    const unpacked = optionalBoolean(node, 'unpacked', entryPath);
+    fileCount += 1;
+    entries.push({
+      type: 'file',
+      path: entryPath,
+      offset,
+      size: rawSize,
+      rawOffset,
+      executable,
+      unpacked,
+    });
+  }
 
-  visit(rootFiles, '');
   return { entries, directoryCount, fileCount, linkCount };
 }
 
@@ -306,6 +343,12 @@ async function parseAsarHandle(handle: FileHandle, archiveSize: number): Promise
   try {
     parsed = JSON.parse(jsonText);
   } catch (error) {
+    if (error instanceof RangeError) {
+      throw new AsarFormatError(
+        'ASAR header JSON is too deeply nested to parse safely.',
+        'invalid-structure',
+      );
+    }
     throw new AsarFormatError(
       `ASAR header is not valid JSON: ${boundText(errorMessage(error), 160)}`,
       'invalid-json',
@@ -321,7 +364,20 @@ async function parseAsarHandle(handle: FileHandle, archiveSize: number): Promise
       'invalid-structure',
     );
   }
-  const { entries, directoryCount, fileCount, linkCount } = parseEntries(rootFiles);
+  let parsedEntries: ReturnType<typeof parseEntries>;
+  try {
+    parsedEntries = parseEntries(rootFiles);
+  } catch (error) {
+    if (error instanceof AsarFormatError) throw error;
+    if (error instanceof RangeError) {
+      throw new AsarFormatError(
+        'ASAR header directory nesting is too deep to parse safely.',
+        'invalid-structure',
+      );
+    }
+    throw error;
+  }
+  const { entries, directoryCount, fileCount, linkCount } = parsedEntries;
   return {
     archiveSize,
     headerBufLength,
