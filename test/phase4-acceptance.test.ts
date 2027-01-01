@@ -1694,25 +1694,21 @@ describe('phase 4 acceptance: optional yaml dependency and offline boundaries', 
 
     const serverConfigDir = path.join(repoRoot, 'src/adapters/server-config');
     const rulesDir = path.join(repoRoot, 'src/rules/packs/server-config');
-    const composeSource = readFileSync(path.join(serverConfigDir, 'compose.ts'), 'utf8');
-    const k8sSource = readFileSync(path.join(serverConfigDir, 'kubernetes.ts'), 'utf8');
-    expect(composeSource).toContain("from 'yaml'");
-    expect(composeSource).toContain('parseAllDocuments');
-    expect(k8sSource).toContain("from 'yaml'");
-    expect(k8sSource).toContain('parseAllDocuments');
-    const commonSource = readFileSync(path.join(serverConfigDir, 'common.ts'), 'utf8');
-    expect(commonSource).toContain("from 'yaml'");
-    expect(commonSource).toContain('parseAllDocuments');
-
     const sourceFiles = [
-      ...readdirSync(serverConfigDir)
-        .filter((name) => name.endsWith('.ts'))
-        .map((name) => path.join(serverConfigDir, name)),
-      ...readdirSync(rulesDir)
-        .filter((name) => name.endsWith('.ts'))
-        .map((name) => path.join(rulesDir, name)),
+      ...[serverConfigDir, rulesDir].flatMap((dir) =>
+        readdirSync(dir, { recursive: true })
+          .filter((name) => name.endsWith('.ts'))
+          .map((name) => path.join(dir, name)),
+      ),
       path.join(repoRoot, 'src/rules/builtin.ts'),
     ];
+    for (const name of ['compose/yaml.ts', 'kubernetes.ts', 'common.ts']) {
+      const file = path.join(serverConfigDir, name);
+      expect(sourceFiles).toContain(file);
+      const source = readFileSync(file, 'utf8');
+      expect(source, name).toContain("from 'yaml'");
+      expect(source, name).toContain('parseAllDocuments');
+    }
     const forbiddenPatterns: Array<[string, RegExp]> = [
       ['network module import', /from ['"](?:node:)?(?:http|https|http2|net|tls|dgram|dns)['"]/],
       ['process module import', /from ['"](?:node:)?(?:child_process|cluster|worker_threads)['"]/],
@@ -1724,7 +1720,7 @@ describe('phase 4 acceptance: optional yaml dependency and offline boundaries', 
     for (const file of sourceFiles) {
       const source = readFileSync(file, 'utf8');
       for (const [label, pattern] of forbiddenPatterns) {
-        expect(pattern.test(source), path.basename(file) + ' ' + label).toBe(false);
+        expect(pattern.test(source), path.relative(repoRoot, file) + ' ' + label).toBe(false);
       }
     }
     expect(serverConfigAdapter.externalTools).toEqual([]);
