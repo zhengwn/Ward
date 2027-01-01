@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { analyzeFile } from '../src/adapters/server-config/compose.js';
+import * as envFile from '../src/adapters/server-config/env-file.js';
 import { MAX_COMPOSE_EXTENDS_DEPTH } from '../src/adapters/server-config/references.js';
 import type { ServerConfigReferenceLoader } from '../src/adapters/server-config/types.js';
 
@@ -30,6 +31,36 @@ describe('Compose analysis session', () => {
       findings: [],
       limitations: [
         'Compose env_file/extends references could not be resolved because no target-root reference loader was provided; those references were skipped.',
+      ],
+      parseErrors: 0,
+    });
+  });
+
+  it('parses a shared env_file and reports its limitation once', ({ onTestFinished }) => {
+    const parse = vi.spyOn(envFile, 'parseEnvFile');
+    onTestFinished(() => parse.mockRestore());
+    const content = [
+      'services:',
+      '  first: { env_file: shared.env, healthcheck: {} }',
+      '  second: { env_file: shared.env, healthcheck: {} }',
+    ].join('\n');
+    const env = 'LOG_LEVEL=info\nINVALID_LINE\n';
+    const result = analyzeFile({
+      ...input,
+      content,
+      referenceLoader: {
+        read(_from, relativePath) {
+          expect(relativePath).toBe('shared.env');
+          return { ok: true, relativePath, content: env, sizeBytes: Buffer.byteLength(env) };
+        },
+      },
+    });
+
+    expect(parse).toHaveBeenCalledExactlyOnceWith(env);
+    expect(result).toStrictEqual({
+      findings: [],
+      limitations: [
+        'In .env file shared.env: Unsupported .env syntax at line 2: expected KEY=VALUE assignment; the line was skipped.',
       ],
       parseErrors: 0,
     });

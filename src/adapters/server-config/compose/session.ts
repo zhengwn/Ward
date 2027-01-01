@@ -20,8 +20,10 @@ import { makeComposeFinding } from './evidence.js';
 import type { EmitFinding } from './evidence.js';
 import { extractServiceModel, mergeServiceModels, readExtendsSpec } from './model.js';
 import type { ServiceModel } from './model.js';
-import { YamlBudgetError, analysisFailure, convertServiceMap, parseSource } from './yaml.js';
-import type { MapEntry, SourceInfo, SourceText } from './yaml.js';
+import { YamlBudgetError, analysisFailure } from '../yaml/ast.js';
+import type { MapEntry } from '../yaml/ast.js';
+import { convertServiceMap, parseSource } from './yaml.js';
+import type { SourceInfo, SourceText } from './yaml.js';
 
 function describeReferenceFailure(failure: ReferenceReadFailure, fromSource: SourceText): string {
   const safeLabel =

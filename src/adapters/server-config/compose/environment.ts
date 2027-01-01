@@ -2,7 +2,7 @@ import { maskSecret } from '../../shared/secrets.js';
 import { lineTextAt } from '../../shared/text.js';
 import { isPlaceholderValue, isSensitiveKey, redactAndBoundText } from '../common.js';
 import type { EnvVariable } from '../env-file.js';
-import { safeSecretSnippet } from './evidence.js';
+import { safeSecretSnippet } from '../yaml/snippets.js';
 import type { EmitFinding } from './evidence.js';
 import type { ServiceModel } from './model.js';
 import { findNormEntry, normRawScalar, normStringScalar } from './yaml.js';

@@ -1,5 +1,6 @@
 import { ComposeSession } from './compose/session.js';
-import { analysisFailure, parseSource } from './compose/yaml.js';
+import { parseSource } from './compose/yaml.js';
+import { analysisFailure } from './yaml/ast.js';
 import type { FormatAnalysisInput, ServerConfigFileAnalysis, ServerConfigFormat } from './types.js';
 
 export const format: ServerConfigFormat = 'compose';
