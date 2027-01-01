@@ -375,6 +375,30 @@ describe('evaluateRules', () => {
     expect(() => evaluateRules(noEvidence)).toThrow(WardError);
   });
 
+  it.each([true, false])(
+    'requires a backing observation even with custom evidence = %s',
+    (override) => {
+      const observation = makeObservation();
+      const rule = makeRule({
+        evaluate: () => (override ? { evidence: observation.evidence } : {}),
+      });
+      const packs = [makePack('website', [rule])];
+      const invalid: FindingDraft[][] = [
+        [],
+        [{ ...observation, findingType: 'conclusion' }],
+        [{ ...observation, evidence: [] }],
+      ];
+      for (const observations of invalid) {
+        expect(() => evaluateRules(baseInput({ packs, observations }))).toThrow(
+          expect.objectContaining({
+            code: 'RESULT_INVALID',
+            details: { ruleId: rule.id, observationId: observation.id },
+          }),
+        );
+      }
+    },
+  );
+
   it('throws RESULT_INVALID when match.evidence is explicitly empty', () => {
     const rule = makeRule({ evaluate: () => ({ evidence: [] }) });
     expect(() => evaluateRules(baseInput({ packs: [makePack('website', [rule])] }))).toThrowError(

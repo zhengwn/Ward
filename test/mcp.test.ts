@@ -4,10 +4,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { canonicalJson, deserializeResult, listTools, serializeResult } from '../src/core/index.js';
+import { genericStringsAdapter } from '../src/adapters/index.js';
+import {
+  canonicalJson,
+  createRegistry,
+  deserializeResult,
+  listTools,
+  serializeResult,
+} from '../src/core/index.js';
 import type { ErrorPayload, JsonValue, ToolRunResult } from '../src/core/index.js';
+import { createWardMcpServer } from '../src/mcp/server.js';
 
 const TOOL = 'generic_strings_extract';
 const distMcp = fileURLToPath(new URL('../dist/mcp/server.js', import.meta.url));
@@ -59,6 +68,41 @@ function parseErrorPayload(result: CallToolResult): ErrorPayload {
 function stringFindings(result: ToolRunResult): StringFindingData[] {
   return result.findings.map((finding) => finding.data as unknown as StringFindingData);
 }
+
+it('uses the supplied registry for both the kind schema and the call requirement', async () => {
+  const registry = createRegistry({
+    adapters: [
+      {
+        ...genericStringsAdapter,
+        targetKinds: [
+          {
+            id: 'example',
+            label: 'Example',
+            description: 'Example file',
+            requiresExplicitKind: true,
+          },
+        ],
+      },
+    ],
+  });
+  const server = createWardMcpServer({ registry });
+  const client = new Client({ name: 'ward-custom-registry', version: '0.0.0' });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  try {
+    await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
+    const tool = (await client.listTools()).tools.find((entry) => entry.name === TOOL);
+    expect(tool?.inputSchema.required).toContain('kind');
+    expect(tool?.inputSchema.properties?.['kind']).toMatchObject({ enum: ['example'] });
+    const result = await client.callTool({ name: TOOL, arguments: { target: 'unused' } });
+    expect(parseErrorPayload(result).error).toMatchObject({
+      code: 'INVALID_ARGUMENT',
+      details: { field: 'kind', allowedKinds: ['example'] },
+    });
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
 
 describe('ward MCP stdio server', () => {
   let workDir = '';
@@ -147,6 +191,53 @@ describe('ward MCP stdio server', () => {
       expect(networkTool.annotations?.openWorldHint).toBe(true);
     }
   });
+
+  it('preserves auto-detection for generic files and websites, including required scope', async () => {
+    const listed = await client.listTools();
+    for (const name of [TOOL, 'generic_secret_scan', 'website_audit', 'website_tls_audit']) {
+      const tool = listed.tools.find((entry) => entry.name === name);
+      const website = name.startsWith('website_');
+      expect(tool?.inputSchema.required).toEqual(website ? ['target', 'scope'] : ['target']);
+      expect(tool?.inputSchema.properties?.['kind']).toMatchObject({
+        enum: [website ? 'website' : 'generic-file'],
+        description: expect.stringContaining('optional'),
+      });
+    }
+  });
+
+  it.each([
+    { name: 'frontend_audit', kinds: ['web-frontend', 'javascript-bundle'] },
+    { name: 'frontend_secret_scan', kinds: ['web-frontend', 'javascript-bundle'] },
+    { name: 'electron_audit', kinds: ['electron-app', 'asar-archive'] },
+    { name: 'server_config_audit', kinds: ['server-config'] },
+  ])(
+    'declares and enforces explicit kind for $name before reading the target',
+    async ({ name, kinds }) => {
+      const tool = (await client.listTools()).tools.find((entry) => entry.name === name);
+      expect(tool?.inputSchema.required).toEqual(['target', 'kind']);
+      expect(tool?.inputSchema.properties?.['kind']).toMatchObject({
+        type: 'string',
+        enum: kinds,
+        description: expect.stringContaining('required'),
+      });
+      expect(tool?.description).toContain('"kind" is required');
+      expect(tool?.description).not.toContain('"kind" (optional)');
+      for (const kind of [undefined, '', 'generic-file', 'unknown', 7]) {
+        const result = await client.callTool({
+          name,
+          arguments: { target: path.join(workDir, 'does-not-exist'), kind },
+        });
+        expect(result.isError).toBe(true);
+        const { error } = parseErrorPayload(result);
+        expect(error).toMatchObject({
+          code: 'INVALID_ARGUMENT',
+          details: { field: 'kind', tool: name, allowedKinds: kinds },
+        });
+        for (const allowed of kinds) expect(error.hint).toContain(allowed);
+        expect(error.hint).not.toContain('omit');
+      }
+    },
+  );
 
   it('extracts strings with byte-offset evidence and canonical shared output', async () => {
     const result = await client.callTool({

@@ -516,6 +516,31 @@ describe('schema/ward-result.schema.json and validateToolRunResult agreement', (
     expect(validatorAccepts(result)).toBe(false);
   });
 
+  it.each([
+    ['a missing observation', 'missing:1'],
+    ['an analyst conclusion', conclusionFinding.id],
+    ['the rule conclusion itself', ruleConclusionFinding.id],
+  ])('validator-only: rejects a rule reference to %s, even after a valid id', (_, id) => {
+    const rule = clone(ruleConclusionFinding);
+    rule.references = [observationFinding.id, id];
+    const result = makeResult([rule, observationFinding, conclusionFinding]);
+    expect(schemaAccepts(result)).toBe(true);
+    const error = expectValidatorInvalid(result);
+    expect(String(error.details?.['issues'])).toContain('findings[0].references[1]');
+    expect(() => serializeResult(result)).toThrow(WardError);
+    expect(() => deserializeResult(JSON.stringify(result))).toThrow(WardError);
+  });
+
+  it('resolves all rule references regardless of order and allows external analyst references', () => {
+    const rule = clone(ruleConclusionFinding);
+    const other = { ...observationFinding, id: 'example_tool:2' };
+    rule.references = [other.id, observationFinding.id];
+    const analyst = { ...conclusionFinding, references: ['other_run:1'] };
+    const result = makeResult([other, rule, analyst, observationFinding]);
+    expect(schemaAccepts(result)).toBe(true);
+    expect(deserializeResult(serializeResult(result))).toEqual(result);
+  });
+
   // The remaining rules are semantic (cross-field equality): the structural
   // JSON Schema cannot express them, so schemaAccepts stays true while the
   // validator rejects the fixture.
@@ -660,7 +685,8 @@ describe('runTool security semantics', () => {
   it('passes through severity, remediation and rule on rule-backed conclusions', async () => {
     const result = await run((sourcePath) => {
       const output = baseOutput(sourcePath, { header: 'strict-transport-security' });
-      const draft = output.findings[0]!;
+      const draft = { ...output.findings[0]! };
+      output.findings.push(draft);
       draft.id = 'security_tool:rule:web.headers.missing-hsts';
       draft.findingType = 'conclusion';
       draft.kind = 'web.header.missing';
@@ -680,7 +706,8 @@ describe('runTool security semantics', () => {
       draft.rule = { id: 'web.headers.missing-hsts', pack: 'website', version: '1.0.0' };
       return output;
     });
-    const finding = result.findings[0]!;
+    const finding = result.findings[1]!;
+    expect(finding.references).toEqual([result.findings[0]!.id]);
     expect(finding.severity).toBe('medium');
     expect(finding.remediation).toEqual({
       summary: 'Send Strict-Transport-Security on every HTTPS response.',
@@ -695,6 +722,13 @@ describe('runTool security semantics', () => {
       version: '1.0.0',
     });
     expect(deserializeResult(serializeResult(result))).toEqual(result);
+  });
+
+  it('rejects a rule draft that cites a missing observation during finalization', async () => {
+    await expect(run(() => ({ findings: [ruleConclusionFinding] }))).rejects.toMatchObject({
+      code: 'RESULT_INVALID',
+      details: { issues: [expect.stringContaining('findings[0].references[0]')] },
+    });
   });
 
   it('rejects an observation carrying rule metadata as RESULT_INVALID', async () => {

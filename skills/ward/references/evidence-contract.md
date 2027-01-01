@@ -158,9 +158,9 @@ Website evidence 形如：
 
 1. 每个 conclusion 必须写 `references: ["<observation id>", ...]`，并附 `evidence`（本地 strings 用 `source` + `offset`/`length`/`snippet` 或 `address`；本地 secret scan 用 `generic_secret_scan:<n>` + `location`/`string` evidence 的 `source` + `offset`/`length`/`snippet`/`location`；website 用 `http`/`tls` evidence 的 `source` + `snippet`/`extra`；本地前端/Electron 用 `location`/`json`/`file` evidence 的 `source` + `location`/`snippet`/`extra`；本地 server-config 用 `location` evidence 的 `source` + `location`/`snippet`/`note` 以及 observation `data` 字段）。
 2. offset 用十进制字节数、length 用字节数；原样复制 Ward 返回值，不要改写或取整。Website 的 `http`/`tls` evidence 不适用 offset/length，引用 URL 或 `host:port` + snippet/extra。本地前端/Electron 的 `location` 为 1-based `{ line, column }`，`source` 用相对路径或 `app.asar:<entry>` / `<map> → <source>`；本地 server-config 的 `location` 同样为 1-based `{ line, column }`，`source` 为相对路径或单文件 basename（secret-like label 已脱敏；Compose 引用文件产生的 finding 为引用文件相对路径，`data.file` 同之）；本地 `generic_secret_scan` 的 offset/length 是绝对字节偏移/长度，文本另有 1-based `line`/`column`，二进制仅有 offset/length；secret 只引用掩码值 `maskedValue`/`keyName`（Kubernetes `Secret` `stringData` 只写 key 名称），原始 secret、`.env` 值与 TLS 证书/私钥正文绝不复制到报告。
-3. 无引用的结论无效；引用不存在的 id 视为不严谨（无法追溯）。Rule conclusion 的 `references` 必须指向**同一 result** 内存在的 observation finding id（由规则引擎与其测试强制）；agent conclusion 的引用可来自其他 result。
+3. 所有结论的 `references` 只填 observation finding id。规则 ID 和规则结论 ID 只用于注明出处。Rule conclusion 必须引用**同一 result** 内的 observation，规则引擎和 `validateToolRunResult` 都会校验。Agent conclusion 可跨 result 引用 observation，需核对原始结果中的 ID 和证据。
 4. `generic_strings_extract` 生成的 id 形如 `generic_strings_extract:1`（按返回顺序 1-based）；`generic_secret_scan` observations 为 `generic_secret_scan:<n>`（1-based），其 rule conclusions 为 `generic_secret_scan:rule:<ruleId>[:<n>]`；website observations 为确定性 id：`website_audit:obs:http-root`、`website_audit:obs:cookie-<n>`、`website_audit:obs:probe-<i>`、`website_tls_audit:obs:handshake`、`website_tls_audit:obs:legacy-tlsv1`、`website_tls_audit:obs:legacy-tlsv1_1`；本地前端 observations：`frontend_audit:obs:secret-<n>`、`frontend_audit:obs:sourcemap-<n>`、`frontend_audit:obs:env-<n>`、`frontend_audit:obs:debug-<n>`、`frontend_audit:obs:dependencies`、`frontend_audit:obs:pattern-<n>`、`frontend_audit:obs:sri-<n>`、`frontend_audit:obs:csp-<n>`、`frontend_secret_scan:obs:secret-<n>`；Electron observations：`electron_audit:obs:web-preferences-<n>`、`electron_audit:obs:csp-<n>`、`electron_audit:obs:context-bridge-<n>`、`electron_audit:obs:navigation-<n>`、`electron_audit:obs:open-external-<n>`、`electron_audit:obs:cert-validation-<n>`、`electron_audit:obs:auto-update-<n>`、`electron_audit:obs:secret-<n>`；本地 server-config observations：`server_config_audit:obs:<format>-<n>`（`format` ∈ `nginx`/`sshd`/`systemd`/`dockerfile`/`compose`/`kubernetes`/`tls`，每个 format 独立 1-based 计数器）；rule conclusions 为 `<tool>:rule:<ruleId>`（`website_audit:rule:<ruleId>`、`website_tls_audit:rule:<ruleId>`、`frontend_audit:rule:<ruleId>`、`frontend_secret_scan:rule:<ruleId>`、`electron_audit:rule:<ruleId>`、`server_config_audit:rule:<ruleId>`；同一规则多次匹配追加 `:2`、`:3`...）。
-5. 本地前端/Electron 的 rule conclusions 必须引用对应 observation（如 `frontend_audit:obs:sourcemap-1`、`electron_audit:obs:web-preferences-1`），本地 server-config 的 rule conclusions 必须引用同 result 的 `server_config_audit:obs:<format>-<n>`（如 `server_config_audit:obs:nginx-1`、`server_config_audit:obs:tls-1`），并复制其**掩码后** evidence；`server_config_audit:rule:<ruleId>` 的 `kind` 等于 rule id，且必须带 `rule { id, pack: "server-config", version: "1.0.0" }`、`cwe`、`severity`、`confidence`、`verification`、`remediation`、`limitations`；agent conclusion 省略 `rule`，引用 observation/rule id 并给出自己的 `confidence`/`verification`。
+5. 本地前端/Electron 的 rule conclusions 必须引用对应 observation（如 `frontend_audit:obs:sourcemap-1`、`electron_audit:obs:web-preferences-1`），本地 server-config 的 rule conclusions 必须引用同 result 的 `server_config_audit:obs:<format>-<n>`（如 `server_config_audit:obs:nginx-1`、`server_config_audit:obs:tls-1`），并复制其**掩码后** evidence；`server_config_audit:rule:<ruleId>` 的 `kind` 等于 rule id，且必须带 `rule { id, pack: "server-config", version: "1.0.0" }`、`cwe`、`severity`、`confidence`、`verification`、`remediation`、`limitations`；agent conclusion 省略 `rule`，引用 observation id 并给出自己的 `confidence`/`verification`。
 
 ## 6. Confidence / severity guide
 
@@ -255,7 +255,7 @@ Website evidence 形如：
 
 ### (b) Rule-backed conclusion（紧凑合法示例，`http` evidence + `rule` + `remediation`）
 
-Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须同时带 `rule`、`cwe`、`severity`、`confidence`、`verification`、`references`、`remediation`；URL target 的 `TargetRef` 无 `sizeBytes`/`sha256`。下面示例只展示 conclusion finding（真实工具输出在同一 result 中还包含并引用 `website_audit:obs:http-root` 等 observation findings；本块本身可独立通过 schema/validator）：
+Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须同时带 `rule`、`cwe`、`severity`、`confidence`、`verification`、`references`、`remediation`；URL target 的 `TargetRef` 无 `sizeBytes`/`sha256`。下面的示例在同一 result 中展示 observation 和引用它的规则结论。
 
 ```json
 {
@@ -273,6 +273,54 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
     "durationMs": 42
   },
   "findings": [
+    {
+      "id": "website_audit:obs:http-root",
+      "findingType": "observation",
+      "kind": "http.response",
+      "title": "HTTP 200 response from https://example.com/",
+      "data": {
+        "url": "https://example.com/",
+        "method": "GET",
+        "status": 200,
+        "isHttps": true,
+        "headers": {
+          "strict-transport-security": null
+        }
+      },
+      "evidence": [
+        {
+          "kind": "http",
+          "source": "https://example.com/",
+          "snippet": "HTTP/1.1 200 OK\ncontent-type: text/html",
+          "note": "Response headers for the root document.",
+          "extra": {
+            "method": "GET",
+            "status": 200,
+            "finalUrl": "https://example.com/",
+            "redirectChain": [],
+            "cors": {
+              "allowOrigin": null,
+              "allowCredentials": false,
+              "probeOrigin": "https://ward-probe.invalid",
+              "reflected": false
+            }
+          }
+        }
+      ],
+      "limitations": [
+        "Checked only on the fetched HTTPS root response; HSTS has no effect over plain HTTP."
+      ],
+      "meta": {
+        "target": {
+          "path": "https://example.com/",
+          "kind": "website",
+          "adapter": "website"
+        },
+        "tool": "website_audit",
+        "adapter": "website",
+        "timestamp": "2026-12-31T01:30:00.000Z"
+      }
+    },
     {
       "id": "website_audit:rule:web.headers.missing-hsts",
       "findingType": "conclusion",
@@ -349,7 +397,7 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
 }
 ```
 
-说明：示例中的 `snippet` 里的 `\n` 为 JSON 转义换行；`extra` 为结构化细节。Rule conclusions 的 `references` 必须指向同 result 的 observation ids（如 `website_audit:obs:http-root`、`website_audit:obs:cookie-<n>`、`website_audit:obs:probe-<i>`、`website_tls_audit:obs:handshake` 等），`evidence` 从对应 observation 复制。Schema/validator 不全局解析 reference 是否存在（agent conclusions 可跨 result 引用），但规则引擎与测试强制 rule conclusion 的同 result 引用；agent conclusion 必须省略 `rule`。
+说明：示例中的 `snippet` 里的 `\n` 为 JSON 转义换行；`extra` 为结构化细节。Rule conclusions 的 `references` 必须指向同 result 的 observation ids（如 `website_audit:obs:http-root`、`website_audit:obs:cookie-<n>`、`website_audit:obs:probe-<i>`、`website_tls_audit:obs:handshake` 等），`evidence` 从对应 observation 复制。JSON Schema 只校验结构。`validateToolRunResult` 会核对规则结论的每个引用。Agent conclusion 必须省略 `rule`，可跨 result 引用 observation。
 
 ### (c) 本地 Web frontend rule-backed conclusion（`location` evidence，directory target）
 
@@ -372,6 +420,43 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
   },
   "findings": [
     {
+      "id": "frontend_audit:obs:sourcemap-1",
+      "findingType": "observation",
+      "kind": "frontend.source-map",
+      "title": "Source map referenced from dist/app.js",
+      "data": {
+        "file": "dist/app.js",
+        "mappingUrl": "app.js.map",
+        "mapFile": "dist/app.js.map",
+        "mapIsPresent": true,
+        "line": 1,
+        "column": 143
+      },
+      "evidence": [
+        {
+          "kind": "location",
+          "source": "dist/app.js",
+          "location": {
+            "line": 1,
+            "column": 143
+          },
+          "snippet": "//# sourceMappingURL=app.js.map",
+          "note": "JS/CSS bundle references a source map via sourceMappingURL."
+        }
+      ],
+      "limitations": ["Static scan only; a public library may intentionally publish source maps."],
+      "meta": {
+        "target": {
+          "path": "/abs/path/my-web-app",
+          "kind": "web-frontend",
+          "adapter": "frontend"
+        },
+        "tool": "frontend_audit",
+        "adapter": "frontend",
+        "timestamp": "2026-12-31T01:30:00.000Z"
+      }
+    },
+    {
       "id": "frontend_audit:rule:frontend.sourcemap.exposed",
       "findingType": "conclusion",
       "kind": "frontend.sourcemap.exposed",
@@ -387,7 +472,10 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
         {
           "kind": "location",
           "source": "dist/app.js",
-          "location": { "line": 1, "column": 143 },
+          "location": {
+            "line": 1,
+            "column": 143
+          },
           "snippet": "//# sourceMappingURL=app.js.map",
           "note": "JS/CSS bundle references a source map via sourceMappingURL."
         }
@@ -456,6 +544,41 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
   },
   "findings": [
     {
+      "id": "electron_audit:obs:web-preferences-1",
+      "findingType": "observation",
+      "kind": "electron.web-preferences",
+      "title": "webPreferences block in src/main.js",
+      "data": {
+        "file": "src/main.js",
+        "nodeIntegration": true,
+        "line": 4,
+        "column": 5
+      },
+      "evidence": [
+        {
+          "kind": "location",
+          "source": "src/main.js",
+          "location": {
+            "line": 4,
+            "column": 5
+          },
+          "snippet": "nodeIntegration: true,",
+          "note": "webPreferences option in a BrowserWindow construction."
+        }
+      ],
+      "limitations": ["Static scan only; the effective value may be overridden at runtime."],
+      "meta": {
+        "target": {
+          "path": "/abs/path/my-electron-app",
+          "kind": "electron-app",
+          "adapter": "electron"
+        },
+        "tool": "electron_audit",
+        "adapter": "electron",
+        "timestamp": "2026-12-31T01:30:00.000Z"
+      }
+    },
+    {
       "id": "electron_audit:rule:electron.web-preferences.node-integration",
       "findingType": "conclusion",
       "kind": "electron.web-preferences",
@@ -469,7 +592,10 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
         {
           "kind": "location",
           "source": "src/main.js",
-          "location": { "line": 4, "column": 5 },
+          "location": {
+            "line": 4,
+            "column": 5
+          },
           "snippet": "nodeIntegration: true,",
           "note": "webPreferences option in a BrowserWindow construction."
         }
@@ -662,5 +788,5 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
   - `deserializeResult(text)`：解析并校验 canonical JSON 文本（CLI `--json` stdout / MCP `content[0].text`）；失败抛 `WardError`（`RESULT_INVALID`，`details.issues`）。
   - `validateToolRunResult(obj)`：校验已解析对象。
   - `serializeResult(result)`：校验后输出 canonical 单行 JSON（key 排序、无空白、数组顺序保留）。
-- **注意**：JSON Schema 只校验结构；validator 额外强制这些语义规则：finding id 在 result 内唯一、`meta.target.adapter === meta.adapter`、每个 finding 的 `meta`（target/tool/adapter/timestamp）与 result `meta` 完全一致、timestamp 可被 `Date.parse` 解析，以及带 `rule` 的 finding 必须同时是 conclusion 且具备 `cwe`/`severity`/`remediation`/`verification`。
+- **注意**：JSON Schema 只校验结构；validator 额外强制这些语义规则：finding id 在 result 内唯一、`meta.target.adapter === meta.adapter`、每个 finding 的 `meta`（target/tool/adapter/timestamp）与 result `meta` 完全一致、timestamp 可被 `Date.parse` 解析，以及带 `rule` 的 finding 必须同时是 conclusion 且具备 `cwe`/`severity`/`remediation`/`verification`，每个 `references` 条目都必须指向同一 result 的 observation。
 - **错误输出**不是 `ToolRunResult`，而是 `ErrorPayload`：`{"error":{"code","message","hint?","details?"}}`；错误码与退出码：`INVALID_ARGUMENT` 2、`TARGET_*` 3、`TOOL_NOT_FOUND` 4、`MISSING_EXTERNAL_TOOL` 5、`TOOL_EXECUTION_FAILED`/`RESULT_INVALID`/`INTERNAL_ERROR` 1。

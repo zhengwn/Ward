@@ -68,7 +68,7 @@ export function commandUsage(command: CliCommand): string {
         '',
         'Options:',
         '  --target <target>  Target path or URL depending on kind (required)',
-        '  --kind <kind>    Target kind id, e.g. generic-file (auto-detected when omitted)',
+        '  --kind <kind>    Target kind id (required for some tools, see "ward tools")',
         '  --args <json>    Tool arguments as a JSON object (default: {})',
         '  --json           Output the canonical ToolRunResult JSON',
         '  -h, --help       Show this help',
@@ -150,6 +150,10 @@ function renderToolEntry(entry: ToolCatalogEntry): string {
   const kinds = entry.targetKinds.map((kind) => kind.id).join(', ') || '-';
   const lines: string[] = [];
   lines.push(`${tool.name}  (adapter: ${entry.adapterId}; targets: ${kinds})`);
+  const explicit = entry.targetKinds.filter((kind) => kind.requiresExplicitKind);
+  if (explicit.length > 0) {
+    lines.push(`  --kind required for: ${explicit.map((kind) => kind.id).join(', ')}`);
+  }
   lines.push(`  ${tool.description}`);
   lines.push(`  Returns: ${tool.returns}`);
 

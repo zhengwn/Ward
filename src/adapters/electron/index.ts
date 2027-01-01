@@ -239,6 +239,7 @@ export const electronAdapter: TargetAdapter = {
       description:
         'Unpacked Electron application directory (source tree or extracted build) scanned with deterministic local read-only heuristics; node_modules, VCS metadata, caches, symbolic links, binary files and non-text files are skipped.',
       source: 'directory',
+      requiresExplicitKind: true,
     },
     {
       id: 'asar-archive',
@@ -246,6 +247,7 @@ export const electronAdapter: TargetAdapter = {
       description:
         'Electron ASAR archive file (e.g. app.asar) parsed in memory for static analysis; entries are never extracted to disk or executed.',
       source: 'file',
+      requiresExplicitKind: true,
     },
   ],
   externalTools: [],

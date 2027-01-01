@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/zhengwn/Ward/main/schema/ward-result.schema.json",
   "title": "Ward ToolRunResult",
-  "description": "Result produced by a Ward analysis tool (CLI --json, MCP tools/call, or the library). Every finding is independently verifiable: evidence + limitations + meta, with optional security semantics (findingType, confidence, cwe, tags, verification, references, severity, remediation, rule). Evidence kinds are file, string, address, json, location, http and tls. Rule-backed conclusions (findings carrying rule metadata) are conclusions that must also carry cwe, severity, remediation and verification; collection tools emit observations only. This schema enforces the structural rules only; validateToolRunResult additionally enforces semantic rules JSON Schema cannot express: finding ids must be unique within findings, meta.target.adapter must equal meta.adapter, and every finding.meta must equal the result meta for target, tool, adapter and timestamp.",
+  "description": "Result produced by a Ward analysis tool (CLI --json, MCP tools/call, or the library). Every finding is independently verifiable: evidence + limitations + meta, with optional security semantics (findingType, confidence, cwe, tags, verification, references, severity, remediation, rule). Evidence kinds are file, string, address, json, location, http and tls. Rule-backed conclusions (findings carrying rule metadata) are conclusions that must also carry cwe, severity, remediation and verification; collection tools emit observations only. This schema enforces the structural rules only; validateToolRunResult additionally enforces semantic rules JSON Schema cannot express: finding ids must be unique within findings, every rule reference must resolve to an observation in the same result, meta.target.adapter must equal meta.adapter, and every finding.meta must equal the result meta for target, tool, adapter and timestamp.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "meta", "findings", "limitations"],
@@ -278,6 +278,7 @@
           "$ref": "#/$defs/verification"
         },
         "references": {
+          "description": "Observation finding ids. For a rule conclusion, validateToolRunResult resolves each id within this result regardless of order. Analyst conclusions may cite observations from other results.",
           "type": "array",
           "minItems": 1,
           "items": {

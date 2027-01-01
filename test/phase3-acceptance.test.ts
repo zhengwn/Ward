@@ -2931,11 +2931,11 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
       expect(schema.type).toBe('object');
       expect(schema.additionalProperties).toBe(false);
       const required = (schema.required ?? []) as string[];
-      expect(required).toEqual(
-        ['website_audit', 'website_tls_audit'].includes(entry.tool.name)
-          ? ['target', 'scope']
-          : ['target'],
-      );
+      expect(required).toEqual([
+        'target',
+        ...(entry.targetKinds.every((kind) => kind.requiresExplicitKind) ? ['kind'] : []),
+        ...((descriptor.inputSchema['required'] as string[] | undefined) ?? []),
+      ]);
       const properties = (schema.properties ?? {}) as Record<string, JsonObject>;
       expect(properties).toHaveProperty('target');
       expect(properties).toHaveProperty('kind');
@@ -3096,13 +3096,15 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
       name: 'frontend_audit',
       arguments: { target: path.join(bundleDir, 'bundle.js') },
     });
-    expectMcpError(missingKind, 'TOOL_NOT_FOUND');
+    expect(expectMcpError(missingKind, 'INVALID_ARGUMENT').error.hint).toContain(
+      'javascript-bundle',
+    );
 
     const dirWithoutKind = await client.callTool({
       name: 'frontend_audit',
       arguments: { target: root },
     });
-    expectMcpError(dirWithoutKind, 'TARGET_NOT_A_FILE');
+    expect(expectMcpError(dirWithoutKind, 'INVALID_ARGUMENT').error.hint).toContain('web-frontend');
 
     const badArgs = await client.callTool({
       name: 'electron_audit',

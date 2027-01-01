@@ -142,6 +142,14 @@ class Registry implements AdapterRegistry {
           { adapter: id, kind: kindId, source: String(source) },
         );
       }
+      const requiresExplicitKind = kind['requiresExplicitKind'];
+      if (requiresExplicitKind !== undefined && typeof requiresExplicitKind !== 'boolean') {
+        throw registryError(
+          `Target kind "${kindId}" has an invalid requiresExplicitKind`,
+          'Set TargetKind.requiresExplicitKind to a boolean or omit it to allow auto-detection.',
+          { adapter: id, kind: kindId },
+        );
+      }
       if (seenKinds.has(kindId)) {
         throw registryError(
           `Adapter "${id}" declares target kind "${kindId}" more than once`,
@@ -163,6 +171,7 @@ class Registry implements AdapterRegistry {
           id: kindId,
           label: kind['label'],
           description: kind['description'],
+          ...(requiresExplicitKind !== undefined ? { requiresExplicitKind } : {}),
           ...(source !== undefined
             ? { source: source as 'file' | 'directory' | 'url' | 'path' }
             : {}),
@@ -497,7 +506,9 @@ class Registry implements AdapterRegistry {
 
     const scored = await Promise.all(
       this.listAdapters().map(async (adapter) => {
-        if (typeof adapter.detect !== 'function') return { adapter, score: 0 };
+        const kind = adapter.targetKinds.find((candidate) => !candidate.requiresExplicitKind);
+        if (kind === undefined || typeof adapter.detect !== 'function')
+          return { adapter, score: 0 };
         let score: number;
         try {
           score = await adapter.detect({ path: input.path, raw: input.raw });
@@ -512,7 +523,7 @@ class Registry implements AdapterRegistry {
           });
         }
         const normalized = typeof score === 'number' && Number.isFinite(score) ? score : 0;
-        return { adapter, score: normalized };
+        return { adapter, kind, score: normalized };
       }),
     );
 
@@ -527,7 +538,7 @@ class Registry implements AdapterRegistry {
         details: { path: input.path, raw: input.raw, knownKinds },
       });
     }
-    const kind = best.adapter.targetKinds[0];
+    const kind = best.kind;
     if (kind === undefined) {
       throw new WardError({
         code: 'INTERNAL_ERROR',
