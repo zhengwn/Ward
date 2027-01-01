@@ -308,7 +308,9 @@ describe('validateToolRunResult', () => {
 
 function makeRuleResult(): ToolRunResult {
   const result = makeResult();
-  const finding = result.findings[0]!;
+  const observation = result.findings[0]!;
+  const finding = { ...observation };
+  result.findings.unshift(finding);
   finding.id = 'example_tool:rule:web.headers.missing-hsts';
   finding.findingType = 'conclusion';
   finding.kind = 'web.header.missing';
@@ -317,7 +319,7 @@ function makeRuleResult(): ToolRunResult {
   finding.cwe = ['CWE-319'];
   finding.tags = ['web', 'headers'];
   finding.verification = { status: 'verified', method: 'GET response headers inspected.' };
-  finding.references = ['example_tool:1'];
+  finding.references = [observation.id];
   finding.severity = 'medium';
   finding.remediation = {
     summary: 'Send Strict-Transport-Security on every HTTPS response.',
@@ -339,6 +341,7 @@ function makeRuleResult(): ToolRunResult {
       snippet: 'TLSv1.3, cipher TLS_AES_256_GCM_SHA384',
     },
   ];
+  observation.evidence = structuredClone(finding.evidence);
   return result;
 }
 

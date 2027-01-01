@@ -605,12 +605,14 @@ export const frontendAdapter: TargetAdapter = {
       description:
         'Local web frontend source tree or build output directory to audit offline (read-only).',
       source: 'directory',
+      requiresExplicitKind: true,
     },
     {
       id: 'javascript-bundle',
       label: 'JavaScript/CSS bundle (file)',
       description: 'Single local JavaScript or CSS bundle file to audit offline (read-only).',
       source: 'file',
+      requiresExplicitKind: true,
     },
   ],
   externalTools: [],

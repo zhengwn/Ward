@@ -123,6 +123,15 @@ describe('createRegistry', () => {
     );
   });
 
+  it('validates requiresExplicitKind before publishing a target kind', () => {
+    const registry = createRegistry();
+    const adapter = makeAdapter('alpha');
+    adapter.targetKinds[0]!.requiresExplicitKind = 'true' as never;
+    const error = expectInvalid(() => registry.register(adapter));
+    expect(error.hint).toContain('requiresExplicitKind');
+    expect(registry.listTargetKinds()).toEqual([]);
+  });
+
   it('rejects duplicate adapter ids, tool names and target kinds', () => {
     const registry = createRegistry({ adapters: [makeAdapter('alpha')] });
 
@@ -375,6 +384,22 @@ describe('resolveForPath', () => {
     });
     expect(resolved.adapter).toBe(adapter);
     expect(resolved.kind.id).toBe('alpha-kind');
+  });
+
+  it('preserves kind requirements in catalogs and only auto-selects eligible kinds', async () => {
+    const explicit = { ...kind('explicit'), requiresExplicitKind: true };
+    const automatic = { ...kind('automatic'), requiresExplicitKind: false };
+    const mixed = makeAdapter('mixed', { targetKinds: [explicit, automatic], detect: () => 0.5 });
+    const manual = makeAdapter('manual', {
+      targetKinds: [{ ...kind('manual'), requiresExplicitKind: true }],
+      detect: () => 1,
+    });
+    const registry = createRegistry({ adapters: [mixed, manual] });
+    expect(registry.getTargetKind('explicit')?.kind).toEqual(explicit);
+    expect(registry.findTool('mixed_tool')?.targetKinds).toEqual([explicit, automatic]);
+    const input = { path: '/tmp/x', raw: 'x' };
+    expect((await registry.resolveForPath(input)).kind).toEqual(automatic);
+    expect((await registry.resolveForPath({ ...input, kind: 'explicit' })).kind).toEqual(explicit);
   });
 
   it('rejects an unknown explicit kind with TARGET_UNSUPPORTED', async () => {

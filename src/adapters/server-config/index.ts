@@ -500,6 +500,7 @@ export const serverConfigAdapter: TargetAdapter = {
       description:
         'Local server configuration file or directory (nginx, sshd_config, systemd unit, Dockerfile, docker-compose, Kubernetes YAML/JSON, PEM TLS certificate/private key) audited offline and read-only; pass --kind server-config explicitly.',
       source: 'path',
+      requiresExplicitKind: true,
     },
   ],
   externalTools: [],

@@ -148,33 +148,33 @@ export function evaluateRules(input: EvaluateRulesInput): EvaluateRulesOutput {
             ? `${input.toolName}:rule:${rule.id}`
             : `${input.toolName}:rule:${rule.id}:${occurrence}`;
 
-        let evidence: Evidence[];
-        if (match.evidence !== undefined) {
-          if (!Array.isArray(match.evidence) || match.evidence.length === 0) {
-            throw new WardError({
-              code: 'RESULT_INVALID',
-              message: `Rule "${rule.id}" returned empty evidence for fact "${fact.kind}"`,
-              hint: 'Rule conclusions must carry at least one evidence entry; omit match.evidence to copy the observation evidence or provide a non-empty array.',
-              details: { ruleId: rule.id, observationId: fact.observationId },
-            });
-          }
-          evidence = cloneJson(match.evidence);
-        } else {
-          const observation = observationsById.get(fact.observationId);
-          if (
-            observation === undefined ||
-            !Array.isArray(observation.evidence) ||
-            observation.evidence.length === 0
-          ) {
-            throw new WardError({
-              code: 'RESULT_INVALID',
-              message: `Rule "${rule.id}" references observation "${fact.observationId}" that is missing or has no evidence`,
-              hint: 'Rule conclusions must reference an observation finding with evidence in the same result. Check the adapter fact observationId.',
-              details: { ruleId: rule.id, observationId: fact.observationId },
-            });
-          }
-          evidence = cloneJson(observation.evidence);
+        // A rule may summarize evidence, but it still needs a backing observation.
+        const observation = observationsById.get(fact.observationId);
+        if (
+          observation === undefined ||
+          (observation.findingType !== undefined && observation.findingType !== 'observation') ||
+          !Array.isArray(observation.evidence) ||
+          observation.evidence.length === 0
+        ) {
+          throw new WardError({
+            code: 'RESULT_INVALID',
+            message: `Rule "${rule.id}" requires a backing observation with evidence for id "${fact.observationId}"`,
+            hint: 'Rule conclusions must reference an observation finding with evidence in the same result. Check the adapter fact observationId.',
+            details: { ruleId: rule.id, observationId: fact.observationId },
+          });
         }
+        if (
+          match.evidence !== undefined &&
+          (!Array.isArray(match.evidence) || match.evidence.length === 0)
+        ) {
+          throw new WardError({
+            code: 'RESULT_INVALID',
+            message: `Rule "${rule.id}" returned empty evidence for fact "${fact.kind}"`,
+            hint: 'Rule conclusions must carry at least one evidence entry; omit match.evidence to copy the observation evidence or provide a non-empty array.',
+            details: { ruleId: rule.id, observationId: fact.observationId },
+          });
+        }
+        const evidence: Evidence[] = cloneJson(match.evidence ?? observation.evidence);
 
         const limitations = dedupeStrings([...rule.limitations, ...(match.limitations ?? [])]);
         const confidence = match.confidence ?? rule.confidence;

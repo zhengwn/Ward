@@ -25,6 +25,8 @@ export interface TargetKind {
   description: string;
   /** Locator source type; omitted means 'file' (keeps Phase 1 catalog output stable). */
   source?: TargetKindSource;
+  /** Exclude this kind from auto-detection. MCP requires kind when all tool kinds opt out. */
+  requiresExplicitKind?: boolean;
 }
 
 /** Reference to the artifact under analysis. */
@@ -154,9 +156,9 @@ export interface Finding<TData extends JsonValue = JsonValue> {
   verification?: Verification;
   /**
    * Ids of the observation finding(s) this finding is derived from. Required
-   * (non-empty for conclusions): rule conclusions reference the observation(s)
-   * in the same result; agent conclusions may reference observations from
-   * other results.
+   * (non-empty for conclusions): validateToolRunResult resolves every rule
+   * reference to an observation in the same result, in either order. Agent
+   * conclusions may reference observations from other results.
    */
   references?: string[];
   /** Severity classification (optional for observations and agent conclusions). */

@@ -441,9 +441,9 @@ function validateFinding(value: unknown, path: string, issues: string[]): void {
  * (RESULT_INVALID) listing every violated invariant; returns the value typed
  * as ToolRunResult otherwise. The structural rules mirror
  * schema/ward-result.schema.json; the validator additionally enforces the
- * semantic rules JSON Schema cannot express: unique finding ids,
- * meta.target.adapter === meta.adapter, and every finding's meta matching the
- * result meta (target, tool, adapter, timestamp).
+ * semantic rules JSON Schema cannot express: unique finding ids, same-result
+ * observation references for rule conclusions, meta.target.adapter === meta.adapter,
+ * and every finding's meta matching the result meta.
  */
 export function validateToolRunResult(value: unknown): ToolRunResult {
   const issues: string[] = [];
@@ -475,7 +475,7 @@ export function validateToolRunResult(value: unknown): ToolRunResult {
   if (!Array.isArray(findings)) {
     issues.push('findings: expected array');
   } else {
-    const seen = new Set<string>();
+    const typesById = new Map<string, unknown>();
     findings.forEach((finding, index) => {
       const path = 'findings[' + index + ']';
       const before = issues.length;
@@ -503,9 +503,23 @@ export function validateToolRunResult(value: unknown): ToolRunResult {
       }
       if (issues.length === before && isRecord(finding) && typeof finding['id'] === 'string') {
         const id = finding['id'];
-        if (seen.has(id)) issues.push(path + '.id: duplicate finding id "' + id + '"');
-        seen.add(id);
+        if (typesById.has(id)) issues.push(path + '.id: duplicate finding id "' + id + '"');
+        typesById.set(id, finding['findingType']);
       }
+    });
+    // Resolve after indexing so forward references work. Analyst conclusions
+    // may cite observations from other results and cannot be resolved here.
+    findings.forEach((finding, index) => {
+      if (!isRecord(finding) || finding['rule'] === undefined) return;
+      const references = finding['references'];
+      if (!isNonEmptyStringArray(references)) return;
+      references.forEach((id, position) => {
+        if (typesById.get(id) !== 'observation') {
+          issues.push(
+            `findings[${index}].references[${position}]: rule conclusions must reference an observation in the same result`,
+          );
+        }
+      });
     });
   }
   if (!isNonEmptyStringArray(value['limitations'])) {

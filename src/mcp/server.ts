@@ -5,6 +5,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { CallToolRequest, CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
+import { getDefaultRegistry } from '../adapters/index.js';
 import {
   WARD_VERSION,
   WardError,
@@ -18,6 +19,7 @@ import type {
   AdapterRegistry,
   JsonObject,
   JsonValue,
+  TargetKind,
   ToolCatalogEntry,
   ToolRunResult,
 } from '../core/index.js';
@@ -34,16 +36,36 @@ export const WARD_MCP_INSTRUCTIONS = [
   'Use Ward only on systems and files you are authorized to analyze; never use it to bypass DRM, license checks, anti-cheat or to gain unauthorized access.',
   'Every Ward tool analyzes one target (a file, directory or URL depending on the target kind) and returns a Ward ToolRunResult as canonical single-line JSON (also provided as structuredContent) containing meta (target, tool, adapter, timestamp), findings with evidence and limitations, run-level limitations and optional data.',
   'Standard workflow (see the Ward skill, skills/ward/SKILL.md): confirm scope and authorization, identify the target kind, select the right tool, collect evidence, cross-verify findings, keep observations separate from conclusions, cite finding id + evidence for every conclusion, and report limitations.',
-  'Tool arguments: "target" (required) is the path to the file or directory to analyze (absolute, or relative to the server process working directory) or the URL for URL target kinds; "kind" (optional) overrides target auto-detection. Remaining arguments are validated against the tool inputSchema.',
+  'Each tool requires a "target" path or URL. Relative paths resolve from the server working directory. Check the tool inputSchema for required arguments and allowed "kind" values. Omit "kind" only when the tool supports auto-detection.',
   'Tool failures are returned as isError results whose text is a canonical JSON error payload with code, message, hint and details so you can correct the call.',
 ].join('\n');
 
 const TARGET_ARG_DESCRIPTION =
   'Path to the target file or directory to analyze (absolute, or relative to the ward server process working directory), or the URL for URL target kinds.';
-const KIND_ARG_DESCRIPTION =
-  'Optional target kind id override (e.g. "generic-file"); auto-detected when omitted.';
-const TARGET_ARGUMENTS_NOTE =
-  'Target arguments: "target" (required) is the path to the file or directory to analyze (absolute, or relative to the ward server process working directory), or the URL for URL target kinds; "kind" (optional) overrides target auto-detection.';
+
+interface KindArgument {
+  ids: string[];
+  required: boolean;
+  description: string;
+}
+
+/** Use the same catalog metadata for tools/list and tools/call. */
+function kindArgument(kinds: TargetKind[]): KindArgument {
+  const required = kinds.every((kind) => kind.requiresExplicitKind === true);
+  const choices = kinds.map(({ id, source = 'file', requiresExplicitKind }) => {
+    const target = source === 'path' ? 'file or directory' : source;
+    const explicit = !required && requiresExplicitKind ? ', explicit only' : '';
+    return `"${id}" (${target}${explicit})`;
+  });
+  const guidance = required
+    ? '"kind" is required.'
+    : '"kind" is optional when the target can be auto-detected.';
+  return {
+    ids: kinds.map((kind) => kind.id),
+    required,
+    description: `${guidance} Set "kind" to ${choices.join(' or ')}.`,
+  };
+}
 
 /**
  * Tools whose adapter makes outbound network requests against external hosts
@@ -73,7 +95,7 @@ function schemaError(toolName: string, message: string, hint: string): WardError
  * ("target" and "kind"). Those names are reserved for the wrapper; an adapter
  * schema that declares them is a contract violation and is rejected loudly.
  */
-function buildMcpInputSchema(entry: ToolCatalogEntry): JsonObject {
+function buildMcpInputSchema(entry: ToolCatalogEntry, kind: KindArgument): JsonObject {
   const { tool } = entry;
   const schema = structuredClone(tool.inputSchema);
   if (schema['type'] !== 'object') {
@@ -103,12 +125,12 @@ function buildMcpInputSchema(entry: ToolCatalogEntry): JsonObject {
   }
   schema['properties'] = {
     target: { type: 'string', description: TARGET_ARG_DESCRIPTION },
-    kind: { type: 'string', description: KIND_ARG_DESCRIPTION },
+    kind: { type: 'string', enum: kind.ids, description: kind.description },
     ...properties,
   };
 
   const rawRequired: unknown = schema['required'];
-  const required: JsonValue[] = [];
+  const required: JsonValue[] = kind.required ? ['target', 'kind'] : ['target'];
   if (rawRequired !== undefined) {
     if (!Array.isArray(rawRequired)) {
       throw schemaError(
@@ -128,11 +150,11 @@ function buildMcpInputSchema(entry: ToolCatalogEntry): JsonObject {
       required.push(item);
     }
   }
-  schema['required'] = ['target', ...required];
+  schema['required'] = required;
   return schema;
 }
 
-function buildMcpDescription(entry: ToolCatalogEntry): string {
+function buildMcpDescription(entry: ToolCatalogEntry, kind: KindArgument): string {
   const { tool } = entry;
   const limitationLines = tool.limitations.map((limitation) => `- ${limitation}`);
   return [
@@ -143,15 +165,16 @@ function buildMcpDescription(entry: ToolCatalogEntry): string {
     'Limitations:',
     ...limitationLines,
     '',
-    TARGET_ARGUMENTS_NOTE,
+    `Target arguments: "target" (required). ${TARGET_ARG_DESCRIPTION} ${kind.description}`,
   ].join('\n');
 }
 
 function toMcpTool(entry: ToolCatalogEntry): Tool {
-  const schema = buildMcpInputSchema(entry);
+  const kind = kindArgument(entry.targetKinds);
+  const schema = buildMcpInputSchema(entry, kind);
   return {
     name: entry.tool.name,
-    description: buildMcpDescription(entry),
+    description: buildMcpDescription(entry, kind),
     // The SDK types inputSchema as a Zod object; Ward ships a plain JSON Schema.
     inputSchema: schema as unknown as Tool['inputSchema'],
     annotations: {
@@ -174,7 +197,7 @@ interface ExtractedCall {
   toolArgs: JsonObject;
 }
 
-function extractCall(params: CallToolRequest['params']): ExtractedCall {
+function extractCall(params: CallToolRequest['params'], registry: AdapterRegistry): ExtractedCall {
   const rawArguments: unknown = params.arguments;
   let argumentsRecord: Record<string, unknown>;
   if (rawArguments === undefined) {
@@ -199,11 +222,18 @@ function extractCall(params: CallToolRequest['params']): ExtractedCall {
   }
 
   const kind = argumentsRecord['kind'];
-  if (kind !== undefined && typeof kind !== 'string') {
+  const tool = registry.findTool(params.name);
+  const spec = tool && kindArgument(tool.targetKinds);
+  if (
+    (kind !== undefined && typeof kind !== 'string') ||
+    (spec?.required && (kind === undefined || !spec.ids.includes(kind)))
+  ) {
     throw invalidArgument(
-      '"kind" argument must be a string when provided',
-      'Pass a target kind id such as "generic-file", or omit "kind" to auto-detect it.',
-      { field: 'kind', tool: params.name },
+      kind === undefined
+        ? `Missing required "kind" argument for tool "${params.name}"`
+        : `Invalid "kind" argument for tool "${params.name}"`,
+      spec?.description ?? 'Pass a string target kind from the tool inputSchema.',
+      { field: 'kind', tool: params.name, ...(spec && { allowedKinds: spec.ids }) },
     );
   }
 
@@ -239,10 +269,10 @@ function errorResult(error: unknown): CallToolResult {
 
 async function callTool(
   params: CallToolRequest['params'],
-  registry?: AdapterRegistry,
+  registry: AdapterRegistry,
 ): Promise<CallToolResult> {
   try {
-    const call = extractCall(params);
+    const call = extractCall(params, registry);
     const result = await runTool(
       {
         tool: call.name,
@@ -265,7 +295,7 @@ async function callTool(
  * and executes them through the shared core runner on tools/call.
  */
 export function createWardMcpServer(options: WardMcpServerOptions = {}): Server {
-  const registry = options.registry;
+  const registry = options.registry ?? getDefaultRegistry();
   const server = new Server(
     { name: 'ward', version: WARD_VERSION },
     {

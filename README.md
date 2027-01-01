@@ -159,7 +159,7 @@ ward run <tool> --target <target> [--kind <kind>] [--args '<json-object>'] [--js
 ```
 
 - `--target` is required; pass a file path, directory path or URL depending on the target kind (file kinds accept regular files; directory kinds are chosen with `--kind`; URL kinds accept `http(s)://` URLs).
-- `--kind` optionally forces a target kind (e.g. `generic-file`, the URL kind `website`, the Phase 3 kinds `web-frontend`, `javascript-bundle`, `electron-app`, `asar-archive`, or the Phase 4 kind `server-config`). Otherwise adapters are auto-detected via `detect()`; the `frontend`, `electron` and `server-config` adapters score 0 in `detect()`, so Phase 3/4 local targets require an explicit `--kind` (this also preserves `generic_strings_extract` auto-detection of regular files). The `server-config` kind has `source: "path"`: a single regular file target includes `sizeBytes`/`sha256` in `meta.target`, while a directory target omits them.
+- Specify `--kind` for frontend (`web-frontend` or `javascript-bundle`), Electron (`electron-app` or `asar-archive`) and server configuration (`server-config`). The `generic-file` and `website` kinds support automatic detection. For `server-config`, `source: "path"` accepts either a regular file or a directory. Only regular files include `sizeBytes` and `sha256` in `meta.target`.
 - `--args` is a JSON object of tool arguments, validated against the tool's `inputSchema` (defaults applied).
 - `ward <command> --help` prints command help.
 
@@ -214,11 +214,11 @@ Always point `args` at the **absolute** path of `dist/mcp/server.js` (run `npm r
 - **description** = the tool's `description`, followed by `Returns: ...`, `Limitations: ...` and an explanation of the injected `target` / `kind` arguments;
 - **inputSchema** = the tool's argument schema plus two injected properties:
   - `target` (string, **required**): path (file or directory) or URL of the target to analyze depending on the kind;
-  - `kind` (string, optional): target kind override (otherwise auto-detected; required in practice for the Phase 3 kinds `web-frontend`, `javascript-bundle`, `electron-app`, `asar-archive` and the Phase 4 kind `server-config` because their adapters score 0 in `detect()`);
+  - `kind` (string) lists the allowed values in `enum`. It is **required** for `frontend_audit` and `frontend_secret_scan` (`web-frontend` or `javascript-bundle`), `electron_audit` (`electron-app` or `asar-archive`) and `server_config_audit` (`server-config`). It is optional for generic file and website tools. Website tools still require `scope`.
   - the tool's `additionalProperties` setting is preserved (for local/website tools it is `false`, so unknown arguments are rejected);
 - **annotations**: `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`; `openWorldHint` is `true` only for the network-using website tools (`website_audit`, `website_tls_audit`) and `false` for local-only tools (`generic_secret_scan`, `generic_strings_extract`, `frontend_audit`, `frontend_secret_scan`, `electron_audit`, `server_config_audit`).
 
-`tools/call` arguments are `{ target, kind?, ...toolArgs }`. Example:
+`tools/call` accepts `target`, the tool’s arguments and `kind` as specified in `inputSchema.required`. A missing or invalid required `kind` returns `INVALID_ARGUMENT` with `details.allowedKinds` before Ward reads the target. An example with automatic detection follows.
 
 ```json
 {
@@ -279,7 +279,7 @@ Three lines to paste into an `AGENTS.md` or `CLAUDE.md`:
 ```markdown
 For authorized security analysis of local files, read `skills/ward/SKILL.md` first and follow its workflow.
 Use the Ward MCP tools (`tools/list`, e.g. `generic_strings_extract`) or `node dist/cli/main.js`.
-Every conclusion must cite Ward finding ids and evidence; never use Ward for DRM, license, anti-cheat or unauthorized access.
+Every conclusion must cite Ward observation finding ids and evidence; never use Ward for DRM, license, anti-cheat or unauthorized access.
 ```
 
 ## Evidence contract in brief
@@ -306,7 +306,7 @@ const ok = validate(JSON.parse(resultText));
 if (!ok) console.error(validate.errors);
 ```
 
-Or use the built library, which also enforces the semantic rules JSON Schema cannot express (unique finding ids, `meta.target.adapter === meta.adapter`, and every finding `meta` equal to the result `meta`) and checks timestamp validity:
+The built library also validates timestamps, unique finding ids and metadata consistency. It checks every rule reference against observations in the same result, regardless of order. Analyst conclusions can cite observations from other results.
 
 ```js
 import { deserializeResult } from './dist/index.js';

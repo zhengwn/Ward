@@ -113,6 +113,7 @@ describe('ward CLI', () => {
     expect(run.stderr).toBe('');
     expect(run.stdout).toContain('Usage: ward run');
     expect(run.stdout).toContain('--target');
+    expect(run.stdout).toContain('required for some tools');
     expect(run.stdout).toContain('--args');
   });
 
@@ -150,6 +151,9 @@ describe('ward CLI', () => {
       'generic_secret_scan',
       'adapter: generic-strings',
       'targets: generic-file',
+      '--kind required for: server-config',
+      '--kind required for: web-frontend, javascript-bundle',
+      '--kind required for: electron-app, asar-archive',
       'Extract printable ASCII runs',
       'Scan any regular local file',
       'Returns:',
@@ -160,6 +164,8 @@ describe('ward CLI', () => {
     ]) {
       expect(all.stdout).toContain(expected);
     }
+    expect(all.stdout).not.toContain('--kind required for: generic-file');
+    expect(all.stdout).not.toContain('--kind required for: website');
 
     for (const selector of ['generic-file', 'generic-strings']) {
       const filtered = runCli('tools', selector);

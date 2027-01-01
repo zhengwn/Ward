@@ -2572,7 +2572,7 @@ describe('phase 4 acceptance: MCP stdio end to end', () => {
     const schema = mcpTool.inputSchema;
     expect(schema.type).toBe('object');
     expect(schema.additionalProperties).toBe(false);
-    expect((schema.required ?? []) as string[]).toEqual(['target']);
+    expect((schema.required ?? []) as string[]).toEqual(['target', 'kind']);
     const properties = (schema.properties ?? {}) as Record<string, JsonObject>;
     expect(properties).toHaveProperty('target');
     expect(properties).toHaveProperty('kind');
@@ -2739,16 +2739,16 @@ describe('phase 4 acceptance: MCP stdio end to end', () => {
       name: SERVER_CONFIG_TOOL,
       arguments: { target: dir },
     });
-    expectMcpError(dirWithoutKind, 'TARGET_NOT_A_FILE');
+    expect(expectMcpError(dirWithoutKind, 'INVALID_ARGUMENT').error.hint).toContain(
+      SERVER_CONFIG_KIND,
+    );
 
     const wrongKind = await client.callTool({
       name: SERVER_CONFIG_TOOL,
       arguments: { target: nginxFile, kind: 'generic-file' },
     });
-    const wrongKindPayload = expectMcpError(wrongKind, 'TOOL_NOT_FOUND');
-    expect(wrongKindPayload.error.hint).toContain(
-      'Available tools for generic-file: generic_secret_scan, generic_strings_extract.',
-    );
+    const wrongKindPayload = expectMcpError(wrongKind, 'INVALID_ARGUMENT');
+    expect(wrongKindPayload.error.hint).toContain(SERVER_CONFIG_KIND);
 
     const malformedDir = createTempDir();
     const planted = 'Pl4ntedMalformedS3cret!';
