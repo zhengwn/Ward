@@ -211,6 +211,8 @@ MCP `tools/call` 的 `arguments` 必须包含 `target`。按 `tools/list` 中各
 
 ### Step 4 — 取证
 
+分段读取同一文件时，尽量沿用同一 MCP 服务或库运行器。每段的 `meta.target.sha256` 都覆盖整个文件，正偏移续读可复用经文件元数据核对的摘要。独立 CLI 进程各自计算。合并各段结果前核对 `sizeBytes` 和 `sha256`，如果发生变化，改用稳定副本从 `offset=0` 重新开始。
+
 - 用 `target` + 工具参数调用；**完整保留 `ToolRunResult` JSON**（CLI `--json` 的 stdout，或 MCP 的 `content[0].text` / `structuredContent`）。不要编辑、裁剪或重排原始工具结果。
 - 记录：工具名、参数（含 `scope`/`rules`）、`meta.timestamp`、`meta.target`（`path`/`kind`/`adapter`，file target 的 `sizeBytes`/`sha256`）、`meta.wardVersion`。
 - **本地 `generic_strings_extract`**：`data = { scannedBytes, returned, truncated, encoding, minLength }`；`scannedBytes` 是**本次请求范围（`offset..offset+limit`）内**扫描的字节数，**不是**绝对文件位置；`truncated: true` 表示达到 `maxResults` 提前停止，`limitations` 会给出 "additional matching strings may exist after byte offset 0x..."，其中的 `0x...` 是**绝对文件字节偏移**。后续跟进用 `offset`（设为该绝对偏移 + 1）和/或提高 `maxResults`、加 `pattern` 收窄；**不要假设已扫描全文件**。每条 finding 的 `data`（如 `{ value, offset, length, encoding }`）与 `evidence[0]`（`kind: "string"`、`source`、`offset`、`length`、`snippet`、`note`）互相印证。

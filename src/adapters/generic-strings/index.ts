@@ -419,6 +419,7 @@ async function executeExtract(context: ToolContext): Promise<ToolOutput> {
 
 export const genericStringsAdapter: TargetAdapter = {
   id: ADAPTER_ID,
+  supportsFileRanges: true,
   name: 'Generic Strings',
   description:
     'Extracts printable strings and scans for masked secrets from any regular file by scanning raw bytes, attaching byte-offset evidence to every match.',

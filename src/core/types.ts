@@ -296,6 +296,8 @@ export interface TargetAdapter {
   externalTools: ExternalTool[];
   /** Tools exposed by this adapter; names must be globally unique. */
   tools: ToolDescriptor[];
+  /** Opt into whole-file digest reuse for subsequent byte ranges with a positive offset. */
+  supportsFileRanges?: boolean;
   /**
    * Optional heuristic used to pick an adapter when the caller does not pass a
    * target kind. Returns a confidence score: 0 = cannot handle, 1 = certain.

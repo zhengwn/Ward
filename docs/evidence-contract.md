@@ -54,6 +54,8 @@ TargetRef { path, kind, adapter, sizeBytes?, sha256? }
 
 `FindingMeta` is the same as `ResultMeta` without `wardVersion` and `durationMs`. Every finding's `meta` MUST equal the result `meta` for `target` (deep JSON equality), `tool`, `adapter` and `timestamp`, so it is identical across findings of one result; the runner stamps it from the result context. Both meta-consistency MUSTs are validated semantic rules (§8).
 
+The SHA-256 always covers the entire file, including for a range read. On a positive offset, the generic file tools can reuse a whole-file digest from the same runner when the file version still matches. A zero offset forces a fresh digest. Callers combining results should verify that the file size and digest agree across ranges. Use an immutable copy when file metadata cannot reliably identify changes. See [segmented file reads](segmented-scan.md) for the checks and limitations.
+
 ## 3. `Finding`
 
 ```text

@@ -10,8 +10,8 @@ import {
   WARD_VERSION,
   WardError,
   canonicalJson,
+  createToolRunner,
   listTools,
-  runTool,
   serializeResult,
   toErrorPayload,
 } from '../core/index.js';
@@ -270,6 +270,7 @@ function errorResult(error: unknown): CallToolResult {
 async function callTool(
   params: CallToolRequest['params'],
   registry: AdapterRegistry,
+  runTool: ReturnType<typeof createToolRunner>,
 ): Promise<CallToolResult> {
   try {
     const call = extractCall(params, registry);
@@ -296,6 +297,7 @@ async function callTool(
  */
 export function createWardMcpServer(options: WardMcpServerOptions = {}): Server {
   const registry = options.registry ?? getDefaultRegistry();
+  const runTool = createToolRunner();
   const server = new Server(
     { name: 'ward', version: WARD_VERSION },
     {
@@ -309,7 +311,9 @@ export function createWardMcpServer(options: WardMcpServerOptions = {}): Server 
     return { tools };
   });
 
-  server.setRequestHandler(CallToolRequestSchema, (request) => callTool(request.params, registry));
+  server.setRequestHandler(CallToolRequestSchema, (request) =>
+    callTool(request.params, registry, runTool),
+  );
 
   return server;
 }

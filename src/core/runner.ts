@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Stats } from 'node:fs';
+import type { BigIntStats } from 'node:fs';
 import {
   accessSync,
   constants as fsConstants,
@@ -145,11 +145,34 @@ function statTargetError(error: unknown, rawTarget: string, absPath: string): Wa
   });
 }
 
-async function statTarget(absPath: string, rawTarget: string): Promise<Stats> {
+async function statTarget(absPath: string, rawTarget: string): Promise<BigIntStats> {
   try {
-    return await fs.stat(absPath);
+    return await fs.stat(absPath, { bigint: true });
   } catch (error) {
     throw statTargetError(error, rawTarget, absPath);
+  }
+}
+
+// Keep file identity at native precision. Never retain a path, file bytes or a handle.
+function fileVersion(stats: BigIntStats): string {
+  return [stats.dev, stats.ino, stats.size, stats.birthtimeNs, stats.mtimeNs, stats.ctimeNs].join(
+    ':',
+  );
+}
+
+interface RangeCache {
+  last?: { version: string; sha256: string };
+}
+
+async function checkFileVersion(path: string, raw: string, version: string): Promise<void> {
+  const current = await statTarget(path, raw);
+  if (!current.isFile() || fileVersion(current) !== version) {
+    throw new WardError({
+      code: 'TARGET_REJECTED',
+      message: 'The target changed while Ward was reading it.',
+      hint: 'Retry from offset 0 with a stable copy of the file.',
+      details: { target: redactTargetLabel(raw), path: redactTargetLabel(path) },
+    });
   }
 }
 
@@ -287,14 +310,20 @@ function finalizeResult(params: FinalizeParams): ToolRunResult {
   return validateToolRunResult(result);
 }
 
-/**
- * Shared runner used by both the CLI and the MCP server. Resolves the target,
- * picks an adapter, validates arguments, enforces external tool
- * prerequisites, runs the adapter tool and stamps/validates the final result.
- */
-export async function runTool(
+/** Create a runner with an isolated, single-entry file range cache. */
+export function createToolRunner() {
+  const cache: RangeCache = {};
+  return (request: RunRequest, options: RunOptions = {}): Promise<ToolRunResult> =>
+    executeTool(request, options, cache);
+}
+
+/** Shared default runner for library and CLI calls. Each MCP server creates its own. */
+export const runTool = createToolRunner();
+
+async function executeTool(
   request: RunRequest,
-  options: RunOptions = {},
+  options: RunOptions,
+  cache: RangeCache,
 ): Promise<ToolRunResult> {
   const startTime = performance.now();
 
@@ -355,7 +384,7 @@ export async function runTool(
     requestedKindId !== undefined ? registry.getTargetKind(requestedKindId) : undefined;
   const explicitSource = explicitKindRecord?.kind.source;
   let flow: 'file' | 'directory' | 'url';
-  let pathStats: Stats | undefined;
+  let pathStats: BigIntStats | undefined;
   let pathStatsAbs: string | undefined;
   if (explicitSource === 'url') {
     flow = 'url';
@@ -390,7 +419,7 @@ export async function runTool(
 
   let locator: string;
   let resolvePath: string;
-  let fileInfo: { path: string; stats: Stats } | undefined;
+  let fileInfo: { path: string; stats: BigIntStats } | undefined;
   if (flow === 'file') {
     const absPath = pathStatsAbs ?? path.resolve(rawTarget);
     const stats = pathStats ?? (await statTarget(absPath, rawTarget));
@@ -553,6 +582,7 @@ export async function runTool(
 
   const validatedArgs = validateToolArgs(adapterTool, rawArgs ?? {});
   let target: TargetRef;
+  let fingerprint: RangeCache['last'];
   if (flow === 'file') {
     if (fileInfo === undefined) {
       throw new WardError({
@@ -562,12 +592,33 @@ export async function runTool(
         details: { target: redactTargetLabel(rawTarget) },
       });
     }
-    const sha256 = await computeSha256(fileInfo.path, rawTarget);
+    const { stats } = fileInfo;
+    const offset = validatedArgs['offset'];
+    let sha256: string;
+    if (adapter.supportsFileRanges === true && typeof offset === 'number') {
+      const version = fileVersion(stats);
+      // Start a fresh pass at offset zero. Skip reuse on filesystems without
+      // an inode or with only whole-second change and modification timestamps.
+      const reliable =
+        stats.ino !== 0n &&
+        (stats.mtimeNs % 1_000_000_000n !== 0n || stats.ctimeNs % 1_000_000_000n !== 0n);
+      const previous = cache.last;
+      cache.last = undefined;
+      if (offset > 0 && reliable && previous?.version === version) {
+        sha256 = previous.sha256;
+      } else {
+        sha256 = await computeSha256(fileInfo.path, rawTarget);
+        await checkFileVersion(locator, rawTarget, version);
+      }
+      fingerprint = { version, sha256 };
+    } else {
+      sha256 = await computeSha256(fileInfo.path, rawTarget);
+    }
     target = {
       path: locator,
       kind: resolvedKind.id,
       adapter: adapter.id,
-      sizeBytes: fileInfo.stats.size,
+      sizeBytes: Number(stats.size),
       sha256,
     };
   } else {
@@ -594,6 +645,8 @@ export async function runTool(
     });
   }
 
+  if (fingerprint) await checkFileVersion(locator, rawTarget, fingerprint.version);
+
   // The adapter received the raw locator for disk/network access, but the
   // reported TargetRef (result meta and every finding meta) never exposes
   // secret-like path labels or URL credentials.
@@ -603,7 +656,7 @@ export async function runTool(
   };
   const elapsed = performance.now() - startTime;
   const durationMs = Number.isFinite(elapsed) ? Math.max(0, Math.round(elapsed)) : 0;
-  return finalizeResult({
+  const result = finalizeResult({
     output,
     tool: adapterTool,
     adapter,
@@ -612,4 +665,6 @@ export async function runTool(
     durationMs,
     version,
   });
+  if (fingerprint) cache.last = fingerprint;
+  return result;
 }
