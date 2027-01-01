@@ -362,6 +362,25 @@ describe('validateToolRunResult Phase 2 extensions', () => {
     });
   });
 
+  it('does not report a broken reference when the observation has an unrelated title error', () => {
+    const result = makeRuleResult();
+    result.findings[1]!.title = '';
+    expect(expectResultInvalid(result).details?.['issues']).toEqual([
+      'findings[1].title: expected non-empty string',
+    ]);
+  });
+
+  it('still detects duplicate ids when a finding also has a title error', () => {
+    const result = makeResult();
+    result.findings.push({ ...result.findings[0]!, title: '' });
+    expect(expectResultInvalid(result).details?.['issues']).toEqual(
+      expect.arrayContaining([
+        'findings[1].title: expected non-empty string',
+        'findings[1].id: duplicate finding id "example_tool:1"',
+      ]),
+    );
+  });
+
   it('accepts optional severity and remediation on observations and agent conclusions', () => {
     const withExtras = makeResult();
     withExtras.findings[0]!.severity = 'low';

@@ -478,7 +478,6 @@ export function validateToolRunResult(value: unknown): ToolRunResult {
     const typesById = new Map<string, unknown>();
     findings.forEach((finding, index) => {
       const path = 'findings[' + index + ']';
-      const before = issues.length;
       validateFinding(finding, path, issues);
       if (isRecord(resultMeta) && isRecord(finding) && isRecord(finding['meta'])) {
         const findingMeta = finding['meta'];
@@ -501,7 +500,8 @@ export function validateToolRunResult(value: unknown): ToolRunResult {
           issues.push(path + '.meta.timestamp: must equal meta.timestamp');
         }
       }
-      if (issues.length === before && isRecord(finding) && typeof finding['id'] === 'string') {
+      // Unrelated field errors must not hide an id from duplicate or reference checks.
+      if (isRecord(finding) && isNonEmptyString(finding['id'])) {
         const id = finding['id'];
         if (typesById.has(id)) issues.push(path + '.id: duplicate finding id "' + id + '"');
         typesById.set(id, finding['findingType']);
