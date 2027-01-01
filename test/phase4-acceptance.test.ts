@@ -47,6 +47,7 @@ import {
 import { FACT_KINDS } from '../src/rules/facts.js';
 import { getBuiltinRulePacks } from '../src/rules/index.js';
 import { serverConfigRulePack } from '../src/rules/packs/server-config/index.js';
+import { BUILTIN_RULE_COUNT, BUILTIN_RULE_IDS } from './fixtures/builtin-rules.js';
 import {
   ALL_RAW_SECRETS,
   EXPECTED_SERVER_CONFIG_RULES,
@@ -484,7 +485,7 @@ function writeCleanDir(): string {
 }
 
 describe('phase 4 acceptance: registration, catalog and descriptor', () => {
-  it('registers the server-config adapter last with 8 tools, 7 kinds, 5 packs and 124 rules', () => {
+  it('registers the server-config adapter last and matches the planned rule catalog', () => {
     expect(builtinAdapters.map((adapter) => adapter.id)).toEqual([
       'generic-strings',
       'website',
@@ -540,8 +541,6 @@ describe('phase 4 acceptance: registration, catalog and descriptor', () => {
       'server-config',
       'generic-secrets',
     ]);
-    expect(PACKS.map((pack) => pack.rules.length)).toEqual([25, 17, 25, 53, 4]);
-    expect(PACKS.reduce((sum, pack) => sum + pack.rules.length, 0)).toBe(124);
     expectRuleCatalogMatchesPlan();
     expect(serverConfigRulePack).toBe(SERVER_CONFIG_PACK);
 
@@ -729,7 +728,7 @@ describe('phase 4 acceptance: default audit and clean fixtures', () => {
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
       ],
-      rulesEvaluated: 124,
+      rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 67,
     });
     const obs = observations(result);
@@ -756,7 +755,7 @@ describe('phase 4 acceptance: default audit and clean fixtures', () => {
       67,
     );
     expect(result.summary).toContain('Scanned 11 server-config file(s)');
-    expect(result.summary).toContain('rules evaluated 124, rules matched 67');
+    expect(result.summary).toContain(`rules evaluated ${BUILTIN_RULE_COUNT}, rules matched 67`);
     expect(result.summary).toContain('67 conclusion(s)');
     expect(result.summary).toContain('nginx 10');
     const serialized = serializeResult(result);
@@ -957,7 +956,7 @@ describe('phase 4 acceptance: default audit and clean fixtures', () => {
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
       ],
-      rulesEvaluated: 124,
+      rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 0,
     });
     expect(result.findings).toEqual([]);
@@ -1745,7 +1744,7 @@ describe('phase 4 acceptance: rules selection', () => {
     writeFixtureTree(dir, vulnerableFixtureFiles());
     const defaultResult = await runServerConfig(dir);
     expectValidResult(defaultResult);
-    expect(dataOf(defaultResult)['rulesEvaluated']).toBe(124);
+    expect(dataOf(defaultResult)['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(dataOf(defaultResult)['rulesMatched']).toBe(67);
     expect(dataOf(defaultResult)['rulePacks']).toEqual([
       { id: 'website', version: '1.0.0' },
@@ -1757,7 +1756,7 @@ describe('phase 4 acceptance: rules selection', () => {
 
     const explicitDefault = await runServerConfig(dir, { rules: 'default' });
     expectValidResult(explicitDefault);
-    expect(dataOf(explicitDefault)['rulesEvaluated']).toBe(124);
+    expect(dataOf(explicitDefault)['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(dataOf(explicitDefault)['rulesMatched']).toBe(67);
     expect(dataOf(explicitDefault)['rulePacks']).toHaveLength(5);
     expect(conclusions(explicitDefault)).toHaveLength(67);
@@ -1882,11 +1881,8 @@ describe('phase 4 acceptance: rules selection', () => {
       'generic-secrets',
     ]);
     const availableRules = error.details?.['availableRules'];
-    expect(Array.isArray(availableRules)).toBe(true);
-    if (Array.isArray(availableRules)) {
-      expect(availableRules).toHaveLength(124);
-      expect(availableRules).toContain('server-config.tls.certificate-key-mismatch');
-    }
+    expect(availableRules).toEqual(BUILTIN_RULE_IDS);
+    expect(availableRules).toContain('server-config.tls.certificate-key-mismatch');
 
     const multiError = await expectWardError(
       runServerConfig(dir, { rules: ['server-config', 'nope'] }),
@@ -2136,7 +2132,7 @@ describe('phase 4 acceptance: CLI end to end', () => {
     const parsed = cliResultFromJson(json.stdout);
     expect(parsed.meta.target.kind).toBe(SERVER_CONFIG_KIND);
     const data = dataOf(parsed);
-    expect(data['rulesEvaluated']).toBe(124);
+    expect(data['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(data['rulesMatched']).toBe(67);
     expect(data['rulePacks']).toHaveLength(5);
     expect(observations(parsed)).toHaveLength(67);
@@ -2213,7 +2209,7 @@ describe('phase 4 acceptance: CLI end to end', () => {
       tls: 0,
     });
     expect(requireRecord(fileData['observations'], 'observations')['nginx']).toBe(10);
-    expect(fileData['rulesEvaluated']).toBe(124);
+    expect(fileData['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(conclusions(fileResult).length).toBeGreaterThan(0);
     assertObservationConventions(fileResult);
     assertRuleConclusions(fileResult);
@@ -2594,7 +2590,7 @@ describe('phase 4 acceptance: MCP stdio end to end', () => {
     expect(dirResult.meta.tool).toBe(SERVER_CONFIG_TOOL);
     expect(dirResult.meta.target.kind).toBe(SERVER_CONFIG_KIND);
     const dirData = dataOf(dirResult);
-    expect(dirData['rulesEvaluated']).toBe(124);
+    expect(dirData['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(dirData['rulesMatched']).toBe(68);
     expect(dirData['rulePacks']).toHaveLength(5);
     expect(observations(dirResult)).toHaveLength(68);
@@ -2690,11 +2686,7 @@ describe('phase 4 acceptance: MCP stdio end to end', () => {
       'server-config',
       'generic-secrets',
     ]);
-    const availableRules = unknownPayload.error.details?.['availableRules'];
-    expect(Array.isArray(availableRules)).toBe(true);
-    if (Array.isArray(availableRules)) {
-      expect(availableRules).toHaveLength(124);
-    }
+    expect(unknownPayload.error.details?.['availableRules']).toEqual(BUILTIN_RULE_IDS);
 
     const badArgs = await client.callTool({
       name: SERVER_CONFIG_TOOL,

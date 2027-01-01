@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { genericStringsAdapter } from '../src/adapters/index.js';
 import { serializeResult } from '../src/core/evidence.js';
 import { createRegistry } from '../src/core/registry.js';
-import { createToolRunner } from '../src/core/runner.js';
+import { createToolRunner, runTool } from '../src/core/runner.js';
 import { createWardMcpServer } from '../src/mcp/server.js';
 
 // Hashing streams the whole file. The adapters read their ranges through FileHandle.read.
@@ -86,6 +86,21 @@ describe('whole-file digest for segmented reads', () => {
     expect(createReadStream).toHaveBeenCalledTimes(4);
   });
 
+  it('keeps the default runner and a new runner independent in both directions', async () => {
+    const isolated = createToolRunner();
+    const other = path.join(dir, 'other.txt');
+    writeFileSync(other, changed);
+
+    await runTool(range(file, 0));
+    await isolated(range(file, 4));
+    expect(createReadStream).toHaveBeenCalledTimes(2);
+
+    await isolated(range(other, 0));
+    expect((await runTool(range(file, 8))).meta.target.sha256).toBe(digest(sample));
+    expect((await isolated(range(other, 4))).meta.target.sha256).toBe(digest(changed));
+    expect(createReadStream).toHaveBeenCalledTimes(3);
+  });
+
   it('preserves canonical output and never caches findings or arguments', async () => {
     const run = createToolRunner();
     const options = { now: () => '2026-01-01T00:00:00.000Z' };
@@ -107,6 +122,19 @@ describe('whole-file digest for segmented reads', () => {
     await expect(run(bad)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(createReadStream).toHaveBeenCalledTimes(1);
     await run(range(file, 4));
+    expect(createReadStream).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([0, 4])('discards the digest on RESULT_INVALID at offset %i', async (offset) => {
+    const run = createToolRunner();
+    if (offset > 0) await run(range(file, 0));
+    // An empty version reaches the result validator after a successful range read.
+    await expect(run(range(file, offset), { version: '' })).rejects.toMatchObject({
+      code: 'RESULT_INVALID',
+      details: { issues: [expect.stringContaining('meta.wardVersion')] },
+    });
+    expect(createReadStream).toHaveBeenCalledTimes(1);
+    expect((await run(range(file, 8))).meta.target.sha256).toBe(digest(sample));
     expect(createReadStream).toHaveBeenCalledTimes(2);
   });
 
@@ -135,6 +163,19 @@ describe('whole-file digest for segmented reads', () => {
       expect(createReadStream).toHaveBeenCalledTimes(2);
     },
   );
+
+  it('rehashes when the inode is zero even with subsecond timestamps', async () => {
+    const run = createToolRunner();
+    const stats = fs.statSync(file, { bigint: true });
+    stats.ino = 0n;
+    stats.mtimeNs = 1_600_000_000_000_000_001n;
+    vi.spyOn(fs.promises, 'stat').mockResolvedValue(stats);
+
+    await run(range(file, 0));
+    writeFileSync(file, changed);
+    expect((await run(range(file, 4))).meta.target.sha256).toBe(digest(changed));
+    expect(createReadStream).toHaveBeenCalledTimes(2);
+  });
 
   it('does not reuse an ambiguous version or opt an adapter in based on offset alone', async () => {
     const run = createToolRunner();

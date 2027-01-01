@@ -17,6 +17,7 @@ import {
 } from '../src/core/index.js';
 import type { ErrorPayload, JsonValue, ToolRunResult } from '../src/core/index.js';
 import { createWardMcpServer } from '../src/mcp/server.js';
+import { BUILTIN_RULE_COUNT } from './fixtures/builtin-rules.js';
 
 const TOOL = 'generic_strings_extract';
 const distMcp = fileURLToPath(new URL('../dist/mcp/server.js', import.meta.url));
@@ -456,7 +457,7 @@ describe('ward MCP stdio server', () => {
     expect(parsed.data?.['truncated']).toBe(false);
     expect(parsed.data?.['binary']).toBe(false);
     expect(parsed.data?.['rulesMatched']).toBe(2);
-    expect(parsed.data?.['rulesEvaluated']).toBe(124);
+    expect(parsed.data?.['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(text).not.toContain(awsKey);
     expect(text).not.toContain(genericValue);
     expect(text).toContain('AKIA\u2026UP');

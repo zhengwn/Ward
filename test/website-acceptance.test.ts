@@ -25,6 +25,7 @@ import type {
   ToolRunResult,
 } from '../src/core/index.js';
 import { WardError } from '../src/core/errors.js';
+import { BUILTIN_RULE_COUNT } from './fixtures/builtin-rules.js';
 import { TEST_TLS_CERT_PEM, TEST_TLS_KEY_PEM } from './fixtures/tls.js';
 import { startHttpFixture, startHttpsFixture } from './website-fixtures.js';
 import type { FixtureHandler, FixtureServer, TlsFixtureServer } from './website-fixtures.js';
@@ -410,7 +411,7 @@ describe('phase 2 option A acceptance: default rules end to end', () => {
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
       ],
-      rulesEvaluated: 124,
+      rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: conclusionFindings.length,
     });
     expect(result.summary).toContain('7 observation(s) and 11 conclusion(s)');
@@ -487,7 +488,7 @@ describe('phase 2 option A acceptance: default rules end to end', () => {
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
       ],
-      rulesEvaluated: 124,
+      rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 1,
     });
     expect(result.summary).toContain('3 observation(s) and 1 conclusion(s)');
@@ -804,7 +805,7 @@ describe('phase 2 option A acceptance: CLI end to end', () => {
     expectSchemaValid(parsedJson);
     expect(observations(result).length).toBeGreaterThan(0);
     expect(conclusions(result).length).toBe(WEAK_EXPECTED_RULE_IDS.length);
-    expect(result.data?.['rulesEvaluated']).toBe(124);
+    expect(result.data?.['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(result.data?.['rulePacks']).toEqual([
       { id: 'website', version: '1.0.0' },
       { id: 'frontend', version: '1.0.0' },
@@ -1016,7 +1017,7 @@ describe('phase 2 option A acceptance: MCP stdio end to end', () => {
       { id: 'server-config', version: '1.0.0' },
       { id: 'generic-secrets', version: '1.0.0' },
     ]);
-    expect(parsed.data?.['rulesEvaluated']).toBe(124);
+    expect(parsed.data?.['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(parsed.data?.['rulesMatched']).toBe(conclusions(parsed).length);
   }, 15000);
 

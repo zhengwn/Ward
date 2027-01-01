@@ -15,6 +15,7 @@ import {
   type RuleMatch,
   type RulePack,
 } from '../src/rules/index.js';
+import { BUILTIN_RULE_COUNT, BUILTIN_RULE_IDS } from './fixtures/builtin-rules.js';
 
 const FIXED_TIME = '2026-01-02T03:04:05.000Z';
 
@@ -504,15 +505,20 @@ describe('evaluateRules', () => {
     expect(JSON.parse(JSON.stringify(input))).toEqual(before);
   });
 
-  it('defaults to the built-in rule packs (website, frontend, electron, server-config and generic-secrets registered)', () => {
+  it('registers the expected packs in order with globally unique rule ids', () => {
     expect(getBuiltinRulePacks()).toBe(builtinRulePacks);
-    expect(builtinRulePacks.map((pack) => pack.id)).toEqual([
-      'website',
-      'frontend',
-      'electron',
-      'server-config',
-      'generic-secrets',
+    // Independent catalog baseline. Review these sizes when adding or removing rules.
+    expect(builtinRulePacks.map((pack) => [pack.id, pack.rules.length])).toEqual([
+      ['website', 25],
+      ['frontend', 17],
+      ['electron', 25],
+      ['server-config', 53],
+      ['generic-secrets', 4],
     ]);
+    expect(new Set(BUILTIN_RULE_IDS).size).toBe(BUILTIN_RULE_COUNT);
+  });
+
+  it('evaluates all built-in rules by default and only matches applicable facts', () => {
     const output = evaluateRules({
       toolName: 'website_audit',
       facts: [makeFact()],
@@ -526,7 +532,7 @@ describe('evaluateRules', () => {
       { id: 'server-config', version: '1.0.0' },
       { id: 'generic-secrets', version: '1.0.0' },
     ]);
-    expect(output.rulesEvaluated).toBe(124);
+    expect(output.rulesEvaluated).toBe(BUILTIN_RULE_COUNT);
     expect(output.rulesMatched).toBe(5);
     expect(output.conclusions.map((conclusion) => conclusion.id)).toEqual([
       'website_audit:rule:web.headers.missing-csp',
