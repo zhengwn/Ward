@@ -65,6 +65,12 @@ npm run check     # typecheck + lint + format:check + test
 
 **The merge gate is local:** before finishing any change run `npm run build && npm run check` and report the exact commands and results. GitHub Actions CI (`.github/workflows/ci.yml`) runs **only** on a published release or manual `workflow_dispatch` — it is not triggered by push or pull requests. Ward does not publish to npm.
 
+## Segmented file reads
+
+`npm run bench:segments` compares hashing on every range with reusing the whole-file SHA-256 in a single process. The [benchmark report](docs/segmented-scan.md) explains the workload, measurements and limits.
+
+For `generic_strings_extract` and `generic_secret_scan`, use the same MCP server or library runner for successive ranges. A new scan at offset zero always hashes the entire file. For positive offsets Ward can reuse the last matching file digest after checking file metadata. Each CLI invocation starts a new process and hashes independently. Use a stable local file and restart at zero if the digest changes.
+
 ## CLI quickstart
 
 After `npm run build`:

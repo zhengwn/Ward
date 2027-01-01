@@ -98,6 +98,13 @@ class Registry implements AdapterRegistry {
       );
     }
 
+    if (raw['supportsFileRanges'] !== undefined && typeof raw['supportsFileRanges'] !== 'boolean') {
+      throw registryError(
+        `Adapter "${id}" has an invalid supportsFileRanges flag`,
+        'Set TargetAdapter.supportsFileRanges to a boolean or omit it for fresh file hashes.',
+        { adapter: id },
+      );
+    }
     const targetKinds = raw['targetKinds'];
     if (!Array.isArray(targetKinds) || targetKinds.length === 0) {
       throw registryError(

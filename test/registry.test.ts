@@ -99,6 +99,9 @@ describe('createRegistry', () => {
 
     expectInvalid(() => registry.register(makeAdapter('second', { name: '' })));
     expectInvalid(() => registry.register(makeAdapter('second', { description: '   ' })));
+    expectInvalid(() =>
+      registry.register(makeAdapter('second', { supportsFileRanges: 'false' as never })),
+    );
     expectInvalid(() => registry.register(makeAdapter('second', { targetKinds: [] })));
     expectInvalid(() =>
       registry.register(
