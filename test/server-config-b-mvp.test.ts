@@ -356,6 +356,79 @@ describe('compose env_file resolution', () => {
 });
 
 describe('compose extends resolution', () => {
+  it('keeps observation order, locations and references across nested source directories', async () => {
+    const root = makeTempDir();
+    const values = {
+      inherited: 'ParentValue67890',
+      overridden: 'ReplaceValue34567',
+      inline: 'ChildValue12345',
+      parentFile: 'ParentEnvTest123',
+      childFile: 'ChildEnvTest456',
+    };
+    writeFile(
+      root,
+      'defs/base.yml',
+      fixture([
+        'services:',
+        '  base:',
+        '    user: "0"',
+        '    environment:',
+        '      DB_PASSWORD: ' + values.inherited,
+        '      API_TOKEN: ' + values.overridden,
+        '    env_file: .env',
+        '    image: example:latest',
+      ]),
+    );
+    writeFile(root, 'defs/.env', fixture(['# parent', 'DB_TOKEN=' + values.parentFile]));
+    writeFile(root, '.env', fixture(['# app', 'export API_KEY=' + values.childFile]));
+    const content = fixture([
+      'services:',
+      '  app:',
+      '    extends: { file: defs/base.yml, service: base }',
+      '    environment:',
+      '      - API_TOKEN=' + values.inline,
+      '    env_file: [.env, defs/.env]',
+    ]);
+    const target = writeFile(root, 'compose.yml', content);
+    const result = await runAudit(target, { rules: 'server-config' });
+    expectNoRawSecrets(serializeAll(result), Object.values(values));
+    expect(dynamicLimitations(result)).toEqual([]);
+    expect(result.data).toMatchObject({
+      filesScanned: 1,
+      bytesRead: Buffer.byteLength(content),
+      parseErrors: 0,
+      truncated: false,
+      observations: { compose: 7 },
+      rulesMatched: 7,
+    });
+    const expected = [
+      ['root-user', undefined, 'defs/base.yml', 3, 5],
+      ['plaintext-secret', 'DB_PASSWORD', 'defs/base.yml', 5, 7],
+      ['plaintext-secret', 'API_TOKEN', 'compose.yml', 5, 9],
+      ['plaintext-secret', 'DB_TOKEN', 'defs/.env', 2, 1],
+      ['plaintext-secret', 'API_KEY', '.env', 2, 8],
+      ['latest-image', undefined, 'defs/base.yml', 8, 5],
+      ['missing-healthcheck', undefined, 'compose.yml', 2, 3],
+    ] as const;
+    const observed = observations(result);
+    expect(observed).toHaveLength(expected.length);
+    expected.forEach(([check, keyName, file, line, column], index) => {
+      const finding = observed[index]!;
+      expect(finding.id).toBe(`server_config_audit:obs:compose-${index + 1}`);
+      expect(finding.data).toMatchObject({ service: 'app', check, file, line, column });
+      if (keyName) expect(finding.data).toMatchObject({ keyName });
+      else expect(finding.data).not.toHaveProperty('keyName');
+      expect(finding.evidence[0]).toMatchObject({
+        kind: 'location',
+        source: file,
+        location: { line, column },
+      });
+    });
+    expect(
+      conclusions(result).map(({ references, evidence }) => ({ references, evidence })),
+    ).toEqual(observed.map(({ id, evidence }) => ({ references: [id], evidence })));
+  });
+
   it('merges same-file extends with base fields, overrides and environment/sequence merging', async () => {
     const root = makeTempDir();
     const baseSecret = 'BaseMapSecret12345';
