@@ -14,6 +14,7 @@ import {
 import type { ToolDescriptor } from '../src/core/types.js';
 import { FACT_KINDS, getBuiltinRulePacks } from '../src/rules/index.js';
 import type { RulePack } from '../src/rules/index.js';
+import { BUILTIN_RULE_COUNT, ITEM_27_CATALOG } from './fixtures/builtin-rules.js';
 import {
   EXPECTED_SERVER_CONFIG_RULES,
   FIXED_NOW,
@@ -839,7 +840,7 @@ describe('phase 4 docs consistency', () => {
         ' 当时共 28 种（5 + 8 + 8 + 7；item #27 后 29 种，增加 ' +
         cs('generic.secret') +
         '）',
-      'item #27 后为 5 个 / 124 条',
+      `item #27 后为 ${ITEM_27_CATALOG.packs} 个 / ${ITEM_27_CATALOG.rules} 条`,
     ]);
   });
 
@@ -852,9 +853,6 @@ describe('phase 4 docs consistency', () => {
       'server-config',
       'generic-secrets',
     ]);
-    const counts = packs.map((pack) => pack.rules.length);
-    expect(counts).toEqual([25, 17, 25, 53, 4]);
-    expect(counts.reduce((sum, value) => sum + value, 0)).toBe(124);
     for (const pack of packs) expect(pack.version).toBe(SERVER_CONFIG_PACK_VERSION);
     const factValues = Object.values(FACT_KINDS);
     expect(factValues).toHaveLength(29);
@@ -888,7 +886,7 @@ describe('phase 4 docs consistency', () => {
     expectNeedles('README.md', readme, [
       'Phase 4 (Option C, shipped)',
       'Shipped (Phase 4 Option C)',
-      'Built-in rule packs total 124 rules',
+      `Built-in rule packs total ${BUILTIN_RULE_COUNT} rules`,
       'there are 8 built-in tools, 7 target kinds and 29 ' + cs('FACT_KINDS') + ' constants',
       'server_config_audit',
       cs('server-config') + ' adapter',
@@ -896,7 +894,7 @@ describe('phase 4 docs consistency', () => {
     ]);
     expectNeedles('docs/design.md', design, [
       'Phase 4 Option C (shipped)',
-      'Built-in rule packs total 124 rules',
+      `Built-in rule packs total ${BUILTIN_RULE_COUNT} rules`,
       'built-in tools total 8 across 7 target kinds, and ' +
         cs('FACT_KINDS') +
         ' holds 29 constants',
@@ -908,7 +906,7 @@ describe('phase 4 docs consistency', () => {
     expectNeedles('skills/ward/SKILL.md', skill, [
       'Phase 4 Option C',
       '均已实现',
-      '内置共 124 条规则',
+      `内置共 ${BUILTIN_RULE_COUNT} 条规则`,
       '8 个工具、7 个 target kind、29 种 fact kind',
       'server_config_audit',
       cs('server-config'),
@@ -944,7 +942,8 @@ describe('phase 4 docs consistency', () => {
       OBSERVATION_PREFIX,
     ]);
     expectNeedles('AGENTS.md', agents, [
-      'builtin rules total 124',
+      `builtin rules total ${ITEM_27_CATALOG.rules} across ${ITEM_27_CATALOG.packs} packs`,
+      `Builtin packs (${packs.length}, ${BUILTIN_RULE_COUNT} rules)`,
       'rule pack ' + cs('server-config') + ' with 53 rules',
       '29 fact kinds',
       cs('FACT_KINDS') + ' holds 29 kinds',

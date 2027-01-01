@@ -15,6 +15,7 @@ import {
 import type { ToolDescriptor, ToolRunResult } from '../src/core/types.js';
 import { FACT_KINDS, getBuiltinRulePacks } from '../src/rules/index.js';
 import type { RulePack } from '../src/rules/index.js';
+import { BUILTIN_RULE_COUNT } from './fixtures/builtin-rules.js';
 import {
   VULNERABLE_FILES,
   cleanupFixtureDirs,
@@ -315,16 +316,16 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
     expectIncludes('README', readme, [
       'Phase 3 (Option B, shipped)',
       'Shipped (Phase 3 Option B)',
-      'Built-in rule packs total 124 rules',
+      `Built-in rule packs total ${BUILTIN_RULE_COUNT} rules`,
     ]);
     expectIncludes('docs/design.md', design, [
       'Phase 3 Option B (shipped)',
-      'Built-in rule packs total 124 rules',
+      `Built-in rule packs total ${BUILTIN_RULE_COUNT} rules`,
     ]);
     expectIncludes('skills/ward/SKILL.md', skill, [
       'Phase 3 Option B',
       '均已实现',
-      '内置共 124 条规则',
+      `内置共 ${BUILTIN_RULE_COUNT} 条规则`,
     ]);
     expectIncludes('workflows', workflows, [
       '### D.2 Web frontend / Electron（Phase 3 Option B，已实现）',
@@ -337,7 +338,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
     }
   });
 
-  it('keeps all 124 documented rule rows in sync with the builtin rule packs', () => {
+  it('keeps documented rule rows in sync with the builtin rule packs', () => {
     const packIds = packs.map((pack) => pack.id);
     expect(packIds).toEqual([
       'website',
@@ -346,9 +347,6 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
       'server-config',
       'generic-secrets',
     ]);
-    const counts = packs.map((pack) => pack.rules.length);
-    expect(counts).toEqual([25, 17, 25, 53, 4]);
-    expect(counts.reduce((sum, value) => sum + value, 0)).toBe(124);
     for (const pack of packs) {
       expect(pack.version).toBe('1.0.0');
       for (const rule of pack.rules) {

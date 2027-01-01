@@ -17,6 +17,7 @@ import { listTargets, listTools } from '../src/core/catalog.js';
 import { runTool } from '../src/core/runner.js';
 import type { JsonObject, JsonValue, ToolRunResult } from '../src/core/types.js';
 import { FACT_KINDS, getBuiltinRulePacks } from '../src/rules/index.js';
+import { BUILTIN_RULE_COUNT, BUILTIN_RULE_IDS, ITEM_27_CATALOG } from './fixtures/builtin-rules.js';
 
 const distCli = fileURLToPath(new URL('../dist/cli/main.js', import.meta.url));
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1197,7 +1198,7 @@ describe('generic_secret_scan', () => {
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
       ],
-      rulesEvaluated: 124,
+      rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 2,
     });
     expect(json.stdout).not.toContain(AWS_KEY);
@@ -1320,7 +1321,7 @@ describe('generic_secret_scan rule selection and generic-secrets conclusions (Ph
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
       ],
-      rulesEvaluated: 124,
+      rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 4,
     });
     expect(result.summary).toContain('4 masked secret match(es) found');
@@ -1471,7 +1472,7 @@ describe('generic_secret_scan rule selection and generic-secrets conclusions (Ph
         'server-config',
         'generic-secrets',
       ]);
-      expect((error.details?.['availableRules'] as string[]).length).toBe(124);
+      expect(error.details?.['availableRules']).toEqual(BUILTIN_RULE_IDS);
     }
     for (const args of [{ rules: [] }, { rules: 42 }, { rules: '' }, { rules: [''] }]) {
       const error = await expectWardError(runRaw(targetPath, args));
@@ -1505,7 +1506,7 @@ describe('generic_secret_scan rule selection and generic-secrets conclusions (Ph
     expect(conclusions).toEqual([]);
     expect(result.data).toMatchObject({
       returned: 2,
-      rulesEvaluated: 124,
+      rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 0,
     });
     expect(result.findings.every((finding) => finding.findingType === 'observation')).toBe(true);
@@ -1616,7 +1617,7 @@ describe('generic_secret_scan rule selection and generic-secrets conclusions (Ph
 });
 
 describe('Phase 5 item #26 docs and catalog consistency', () => {
-  it('updates rule-layer counts and registers generic_secret_scan on generic-file', () => {
+  it('registers the generic-secrets pack and generic_secret_scan on generic-file', () => {
     const packs = getBuiltinRulePacks();
     expect(packs.map((pack) => pack.id)).toEqual([
       'website',
@@ -1625,8 +1626,6 @@ describe('Phase 5 item #26 docs and catalog consistency', () => {
       'server-config',
       'generic-secrets',
     ]);
-    expect(packs.map((pack) => pack.rules.length)).toEqual([25, 17, 25, 53, 4]);
-    expect(packs.reduce((sum, pack) => sum + pack.rules.length, 0)).toBe(124);
     expect(Object.values(FACT_KINDS)).toHaveLength(29);
 
     const tools = listTools();
@@ -1728,7 +1727,7 @@ describe('Phase 5 item #26 docs and catalog consistency', () => {
     for (const needle of [
       '## 17. Generic secrets rule pack conventions (Phase 5 item #27)',
       '### 4.4 Phase 5 `generic-secrets` rule pack 约定',
-      '5 packs / 124 rules',
+      `${ITEM_27_CATALOG.packs} packs / ${ITEM_27_CATALOG.rules} rules`,
       '29 `FACT_KINDS`',
       'generic.secret',
       'GenericSecretFactData',
