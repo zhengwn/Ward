@@ -1720,10 +1720,11 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
       expect(error.message).toContain(entry.selection);
       expect(error.message).toContain('Unknown rule pack or rule');
       expect(error.hint).toContain(
-        'Available rule packs: website, frontend, electron, server-config, generic-secrets.',
+        'Available rule packs: website (25 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
       );
-      expect(error.hint).toContain('frontend.secret.private-key');
-      expect(error.hint).toContain('electron.web-preferences.node-integration');
+      expect(error.hint).toContain('details.availableRules');
+      expect(error.hint).not.toContain('frontend.secret.private-key');
+      expect(error.hint).not.toContain('electron.web-preferences.node-integration');
       expect(error.details?.['availablePacks']).toEqual([
         'website',
         'frontend',
@@ -2696,9 +2697,10 @@ describe('phase 3 acceptance: CLI end to end', () => {
     const unknownPayload = expectErrorPayload(unknownRules.stderr);
     expect(unknownPayload.error.code).toBe('INVALID_ARGUMENT');
     expect(unknownPayload.error.hint).toContain(
-      'Available rule packs: website, frontend, electron, server-config, generic-secrets.',
+      'Available rule packs: website (25 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
     );
-    expect(unknownPayload.error.hint).toContain('frontend.secret.private-key');
+    expect(unknownPayload.error.hint).toContain('details.availableRules');
+    expect(unknownPayload.error.hint).not.toContain('frontend.secret.private-key');
     expect(unknownPayload.error.details?.['availableRules']).toEqual(BUILTIN_RULE_IDS);
     expect(unknownPayload.error.details?.['availablePacks']).toEqual([
       'website',
@@ -2928,12 +2930,13 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
       const mcpTool = listed.tools.find((tool) => tool.name === entry.tool.name);
       if (mcpTool === undefined) throw new Error('Missing MCP tool ' + entry.tool.name);
       const descriptor = entry.tool;
-      expect(mcpTool.description).toContain(descriptor.description);
-      expect(mcpTool.description).toContain('Returns: ' + descriptor.returns);
-      expect(mcpTool.description).toContain('Limitations:');
-      for (const limitation of descriptor.limitations) {
-        expect(mcpTool.description).toContain('- ' + limitation);
-      }
+      expect(mcpTool.description.length).toBeLessThan(2500);
+      expect(mcpTool.description).not.toContain(descriptor.returns);
+      expect(mcpTool.description).toContain('Returns: ');
+      expect(mcpTool.description).toContain(
+        `Limitations (showing 2 of ${descriptor.limitations.length};`,
+      );
+      expect(mcpTool.description).toContain('skills/ward/SKILL.md');
       expect(mcpTool.description).toContain('Target arguments:');
       const schema = mcpTool.inputSchema;
       expect(schema.type).toBe('object');
@@ -3063,8 +3066,10 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
     });
     const unknownPayload = expectMcpError(unknownRules, 'INVALID_ARGUMENT');
     expect(unknownPayload.error.hint).toContain(
-      'Available rule packs: website, frontend, electron, server-config, generic-secrets.',
+      'Available rule packs: website (25 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
     );
+    expect(unknownPayload.error.hint).toContain('details.availableRules');
+    expect(unknownPayload.error.hint).not.toContain('web.headers.missing-hsts');
     expect(unknownPayload.error.details?.['availableRules']).toEqual(BUILTIN_RULE_IDS);
     expect(unknownPayload.error.details?.['availablePacks']).toEqual([
       'website',

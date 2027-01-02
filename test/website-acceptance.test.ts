@@ -660,8 +660,10 @@ describe('phase 2 option A acceptance: rule selection through the adapter tool',
     );
     expect(unknownString.code).toBe('INVALID_ARGUMENT');
     expect(unknownString.hint).toBeDefined();
-    expect(unknownString.hint).toContain('website');
-    expect(unknownString.hint).toContain('web.headers.missing-csp');
+    expect(unknownString.hint).toContain('website (25 rules)');
+    expect(unknownString.hint).toContain('details.availableRules');
+    expect(unknownString.hint).not.toContain('web.headers.missing-csp');
+    expect(unknownString.details?.['availableRules']).toContain('web.headers.missing-csp');
 
     const unknownInArray = await expectWardError(
       runAudit(targetUrl, {
@@ -1084,12 +1086,13 @@ describe('phase 2 option A acceptance: MCP stdio end to end', () => {
       if (mcpTool === undefined) throw new Error(`${name} missing from MCP tool list`);
       const descriptor = entry.tool;
 
-      expect(mcpTool.description).toContain(descriptor.description);
-      expect(mcpTool.description).toContain(`Returns: ${descriptor.returns}`);
-      expect(mcpTool.description).toContain('Limitations:');
-      for (const limitation of descriptor.limitations) {
-        expect(mcpTool.description).toContain(`- ${limitation}`);
-      }
+      expect(mcpTool.description.length).toBeLessThan(2500);
+      expect(mcpTool.description).not.toContain(descriptor.returns);
+      expect(mcpTool.description).toContain('Returns: ');
+      expect(mcpTool.description).toContain(
+        `Limitations (showing 2 of ${descriptor.limitations.length};`,
+      );
+      expect(mcpTool.description).toContain('skills/ward/SKILL.md');
       expect(mcpTool.description).toContain('Target arguments:');
 
       const schema = mcpTool.inputSchema;

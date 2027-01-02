@@ -71,7 +71,8 @@ RuleRef     { id, pack, version }
 - **Observation**：工具产出的可验证事实（如"offset 0x120 处存在字符串 X"、"该 HTTPS 响应缺少 Strict-Transport-Security"）。**不得**写成漏洞判断。
 - **Collection 工具**（如 `generic_strings_extract`）只产出 observations；**可选的 rule-scan 工具**（`website_audit`、`website_tls_audit`、`frontend_audit`、`frontend_secret_scan`、`electron_audit`、`server_config_audit`、`generic_secret_scan`）同时产出 backing observations 与 rule-backed conclusions（可用 `rules: "none"` 只取 observations）。`generic_secret_scan` 从 Phase 5 item #27 起产出 `generic.secret` facts 与可选 `generic-secrets` 结论（仍保持全部 observation findings 为 `secret.match`）。
 - **Conclusion**：从 observation 推导出的风险判断。**必须**同时有 `confidence`（0..1）与非空 `references`，并且仍必须有 `evidence`（≥1）与 `limitations`（≥1）。
-- **Rule-backed conclusion**：由规则层（`src/rules/`）依据同一 result 的 observations/facts 产生，额外必须带 `rule`、`cwe`、`severity`、`verification`、`remediation`；`references` 指向同 result 的 observation finding id，`evidence` 从该 observation 复制（或概括）。结论 id 形如 `<tool>:rule:<ruleId>`（重复匹配 `:2`、`:3`...）。Phase 3 中 secret findings 始终是 observations（`frontend.secret` / `electron.secret`），rule conclusions 引用它们并复制**掩码后**的 evidence；Phase 4 中 server-config 的 observation 使用 `server-config.*` fact kind，rule conclusions 的 id 为 `server_config_audit:rule:<ruleId>[:<n>]`、`kind` 为 rule id，`references` 指向同 result 的 `server_config_audit:obs:<format>-<n>`；结论 `rule` 形如 `{ "id": "frontend.sourcemap.exposed", "pack": "frontend", "version": "1.0.0" }`、`{ "id": "electron.web-preferences.node-integration", "pack": "electron", "version": "1.0.0" }` 或 `{ "id": "server-config.nginx.weak-ssl-protocols", "pack": "server-config", "version": "1.0.0" }`。
+- **Rule-backed conclusion**：由规则层（`src/rules/`）依据同一 result 的 observations/facts 产生，额外必须带 `rule`、`cwe`、`severity`、`verification`、`remediation`；`references` 指向同 result 的 observation finding id，`evidence` 从该 observation 复制（或概括）。结论 id 形如 `<tool>:rule:<ruleId>`（重复匹配 `:2`、`:3`...）。
+- **Rule conclusion `data` 契约**：默认情况下 conclusion `data` 与匹配的 fact payload 严格深相等（对单 fact observation 即等于 backing observation 的 `data`）；fact payload 中不存在的可选字段在 conclusion 中也不存在（不生成 `null` 占位），显式 `null` 保留，规则只复制其文档化 payload 字段，不回显未知/未解析字段。唯一内置投影例外是 `website` pack：其规则返回紧凑的 rule-specific 投影（复制 match 相关字段 + 固定匹配指标，如 `header`/`attribute`/`indicator`/`directives`/`evaluatedAt`），每个规则的投影字段白名单固定并由 `test/rules-website.test.ts` 锁定，且绝不包含 secret 或未解析字段。`frontend.dependency` 是 fact payload 镜像说明而非投影：observation `data` 为合并结构 `{ files, dependencyCount, dependencies: [...] }`，匹配的 fact 与 conclusion 镜像其中单条依赖 payload `{ file, line, column, name, versionRange, scope }`。Phase 3 中 secret findings 始终是 observations（`frontend.secret` / `electron.secret`），rule conclusions 引用它们并复制**掩码后**的 evidence；Phase 4 中 server-config 的 observation 使用 `server-config.*` fact kind，rule conclusions 的 id 为 `server_config_audit:rule:<ruleId>[:<n>]`、`kind` 为 rule id，`references` 指向同 result 的 `server_config_audit:obs:<format>-<n>`；结论 `rule` 形如 `{ "id": "frontend.sourcemap.exposed", "pack": "frontend", "version": "1.0.0" }`、`{ "id": "electron.web-preferences.node-integration", "pack": "electron", "version": "1.0.0" }` 或 `{ "id": "server-config.nginx.weak-ssl-protocols", "pack": "server-config", "version": "1.0.0" }`。
 - **Agent conclusion**：你（agent/analyst）书写并放进同一契约的 envelope 校验；必须省略 `rule`，`severity`/`remediation` 可选；不得伪造 rule 元数据。
 - 不得把判断写进 `findingType: "observation"`；也不得把原始字符串/响应头直接称为"已确认漏洞"。
 
@@ -105,6 +106,7 @@ Website evidence 形如：
 - **`json`**：`package.json` 依赖等结构化字段，`source` 为相对 `package.json`，`extra` 含 `{ keyPath, ... }`（key 所在行/列已知时带 `location`）。
 - **`file`**：app 级事实（如 Electron navigation/auto-update 姿态、`mainFiles`/`files` 中每个相关文件），`source` 为相对文件路径。
 - **不 dump 正文**：不包含完整 source-map body、完整 ASAR 归档 dump 或完整文件内容。
+- **Rule conclusion `data`**：与匹配 fact payload 深度相等（见 §3.2；`frontend.dependency` 结论镜像合并 observation 内对应的单条依赖 payload；secret/map/CSP 等不再添加 `keyName: null` 或丢弃 `mapParseError` 等字段）。
 
 形如：
 
@@ -128,7 +130,7 @@ Website evidence 形如：
 - **不 dump 正文**：不包含完整文件内容；TLS evidence 的 `snippet` 只可含 PEM header 行或脱敏占位，**绝不包含证书或私钥正文**；私钥材料绝不出现在任何字段；`env_file` 原始内容/值绝不出现（只出现 `keyName`/`maskedValue` 与脱敏 snippet）；`.env` 解析不支持语法只报告行号，不回显内容。
 - **Compose `env_file`/`extends` 安全边界**：引用解析严格限制在目标根内（relative to referencing file；absolute、URL/动态路径、`..` 词法逃逸、realpath 解析到根 realpath 之外的符号链接在打开内容前拒绝；缺失/断链/目录/不可读/二进制/超限/畸形文件跳过并写 limitation，畸形 referenced YAML 计 `parseErrors`；`env_file` object `required: false` 缺失文件静默跳过；`extends` 循环检测与深度上限 8；引用文件/单文件/总字节上限 `MAX_COMPOSE_REFERENCED_FILES=32`、`MAX_COMPOSE_REFERENCED_FILE_BYTES=262144`、`MAX_COMPOSE_REFERENCED_TOTAL_BYTES=1048576`，超限 `data.truncated: true` + limitation）；读取前重检 realpath、open 使用 `O_NOFOLLOW` 并确认 fstat dev/ino 与 pre-open stat 一致，残余并发父目录符号链接替换 TOCTOU 风险已文档化（Node.js 无 `openat`/dirfd 相对打开）；`env_file` 支持 string/list/object path 形态与基本 dotenv 语法（注释、空行、`KEY=VALUE`、`export ` 前缀、单/双引号、简单未加引号值；不支持的语法/format 写 limitation）；`extends` 支持同文件/根内相对文件与有限合并语义（mapping 深合并、`environment` 按 key 合并、Additive 键如 `env_file`/`volumes`/`ports` 的 scalar/object/seq 全形态 base+child 合并、其他 child 覆盖）；多行 YAML scalar secret 的 snippet 掩码整个折叠值，回退时只输出 masked 占位、绝不回显原始行文本；`includes`/插值不解析；单文件 target 的引用根是文件所在目录；引用文件读取不改 `filesScanned`/`filesByFormat`/`bytesRead`。
 - **Kubernetes `kind: List`/JSON**：`kind: List` 递归展开（item 按各自 `apiVersion`/`kind` 审计、保留原位置与父 `documentIndex`；空 `items: []` 合法无 limitation；嵌套深度上限 4、每文件项数上限 1000，超限 `data.truncated: true` + limitation；缺失/非序列 items、畸形/null items 跳过并写 limitation）；`.json` manifest 严格 `JSON.parse` 后用 YAML AST 取位置，YAML 专属特性（注释/锚点/多文档）被拒绝，畸形 JSON 在 Kubernetes JSON 文件名下计 `parseErrors`+limitation；admission/defaulting/webhook/CRD/controller 仍不评估。
-- **Observation ids / facts**：deterministic ids `server_config_audit:obs:<format>-<n>`（`format` ∈ `nginx`/`sshd`/`systemd`/`dockerfile`/`compose`/`kubernetes`/`tls`，每个 format 独立 1-based 计数器；顺序 = 按相对路径排序的 walker 文件顺序，再按格式模块检查顺序）。Observation 的 `kind` = fact kind（`server-config.nginx` 等 7 种），`data` 按 format 固定为对应 payload 字段（`ServerNginxFactData`/`ServerSshdFactData`/`ServerSystemdFactData`/`ServerDockerfileFactData`/`ServerComposeFactData`/`ServerKubernetesFactData`/`ServerTlsFactData`；见 §8）。Rule conclusions 为 `server_config_audit:rule:<ruleId>[:<n>]`，`kind` 等于 rule id，带 `rule { id, pack: "server-config", version: "1.0.0" }`、`cwe`、`severity`、`confidence`、`verification`、`remediation`、非空 `limitations`、指向同 result observation 的 `references` 与复制自 observation 的 evidence；`data` 镜像匹配的 fact payload 字段。
+- **Observation ids / facts**：deterministic ids `server_config_audit:obs:<format>-<n>`（`format` ∈ `nginx`/`sshd`/`systemd`/`dockerfile`/`compose`/`kubernetes`/`tls`，每个 format 独立 1-based 计数器；顺序 = 按相对路径排序的 walker 文件顺序，再按格式模块检查顺序）。Observation 的 `kind` = fact kind（`server-config.nginx` 等 7 种），`data` 按 format 固定为对应 payload 字段（`ServerNginxFactData`/`ServerSshdFactData`/`ServerSystemdFactData`/`ServerDockerfileFactData`/`ServerComposeFactData`/`ServerKubernetesFactData`/`ServerTlsFactData`；见 §8）。Rule conclusions 为 `server_config_audit:rule:<ruleId>[:<n>]`，`kind` 等于 rule id，带 `rule { id, pack: "server-config", version: "1.0.0" }`、`cwe`、`severity`、`confidence`、`verification`、`remediation`、非空 `limitations`、指向同 result observation 的 `references` 与复制自 observation 的 evidence；`data` 与匹配的 fact payload 深度相等（字段与存在性一致；`keyName`/`maskedValue` 等可选字段在 fact 中缺失时 conclusion 中同样省略，不补 `null` 占位）。
 - **`output.data`**：`{ targetKind: "server-config", filesScanned, filesSkipped, bytesRead, truncated, filesByFormat: { nginx, sshd, systemd, dockerfile, compose, kubernetes, tls }, observations: {...同 7 keys...}, parseErrors, rulePacks, rulesEvaluated, rulesMatched }`；目录 target 的 `filesSkipped` = walker 跳过数 + 未识别候选文件数；`bytesRead` 为已分析文件大小之和；单文件 target 的 `filesScanned: 1`、`filesSkipped: 0`、`bytesRead` 为实际读取字节数（截断时可能小于文件大小）；`parseErrors` 统计分类后解析/识别失败的文件（含 malformed referenced Compose YAML 与 JSON/List 解析错误）；`truncated` 为 walker 截断、observation 上限、单文件部分读取、Compose 引用文件/深度 caps 或 Kubernetes List 嵌套/项数 caps 命中。`output.summary` 为同样的确定性计数。Observation 上限：每次运行最多 **2000** 条（`MAX_SERVER_CONFIG_OBSERVATIONS = 2000`）；超过时不再产出后续 observation/fact，`data.truncated: true` 并加一条 `Observation limit (2000) reached; remaining findings were not recorded.`。
 - **目录 guardrails**：共享 walker（`walkTextFiles` + `isCandidateFile: isServerConfigCandidate`）跳过 `.git`、`.hg`、`.svn`、`node_modules`、`.cache`、`.turbo`、`.parcel-cache`、`__pycache__`、`.venv`；`.json` 是候选（严格 Kubernetes JSON manifest；非 Kubernetes JSON 跳过），`.env`/`.env.*` 不是独立候选（仅被 Compose `env_file` 引用时读取）；绝不跟随符号链接（计数并写入 limitation）；跳过二进制文件（前 8192 字节含 NUL）与超限文件且不部分读取；强制 `maxFiles`（1000，1..5000）、`maxFileSizeBytes`（2097152，1024..16777216）、`maxTotalBytes`（16777216，1024..67108864）上限；`walkLimitations()` 合并进 run limitations。单文件 target 用 `readTextFileCapped(absPath, Math.min(maxFileSizeBytes, maxTotalBytes))`；二进制/不支持格式/非普通文件抛 `TARGET_REJECTED`（hint 可操作，路径/label 脱敏；hint 列出 `Kubernetes YAML/JSON manifest`）。
 - **YAML/JSON parser**：Docker Compose 与 Kubernetes YAML 由本地 `yaml` 包（ISC，`^2.x`，纯 JS）解析，safe defaults、无自定义 tag/代码执行、alias 展开有界；JSON manifest 先严格 `JSON.parse` 再用 YAML AST 取位置；`parseAllDocuments` 收集错误，YAML/JSON parse errors 计入 `parseErrors` 并添加 limitation，不崩溃；无网络工具依赖。
@@ -151,7 +153,7 @@ Website evidence 形如：
 
 - **Fact**：`generic_secret_scan` 为每条 `secret.match` observation 产出一个 `RuleFact { kind: "generic.secret", observationId: "generic_secret_scan:<n>", data: observation.data }`；fact data 仅含掩码字段（`patternId`、`category`、`label`、`maskedValue`、`offset`、`length`、`line?`、`column?`、`binary`、`keyName?`）。
 - **规则**：`generic-secrets.private-key`（category `private-key`，high，CWE-321，0.75，unverified）、`generic-secrets.cloud-key`（category `cloud-key`，high，CWE-798，0.7，unverified）、`generic-secrets.token`（category `token`，high，CWE-798，0.7，unverified）、`generic-secrets.generic-assignment`（category `generic`，medium，CWE-798，0.5，unverified；`maskedValue === '<redacted>'` 时返回 null）。
-- **结论**：id `generic_secret_scan:rule:<ruleId>[:<n>]`，带 `rule { id, pack: "generic-secrets", version: "1.0.0" }`、`cwe`、`severity`、`confidence`、`verification`（unverified heuristic）、`remediation`、`limitations`、`references`（指向 backing observation）与复制的掩码 evidence；`data` 只镜像掩码字段。
+- **结论**：id `generic_secret_scan:rule:<ruleId>[:<n>]`，带 `rule { id, pack: "generic-secrets", version: "1.0.0" }`、`cwe`、`severity`、`confidence`、`verification`（unverified heuristic）、`remediation`、`limitations`、`references`（指向 backing observation）与复制的掩码 evidence；`data` 与掩码 observation data 深度相等（仅含 `patternId`/`category`/`label`/`maskedValue`/`offset`/`length`/`line?`/`column?`/`binary`/`keyName?`；二进制无 `line`/`column`、非 generic 匹配无 `keyName` 时同样省略，不补 `null`）。
 - **误报控制**：短值/引号内布尔或占位值（如 `"auth": "true"`、`"password": "short"`）被掩码为 `<redacted>`，只保留 observation，不触发 generic-assignment 结论；placeholder、环境引用（`${...}`/`$(...)`/`$VAR`）、已掩码值、未加引号数字/布尔/表达式以及长 benign identifier-like/同 key 值（如 `auth: "authentication"`、`token: "document.cookie"`、`password: "password"`）由检测器跳过；全部规则只做静态启发式匹配，不验证/不使用 secret。
 
 ## 5. 引用规则（Citation）
@@ -428,11 +430,14 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
       "title": "Source map referenced from dist/app.js",
       "data": {
         "file": "dist/app.js",
+        "line": 1,
+        "column": 143,
         "mappingUrl": "app.js.map",
         "mapFile": "dist/app.js.map",
         "mapIsPresent": true,
-        "line": 1,
-        "column": 143
+        "mapHasSourcesContent": false,
+        "mapSourcesCount": 1,
+        "mapParseError": null
       },
       "evidence": [
         {
@@ -466,9 +471,14 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
       "summary": "dist/app.js references app.js.map and the map file is present in the scanned target, exposing original source structure.",
       "data": {
         "file": "dist/app.js",
+        "line": 1,
+        "column": 143,
         "mappingUrl": "app.js.map",
         "mapFile": "dist/app.js.map",
-        "mapIsPresent": true
+        "mapIsPresent": true,
+        "mapHasSourcesContent": false,
+        "mapSourcesCount": 1,
+        "mapParseError": null
       },
       "evidence": [
         {
@@ -552,9 +562,15 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
       "title": "webPreferences block in src/main.js",
       "data": {
         "file": "src/main.js",
-        "nodeIntegration": true,
         "line": 4,
-        "column": 5
+        "column": 5,
+        "nodeIntegration": true,
+        "contextIsolation": null,
+        "sandbox": null,
+        "webSecurity": null,
+        "allowRunningInsecureContent": null,
+        "enableRemoteModule": null,
+        "preload": null
       },
       "evidence": [
         {
@@ -588,7 +604,15 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
       "summary": "src/main.js sets webPreferences.nodeIntegration to true, exposing Node.js APIs to renderer content.",
       "data": {
         "file": "src/main.js",
-        "nodeIntegration": true
+        "line": 4,
+        "column": 5,
+        "nodeIntegration": true,
+        "contextIsolation": null,
+        "sandbox": null,
+        "webSecurity": null,
+        "allowRunningInsecureContent": null,
+        "enableRemoteModule": null,
+        "preload": null
       },
       "evidence": [
         {
@@ -659,7 +683,7 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
 | `server-config`   | `1.0.0` | Server configuration security baseline | 53    | `server-config.compose`、`server-config.dockerfile`、`server-config.kubernetes`、`server-config.nginx`、`server-config.sshd`、`server-config.systemd`、`server-config.tls`                         | §H       |
 | `generic-secrets` | `1.0.0` | Generic file secret scan baseline      | 4     | `generic.secret`                                                                                                                                                                                   | §I       |
 
-`rules` 选择语义：省略或 `"default"` 评估全部内置 packs（124 条；每个本地工具只提供自身的 fact kinds，因此其他 pack 的规则评估但不会匹配）；`"none"` 只返回 observations（`rulePacks: []`、`rulesEvaluated: 0`、`rulesMatched: 0`）；pack id（`"website"`/`"frontend"`/`"electron"`/`"server-config"`/`"generic-secrets"`）、rule id 或数组选择特定规则；未知选择 → `INVALID_ARGUMENT`，`hint`/`details.availablePacks`/`details.availableRules` 列出可用 ids。`rule` findings 始终带 `rule { id, pack, version }`、`cwe`、`severity`、`confidence`、`verification`、`references`、`remediation`。
+`rules` 选择语义：省略或 `"default"` 评估全部 5 个内置 packs（124 条；每个本地工具只提供自身的 fact kinds，因此其他 pack 的规则评估但不会匹配）；`"none"` 只返回 observations（`rulePacks: []`、`rulesEvaluated: 0`、`rulesMatched: 0`）；pack id（`"website"`/`"frontend"`/`"electron"`/`"server-config"`/`"generic-secrets"`）、rule id 或数组选择特定规则；未知选择 → `INVALID_ARGUMENT`，`hint` 列出可用 pack 名称与规则数量并指向 `details.availablePacks`/`details.availableRules`（完整 id 列表在 `details` 中，不重复塞进 `hint`）。`rule` findings 始终带 `rule { id, pack, version }`、`cwe`、`severity`、`confidence`、`verification`、`references`、`remediation`。
 
 ### `frontend` pack v1.0.0（17 条）
 

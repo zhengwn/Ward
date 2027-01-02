@@ -408,18 +408,7 @@ function assertRuleConclusions(
     const backingData = findingData(backing);
     expect(expected.checks, label + ' backing check').toContain(String(backingData['check']));
     const factData = findingData(backing);
-    const alwaysNormalizesSecretFields =
-      backing.kind === FACT_KINDS.SERVER_CONFIG_DOCKERFILE ||
-      backing.kind === FACT_KINDS.SERVER_CONFIG_COMPOSE ||
-      backing.kind === FACT_KINDS.SERVER_CONFIG_KUBERNETES;
-    const normalizedFactData: JsonObject = alwaysNormalizesSecretFields
-      ? {
-          ...factData,
-          keyName: factData['keyName'] ?? null,
-          maskedValue: factData['maskedValue'] ?? null,
-        }
-      : factData;
-    expect(conclusion.data, label + ' data mirrors normalized fact').toEqual(normalizedFactData);
+    expect(conclusion.data, label + ' data mirrors fact payload').toEqual(factData);
     expect(conclusion.evidence, label + ' evidence copied').toEqual(backing.evidence);
     conclusion.evidence.forEach((evidence, index) =>
       assertLocationEvidence(evidence, label + '.evidence[' + String(index) + ']'),
@@ -1853,9 +1842,10 @@ describe('phase 4 acceptance: rules selection', () => {
     expect(error.code).toBe('INVALID_ARGUMENT');
     expect(error.message).toContain('Unknown rule pack or rule "no-such-rule"');
     expect(error.hint).toContain(
-      'Available rule packs: website, frontend, electron, server-config, generic-secrets.',
+      'Available rule packs: website (25 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
     );
-    expect(error.hint).toContain('server-config.nginx.weak-ssl-protocols');
+    expect(error.hint).toContain('details.availableRules');
+    expect(error.hint).not.toContain('server-config.nginx.weak-ssl-protocols');
     expect(error.details?.['selection']).toBe('no-such-rule');
     expect(error.details?.['availablePacks']).toEqual([
       'website',
@@ -1874,7 +1864,7 @@ describe('phase 4 acceptance: rules selection', () => {
     expect(multiError.code).toBe('INVALID_ARGUMENT');
     expect(multiError.message).toContain('nope');
     expect(multiError.hint).toContain(
-      'Available rule packs: website, frontend, electron, server-config, generic-secrets.',
+      'Available rule packs: website (25 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
     );
 
     const badArgsList: JsonObject[] = [
@@ -2277,7 +2267,7 @@ describe('phase 4 acceptance: CLI end to end', () => {
         exitCode: ERROR_EXIT_CODES.INVALID_ARGUMENT,
         code: 'INVALID_ARGUMENT',
         hintContains:
-          'Available rule packs: website, frontend, electron, server-config, generic-secrets.',
+          'Available rule packs: website (25 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
       },
       {
         label: 'empty rules array',
@@ -2541,12 +2531,13 @@ describe('phase 4 acceptance: MCP stdio end to end', () => {
     const mcpTool = listed.tools.find((tool) => tool.name === SERVER_CONFIG_TOOL);
     if (mcpTool === undefined) throw new Error('Missing server_config_audit MCP tool');
     const descriptor = serverConfigAuditTool;
-    expect(mcpTool.description).toContain(descriptor.description);
-    expect(mcpTool.description).toContain('Returns: ' + descriptor.returns);
-    expect(mcpTool.description).toContain('Limitations:');
-    for (const limitation of descriptor.limitations) {
-      expect(mcpTool.description).toContain('- ' + limitation);
-    }
+    expect(mcpTool.description.length).toBeLessThan(2500);
+    expect(mcpTool.description).not.toContain(descriptor.returns);
+    expect(mcpTool.description).toContain('Returns: ');
+    expect(mcpTool.description).toContain(
+      `Limitations (showing 2 of ${descriptor.limitations.length};`,
+    );
+    expect(mcpTool.description).toContain('skills/ward/SKILL.md');
     expect(mcpTool.description).toContain('Target arguments:');
     expect(mcpTool.annotations?.readOnlyHint).toBe(true);
     expect(mcpTool.annotations?.destructiveHint).toBe(false);
@@ -2668,7 +2659,7 @@ describe('phase 4 acceptance: MCP stdio end to end', () => {
     });
     const unknownPayload = expectMcpError(unknownRules, 'INVALID_ARGUMENT');
     expect(unknownPayload.error.hint).toContain(
-      'Available rule packs: website, frontend, electron, server-config, generic-secrets.',
+      'Available rule packs: website (25 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
     );
     expect(unknownPayload.error.details?.['availablePacks']).toEqual([
       'website',

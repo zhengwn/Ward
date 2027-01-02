@@ -113,6 +113,7 @@ describe('readRulesSelectionArg', () => {
       expect(wardError.hint).toContain('default');
       expect(wardError.hint).toContain('none');
       expect(wardError.hint).toContain('array');
+      expect(wardError.hint).toContain('details.availableRules');
       expect(wardError.details).toEqual({ field: 'rules' });
     }
   });

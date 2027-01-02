@@ -287,6 +287,7 @@ describe('generic-secrets rule pack', () => {
         expect(conclusion.data?.['line']).toBe(position.line);
         expect(conclusion.data?.['column']).toBe(position.column);
       }
+      expect(conclusion.data).toEqual(JSON.parse(JSON.stringify(data)) as JsonObject);
       const serialized = JSON.stringify(conclusion);
       expect(serialized).not.toContain('SuperSecret12345');
       expect(serialized).not.toContain('fakefakefake');

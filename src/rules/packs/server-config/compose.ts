@@ -2,7 +2,7 @@ import type { JsonObject } from '../../../core/types.js';
 import { FACT_KINDS } from '../../facts.js';
 import type { ServerComposeFactData } from '../../facts.js';
 import type { Rule, RuleMatch } from '../../types.js';
-import { fieldBag, isRecord, numberOrNull, stringOrNull } from './shared.js';
+import { fieldBag, isRecord, numberOrNull, optionalString, stringOrNull } from './shared.js';
 
 /**
  * Runtime guards and normalized payload views for server-config.compose facts.
@@ -17,8 +17,8 @@ interface ComposeView {
   service: string;
   check: string;
   value: string | null;
-  keyName: string | null;
-  maskedValue: string | null;
+  keyName: string | null | undefined;
+  maskedValue: string | null | undefined;
 }
 
 function parseComposeFact(fact: { kind: string; data: JsonObject }): ComposeView | null {
@@ -35,18 +35,10 @@ function parseComposeFact(fact: { kind: string; data: JsonObject }): ComposeView
   }
   const valueRaw = raw['value'];
   if (valueRaw !== null && typeof valueRaw !== 'string') return null;
-  const keyNameRaw = raw['keyName'];
-  if (keyNameRaw !== undefined && keyNameRaw !== null && typeof keyNameRaw !== 'string') {
-    return null;
-  }
-  const maskedValueRaw = raw['maskedValue'];
-  if (
-    maskedValueRaw !== undefined &&
-    maskedValueRaw !== null &&
-    typeof maskedValueRaw !== 'string'
-  ) {
-    return null;
-  }
+  const keyName = optionalString(raw as Record<string, unknown>, 'keyName');
+  if (!keyName.ok) return null;
+  const maskedValue = optionalString(raw as Record<string, unknown>, 'maskedValue');
+  if (!maskedValue.ok) return null;
   return {
     file,
     line,
@@ -54,24 +46,23 @@ function parseComposeFact(fact: { kind: string; data: JsonObject }): ComposeView
     service,
     check,
     value: valueRaw,
-    keyName: keyNameRaw ?? null,
-    maskedValue: maskedValueRaw ?? null,
+    keyName: keyName.value,
+    maskedValue: maskedValue.value,
   };
 }
 
 function composeMatch(data: ComposeView): RuleMatch {
-  return {
-    data: {
-      file: data.file,
-      line: data.line,
-      column: data.column,
-      service: data.service,
-      check: data.check,
-      value: data.value,
-      keyName: data.keyName,
-      maskedValue: data.maskedValue,
-    },
+  const result: JsonObject = {
+    file: data.file,
+    line: data.line,
+    column: data.column,
+    service: data.service,
+    check: data.check,
+    value: data.value,
   };
+  if (data.keyName !== undefined) result['keyName'] = data.keyName;
+  if (data.maskedValue !== undefined) result['maskedValue'] = data.maskedValue;
+  return { data: result };
 }
 
 function evaluateComposeCheck(

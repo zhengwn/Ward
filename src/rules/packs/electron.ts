@@ -69,25 +69,17 @@ function parseWebPreferences(fact: { data: JsonObject }): WebPreferencesView {
   };
 }
 
-type WebPreferencesOption =
-  | 'nodeIntegration'
-  | 'contextIsolation'
-  | 'sandbox'
-  | 'webSecurity'
-  | 'allowRunningInsecureContent'
-  | 'enableRemoteModule';
-
-function webPreferenceData(
-  data: WebPreferencesView,
-  option: WebPreferencesOption,
-  value: boolean,
-): JsonObject {
+function webPreferencesData(data: WebPreferencesView): JsonObject {
   return {
     file: data.file,
     line: data.line,
     column: data.column,
-    option,
-    value,
+    nodeIntegration: data.nodeIntegration,
+    contextIsolation: data.contextIsolation,
+    sandbox: data.sandbox,
+    webSecurity: data.webSecurity,
+    allowRunningInsecureContent: data.allowRunningInsecureContent,
+    enableRemoteModule: data.enableRemoteModule,
     preload: data.preload,
   };
 }
@@ -184,7 +176,6 @@ function parseNavigation(fact: { data: JsonObject }): NavigationView {
 function navigationData(data: NavigationView): JsonObject {
   return {
     mainFiles: [...data.mainFiles],
-    mainFileCount: data.mainFiles.length,
     hasWillNavigate: data.hasWillNavigate,
     hasWindowOpenHandler: data.hasWindowOpenHandler,
     hasPermissionRequestHandler: data.hasPermissionRequestHandler,
@@ -343,7 +334,7 @@ export const electronRulePack: RulePack = {
       evaluate(fact) {
         const data = parseWebPreferences(fact);
         if (data.nodeIntegration !== true) return null;
-        return { data: webPreferenceData(data, 'nodeIntegration', true) };
+        return { data: webPreferencesData(data) };
       },
       remediation: {
         summary:
@@ -383,7 +374,7 @@ export const electronRulePack: RulePack = {
       evaluate(fact) {
         const data = parseWebPreferences(fact);
         if (data.contextIsolation !== false) return null;
-        return { data: webPreferenceData(data, 'contextIsolation', false) };
+        return { data: webPreferencesData(data) };
       },
       remediation: {
         summary:
@@ -423,7 +414,7 @@ export const electronRulePack: RulePack = {
       evaluate(fact) {
         const data = parseWebPreferences(fact);
         if (data.sandbox !== false) return null;
-        return { data: webPreferenceData(data, 'sandbox', false) };
+        return { data: webPreferencesData(data) };
       },
       remediation: {
         summary:
@@ -463,7 +454,7 @@ export const electronRulePack: RulePack = {
       evaluate(fact) {
         const data = parseWebPreferences(fact);
         if (data.webSecurity !== false) return null;
-        return { data: webPreferenceData(data, 'webSecurity', false) };
+        return { data: webPreferencesData(data) };
       },
       remediation: {
         summary:
@@ -503,7 +494,7 @@ export const electronRulePack: RulePack = {
       evaluate(fact) {
         const data = parseWebPreferences(fact);
         if (data.allowRunningInsecureContent !== true) return null;
-        return { data: webPreferenceData(data, 'allowRunningInsecureContent', true) };
+        return { data: webPreferencesData(data) };
       },
       remediation: {
         summary:
@@ -543,7 +534,7 @@ export const electronRulePack: RulePack = {
       evaluate(fact) {
         const data = parseWebPreferences(fact);
         if (data.enableRemoteModule !== true) return null;
-        return { data: webPreferenceData(data, 'enableRemoteModule', true) };
+        return { data: webPreferencesData(data) };
       },
       remediation: {
         summary:

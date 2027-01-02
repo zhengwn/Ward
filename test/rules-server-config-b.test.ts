@@ -787,14 +787,8 @@ function toJson(value: unknown): JsonObject {
   return JSON.parse(JSON.stringify(value)) as JsonObject;
 }
 
-function normalizedData(appliesTo: FactKind, fact: FactPayload): JsonObject {
-  if (appliesTo === FACT_KINDS.SERVER_CONFIG_TLS) return toJson(fact);
-  const record = fact as unknown as { keyName?: string | null; maskedValue?: string | null };
-  return toJson({
-    ...(fact as unknown as Record<string, unknown>),
-    keyName: record.keyName ?? null,
-    maskedValue: record.maskedValue ?? null,
-  });
+function normalizedData(_appliesTo: FactKind, fact: FactPayload): JsonObject {
+  return toJson(fact);
 }
 
 interface RuleCase extends CatalogRow {
@@ -1198,6 +1192,7 @@ describe('server-config rules 24-53 (dockerfile, compose, kubernetes, tls)', () 
         expect(conclusion.evidence[0]).not.toBe(observation.evidence[0]);
         expect(conclusion.evidence[0]!.kind).toBe('location');
         expect(conclusion.data).toEqual(testCase.expectedData);
+        expect(conclusion.data).toEqual(toJson(testCase.fact));
       });
 
       it(`${testCase.id}: non-matching fact returns no conclusion`, () => {
@@ -1271,9 +1266,9 @@ describe('server-config rules 24-53 (dockerfile, compose, kubernetes, tls)', () 
         instruction: 'from',
         stage: null,
         value: 'no USER directive (defaults to root)',
-        keyName: null,
-        maskedValue: null,
       });
+      expect(output.conclusions[0]!.data).not.toHaveProperty('keyName');
+      expect(output.conclusions[0]!.data).not.toHaveProperty('maskedValue');
     });
 
     it('produces one numbered conclusion per matching fact in order', () => {
@@ -1765,9 +1760,9 @@ describe('server-config rules 24-53 (dockerfile, compose, kubernetes, tls)', () 
         kind: 'Secret',
         name: 'api-creds',
         value: 'stringData keys: API_TOKEN, DB_PASSWORD',
-        keyName: null,
-        maskedValue: null,
       });
+      expect(output.conclusions[0]!.data).not.toHaveProperty('keyName');
+      expect(output.conclusions[0]!.data).not.toHaveProperty('maskedValue');
     });
 
     it('preserves host namespace values and container labels', () => {

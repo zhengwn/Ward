@@ -88,10 +88,14 @@ export function evaluateRules(input: EvaluateRulesInput): EvaluateRulesOutput {
       if (!unknown.includes(entry)) unknown.push(entry);
     }
     if (unknown.length > 0) {
+      const packSummaries = packs.map(
+        (pack) =>
+          `${pack.id} (${String(pack.rules.length)} rule${pack.rules.length === 1 ? '' : 's'})`,
+      );
       throw new WardError({
         code: 'INVALID_ARGUMENT',
         message: `Unknown rule pack or rule ${unknown.map((id) => '"' + id + '"').join(', ')}`,
-        hint: `Available rule packs: ${availablePacks.join(', ') || '(none)'}. Available rules: ${availableRules.join(', ') || '(none)'}.`,
+        hint: `Available rule packs: ${packSummaries.join(', ') || '(none)'}. Pass "default", "none", a pack id, a rule id or an array of pack/rule ids; full rule ids are listed in details.availableRules (inspect them with "ward tools").`,
         details: {
           selection,
           availablePacks,

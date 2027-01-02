@@ -61,20 +61,19 @@ function parseSecret(fact: { data: JsonObject }): GenericSecretView {
  * raw secret values are never present in facts or conclusions.
  */
 function secretMatch(data: GenericSecretView): RuleMatch {
-  return {
-    data: {
-      patternId: data.patternId,
-      category: data.category,
-      label: data.label,
-      maskedValue: data.maskedValue,
-      offset: data.offset,
-      length: data.length,
-      line: data.line,
-      column: data.column,
-      binary: data.binary,
-      keyName: data.keyName,
-    },
+  const result: JsonObject = {
+    patternId: data.patternId,
+    category: data.category,
+    label: data.label,
+    maskedValue: data.maskedValue,
+    offset: data.offset,
+    length: data.length,
+    binary: data.binary,
   };
+  if (data.keyName !== null) result['keyName'] = data.keyName;
+  if (data.line !== null) result['line'] = data.line;
+  if (data.column !== null) result['column'] = data.column;
+  return { data: result };
 }
 
 /** Deterministic generic file secret rule pack. */
