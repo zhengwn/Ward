@@ -12,14 +12,13 @@ import { evaluateRules } from '../../rules/engine.js';
 import { FACT_KINDS } from '../../rules/facts.js';
 import type { TlsHandshakeFactData, TlsProtocolProbeFactData } from '../../rules/facts.js';
 import type { RuleFact } from '../../rules/types.js';
+import { readIntegerArg, readRulesSelectionArg } from '../shared/args.js';
 import {
   LEGACY_PROBE_CAVEAT,
   RateLimiter,
   boundText,
   errorMessage,
-  readIntegerArg,
   readNumberArg,
-  readRulesSelectionArg,
   readScopeArg,
 } from './common.js';
 import { assertHostInScope } from './scope.js';
