@@ -1179,6 +1179,28 @@ describe('frontend rule pack', () => {
       '-----BEGIN PRIVATE KEY-----MIIEvQIBADANBgkqhkiG9w0BAQEFAASC',
     ];
 
+    it('does not elevate short values masked as <redacted> to generic-assignment conclusions', () => {
+      const observation = locationObservation('frontend_audit:obs:secret-short', 'src/config.js');
+      const fact = ruleFact(
+        FACT_KINDS.FRONTEND_SECRET,
+        'frontend_audit:obs:secret-short',
+        secretFact({
+          patternId: 'generic-assignment',
+          category: 'generic',
+          label: 'Generic secret assignment',
+          file: 'src/config.js',
+          line: 1,
+          column: 7,
+          maskedValue: '<redacted>',
+          keyName: 'password',
+        }),
+      );
+      const output = run([fact], [observation]);
+      expect(output.conclusions).toEqual([]);
+      expect(output.rulesEvaluated).toBe(frontendRulePack.rules.length);
+      expect(output.rulesMatched).toBe(0);
+    });
+
     it('keeps only masked values in conclusion data and serialized output', () => {
       const observation = locationObservation('frontend_audit:obs:secret-token', 'src/release.js');
       const fact = ruleFact(

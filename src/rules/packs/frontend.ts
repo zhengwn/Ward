@@ -396,6 +396,8 @@ export const frontendRulePack: RulePack = {
       evaluate(fact) {
         const data = parseSecret(fact);
         if (data.category !== 'generic') return null;
+        // Short values masked as <redacted> stay observations only.
+        if (data.maskedValue === '<redacted>') return null;
         return secretMatch(data);
       },
       remediation: {
@@ -422,6 +424,7 @@ export const frontendRulePack: RulePack = {
         'Heuristic pattern with a high false-positive rate: public configuration keys, analytics ids and test strings assigned to secret-like names are flagged too.',
         'Values built by concatenation, loaded from configuration or minified beyond recognition are not detected; extended assignment values skip benign identifier-like/enum words and values that repeat the key name.',
         'Plain lowercase generic values, dotted identifier-like values and lowercase hyphenated words are treated as benign and skipped; the value is masked and never validated against any service, and obvious placeholders (changeme, your_, example, redacted) are skipped by the detector.',
+        'Short values masked as <redacted> remain observations only and are not elevated to conclusions by this rule; inspect the backing observation manually.',
       ],
     },
     {

@@ -537,6 +537,46 @@ describe('Phase 6A F4: benign extended-assignment noise filtering', () => {
     expect(short.matches.map((match) => match.maskedValue)).toEqual(['<redacted>', '<redacted>']);
   });
 
+  it('keeps frontend and electron short masked values as observations without conclusions', async () => {
+    const shortSource = ['const password = "short";', 'const auth = "true";', ''].join('\n');
+
+    const frontendRoot = makeTempDir();
+    writeFixtureFile(frontendRoot, 'src/app.js', shortSource);
+    for (const tool of ['frontend_secret_scan', 'frontend_audit'] as const) {
+      const result = await run(tool, frontendRoot, 'web-frontend');
+      expect(validateToolRunResult(result)).toEqual(result);
+      const shortObservations = observations(result).filter(
+        (finding) =>
+          finding.kind === 'frontend.secret' && finding.data['maskedValue'] === '<redacted>',
+      );
+      expect(shortObservations, tool).toHaveLength(2);
+      expect(
+        conclusions(result).filter(
+          (finding) => finding.rule?.id === 'frontend.secret.generic-assignment',
+        ),
+        tool,
+      ).toEqual([]);
+      expect(result.data?.['rulesMatched'], tool).toBe(0);
+    }
+
+    const electronRoot = makeTempDir();
+    writeFixtureFile(electronRoot, 'dist/main.js', shortSource);
+    writeFixtureFile(electronRoot, 'package.json', JSON.stringify({ name: 'short-secret-app' }));
+    const electron = await run('electron_audit', electronRoot, 'electron-app');
+    expect(validateToolRunResult(electron)).toEqual(electron);
+    const electronShort = observations(electron).filter(
+      (finding) =>
+        finding.kind === 'electron.secret' && finding.data['maskedValue'] === '<redacted>',
+    );
+    expect(electronShort).toHaveLength(2);
+    expect(
+      conclusions(electron).filter(
+        (finding) => finding.rule?.id === 'electron.secret.generic-assignment',
+      ),
+    ).toEqual([]);
+    expect(electron.data?.['rulesMatched']).toBe(0);
+  });
+
   it('does not emit a medium generic-assignment conclusion for auth: "authentication"', async () => {
     const root = makeTempDir();
     const target = writeFixtureFile(root, 'auth.ts', 'const auth = "authentication";\n');

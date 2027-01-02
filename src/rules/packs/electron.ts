@@ -1302,6 +1302,8 @@ export const electronRulePack: RulePack = {
       evaluate(fact) {
         const data = parseSecret(fact);
         if (data.category !== 'generic') return null;
+        // Short values masked as <redacted> stay observations only.
+        if (data.maskedValue === '<redacted>') return null;
         return { data: secretData(data) };
       },
       remediation: {
@@ -1325,6 +1327,7 @@ export const electronRulePack: RulePack = {
       },
       limitations: [
         'Placeholder and benign-identifier filters skip obvious dummy values, benign plain lowercase/enum words, dotted identifier-like values and values repeating the key name, but generic assignments still often match examples, test configuration or non-secret constants.',
+        'Short values masked as <redacted> remain observations only and are not elevated to conclusions by this rule; inspect the backing observation manually.',
         'Dynamic or concatenated credential values are not detected, and only a bounded excerpt around the assignment is inspected.',
       ],
     },
