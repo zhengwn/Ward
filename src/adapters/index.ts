@@ -3,6 +3,7 @@ import type { AdapterRegistry, TargetAdapter } from '../core/types.js';
 import { electronAdapter } from './electron/index.js';
 import { frontendAdapter } from './frontend/index.js';
 import { genericStringsAdapter } from './generic-strings/index.js';
+import { goBinaryAdapter } from './go-binary/index.js';
 import { serverConfigAdapter } from './server-config/index.js';
 import { websiteAdapter } from './website/index.js';
 
@@ -13,6 +14,7 @@ export const builtinAdapters: TargetAdapter[] = [
   frontendAdapter,
   electronAdapter,
   serverConfigAdapter,
+  goBinaryAdapter,
 ];
 
 /** Create a fresh registry pre-populated with every built-in adapter. */
@@ -32,6 +34,7 @@ export {
   electronAdapter,
   frontendAdapter,
   genericStringsAdapter,
+  goBinaryAdapter,
   serverConfigAdapter,
   websiteAdapter,
 };

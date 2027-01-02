@@ -1197,6 +1197,7 @@ describe('generic_secret_scan', () => {
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
+        { id: 'go-binary', version: '1.0.0' },
       ],
       rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 2,
@@ -1320,6 +1321,7 @@ describe('generic_secret_scan rule selection and generic-secrets conclusions (Ph
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
+        { id: 'go-binary', version: '1.0.0' },
       ],
       rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 4,
@@ -1471,6 +1473,7 @@ describe('generic_secret_scan rule selection and generic-secrets conclusions (Ph
         'electron',
         'server-config',
         'generic-secrets',
+        'go-binary',
       ]);
       expect(error.details?.['availableRules']).toEqual(BUILTIN_RULE_IDS);
     }
@@ -1625,18 +1628,19 @@ describe('Phase 5 item #26 docs and catalog consistency', () => {
       'electron',
       'server-config',
       'generic-secrets',
+      'go-binary',
     ]);
-    expect(Object.values(FACT_KINDS)).toHaveLength(29);
+    expect(Object.values(FACT_KINDS)).toHaveLength(32);
 
     const tools = listTools();
-    expect(tools).toHaveLength(8);
+    expect(tools).toHaveLength(9);
     expect(tools.map((entry) => entry.tool.name)).toContain('generic_secret_scan');
     const secretScan = tools.find((entry) => entry.tool.name === 'generic_secret_scan');
     expect(secretScan?.adapterId).toBe('generic-strings');
     expect(secretScan?.targetKinds.map((kind) => kind.id)).toEqual(['generic-file']);
 
     const targets = listTargets();
-    expect(targets).toHaveLength(7);
+    expect(targets).toHaveLength(8);
     const genericFile = targets.find((entry) => entry.kind.id === 'generic-file');
     expect(genericFile?.tools).toEqual(['generic_secret_scan', 'generic_strings_extract']);
   });
@@ -1665,7 +1669,7 @@ describe('Phase 5 item #26 docs and catalog consistency', () => {
       'Phase 5 item #26',
       'extendedAssignments',
       'preserves trailing commas',
-      '8 built-in tools',
+      '9 built-in tools',
       '### Phase 5 item #26',
       '## 16. Generic file secret scan conventions (Phase 5 item #26)',
       '15. **Generic secret scan',

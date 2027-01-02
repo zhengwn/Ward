@@ -426,6 +426,7 @@ describe('phase 2 option A acceptance: default rules end to end', () => {
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
+        { id: 'go-binary', version: '1.0.0' },
       ],
       rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: conclusionFindings.length,
@@ -509,6 +510,7 @@ describe('phase 2 option A acceptance: default rules end to end', () => {
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
+        { id: 'go-binary', version: '1.0.0' },
       ],
       rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 1,
@@ -994,6 +996,7 @@ describe('phase 2 option A acceptance: CLI end to end', () => {
       { id: 'electron', version: '1.0.0' },
       { id: 'server-config', version: '1.0.0' },
       { id: 'generic-secrets', version: '1.0.0' },
+      { id: 'go-binary', version: '1.0.0' },
     ]);
     expect(conclusionRuleIds(result)).toContain('web.headers.missing-csp');
   }, 15000);
@@ -1343,6 +1346,7 @@ describe('phase 2 option A acceptance: MCP stdio end to end', () => {
       { id: 'electron', version: '1.0.0' },
       { id: 'server-config', version: '1.0.0' },
       { id: 'generic-secrets', version: '1.0.0' },
+      { id: 'go-binary', version: '1.0.0' },
     ]);
     expect(parsed.data?.['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(parsed.data?.['rulesMatched']).toBe(conclusions(parsed).length);

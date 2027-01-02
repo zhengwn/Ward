@@ -516,6 +516,7 @@ describe('evaluateRules', () => {
       ['electron', 25],
       ['server-config', 53],
       ['generic-secrets', 4],
+      ['go-binary', 5],
     ]);
     expect(new Set(BUILTIN_RULE_IDS).size).toBe(BUILTIN_RULE_COUNT);
   });
@@ -533,6 +534,7 @@ describe('evaluateRules', () => {
       { id: 'electron', version: '1.0.0' },
       { id: 'server-config', version: '1.0.0' },
       { id: 'generic-secrets', version: '1.0.0' },
+      { id: 'go-binary', version: '1.0.0' },
     ]);
     expect(output.rulesEvaluated).toBe(BUILTIN_RULE_COUNT);
     expect(output.rulesMatched).toBe(6);

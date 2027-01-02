@@ -474,15 +474,17 @@ function writeCleanDir(): string {
 }
 
 describe('phase 4 acceptance: registration, catalog and descriptor', () => {
-  it('registers the server-config adapter last and matches the planned rule catalog', () => {
+  it('registers the server-config adapter and matches the planned rule catalog', () => {
     expect(builtinAdapters.map((adapter) => adapter.id)).toEqual([
       'generic-strings',
       'website',
       'frontend',
       'electron',
       'server-config',
+      'go-binary',
     ]);
-    expect(builtinAdapters[builtinAdapters.length - 1]).toBe(serverConfigAdapter);
+    expect(builtinAdapters).toContain(serverConfigAdapter);
+    expect(builtinAdapters[builtinAdapters.length - 1]?.id).toBe('go-binary');
     expect(serverConfigAdapter.id).toBe(SERVER_CONFIG_ADAPTER_ID);
     expect(serverConfigAdapter.name).toBe('Server config baseline');
     expect(serverConfigAdapter.externalTools).toEqual([]);
@@ -490,11 +492,12 @@ describe('phase 4 acceptance: registration, catalog and descriptor', () => {
     expect(serverConfigAdapter.tools).toEqual([serverConfigAuditTool]);
 
     const targets = listTargets();
-    expect(targets).toHaveLength(7);
+    expect(targets).toHaveLength(8);
     expect(targets.map((entry) => entry.kind.id)).toEqual([
       'asar-archive',
       'electron-app',
       'generic-file',
+      'go-binary',
       'javascript-bundle',
       'server-config',
       'web-frontend',
@@ -507,13 +510,14 @@ describe('phase 4 acceptance: registration, catalog and descriptor', () => {
     expect(targetEntry.tools).toEqual([SERVER_CONFIG_TOOL]);
 
     const tools = listTools();
-    expect(tools).toHaveLength(8);
+    expect(tools).toHaveLength(9);
     expect(tools.map((entry) => entry.tool.name)).toEqual([
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
       'generic_secret_scan',
       'generic_strings_extract',
+      'go_binary_audit',
       'server_config_audit',
       'website_audit',
       'website_tls_audit',
@@ -529,13 +533,14 @@ describe('phase 4 acceptance: registration, catalog and descriptor', () => {
       'electron',
       'server-config',
       'generic-secrets',
+      'go-binary',
     ]);
     expectRuleCatalogMatchesPlan();
     expect(serverConfigRulePack).toBe(SERVER_CONFIG_PACK);
 
     const factValues = Object.values(FACT_KINDS);
-    expect(factValues).toHaveLength(29);
-    expect(new Set(factValues).size).toBe(29);
+    expect(factValues).toHaveLength(32);
+    expect(new Set(factValues).size).toBe(32);
     expect(factValues).toContain('generic.secret');
     const serverConfigFacts = factValues.filter((kind) => kind.startsWith('server-config.')).sort();
     expect(serverConfigFacts).toEqual([
@@ -716,6 +721,7 @@ describe('phase 4 acceptance: default audit and clean fixtures', () => {
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
+        { id: 'go-binary', version: '1.0.0' },
       ],
       rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 67,
@@ -944,6 +950,7 @@ describe('phase 4 acceptance: default audit and clean fixtures', () => {
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
+        { id: 'go-binary', version: '1.0.0' },
       ],
       rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 0,
@@ -1725,13 +1732,14 @@ describe('phase 4 acceptance: rules selection', () => {
       { id: 'electron', version: '1.0.0' },
       { id: 'server-config', version: '1.0.0' },
       { id: 'generic-secrets', version: '1.0.0' },
+      { id: 'go-binary', version: '1.0.0' },
     ]);
 
     const explicitDefault = await runServerConfig(dir, { rules: 'default' });
     expectValidResult(explicitDefault);
     expect(dataOf(explicitDefault)['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(dataOf(explicitDefault)['rulesMatched']).toBe(67);
-    expect(dataOf(explicitDefault)['rulePacks']).toHaveLength(5);
+    expect(dataOf(explicitDefault)['rulePacks']).toHaveLength(6);
     expect(conclusions(explicitDefault)).toHaveLength(67);
 
     const none = await runServerConfig(dir, { rules: 'none' });
@@ -1842,7 +1850,7 @@ describe('phase 4 acceptance: rules selection', () => {
     expect(error.code).toBe('INVALID_ARGUMENT');
     expect(error.message).toContain('Unknown rule pack or rule "no-such-rule"');
     expect(error.hint).toContain(
-      'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
+      'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules), go-binary (5 rules).',
     );
     expect(error.hint).toContain('details.availableRules');
     expect(error.hint).not.toContain('server-config.nginx.weak-ssl-protocols');
@@ -1853,6 +1861,7 @@ describe('phase 4 acceptance: rules selection', () => {
       'electron',
       'server-config',
       'generic-secrets',
+      'go-binary',
     ]);
     const availableRules = error.details?.['availableRules'];
     expect(availableRules).toEqual(BUILTIN_RULE_IDS);
@@ -1864,7 +1873,7 @@ describe('phase 4 acceptance: rules selection', () => {
     expect(multiError.code).toBe('INVALID_ARGUMENT');
     expect(multiError.message).toContain('nope');
     expect(multiError.hint).toContain(
-      'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
+      'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules), go-binary (5 rules).',
     );
 
     const badArgsList: JsonObject[] = [
@@ -2003,6 +2012,7 @@ describe('phase 4 acceptance: CLI end to end', () => {
       'frontend_secret_scan',
       'generic_secret_scan',
       'generic_strings_extract',
+      'go_binary_audit',
       'server_config_audit',
       'website_audit',
       'website_tls_audit',
@@ -2030,13 +2040,14 @@ describe('phase 4 acceptance: CLI end to end', () => {
         };
       }>;
     };
-    expect(parsedTools.tools).toHaveLength(8);
+    expect(parsedTools.tools).toHaveLength(9);
     expect(parsedTools.tools.map((entry) => entry.tool.name)).toEqual([
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
       'generic_secret_scan',
       'generic_strings_extract',
+      'go_binary_audit',
       'server_config_audit',
       'website_audit',
       'website_tls_audit',
@@ -2080,7 +2091,7 @@ describe('phase 4 acceptance: CLI end to end', () => {
         tools: string[];
       }>;
     };
-    expect(parsedTargets.targets).toHaveLength(7);
+    expect(parsedTargets.targets).toHaveLength(8);
     const targetEntry = parsedTargets.targets.find((item) => item.kind.id === SERVER_CONFIG_KIND);
     if (targetEntry === undefined) throw new Error('Missing server-config in targets --json');
     expect(targetEntry.adapterId).toBe(SERVER_CONFIG_ADAPTER_ID);
@@ -2108,7 +2119,7 @@ describe('phase 4 acceptance: CLI end to end', () => {
     const data = dataOf(parsed);
     expect(data['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(data['rulesMatched']).toBe(67);
-    expect(data['rulePacks']).toHaveLength(5);
+    expect(data['rulePacks']).toHaveLength(6);
     expect(observations(parsed)).toHaveLength(67);
     expect(conclusions(parsed)).toHaveLength(67);
     assertObservationConventions(parsed);
@@ -2267,7 +2278,7 @@ describe('phase 4 acceptance: CLI end to end', () => {
         exitCode: ERROR_EXIT_CODES.INVALID_ARGUMENT,
         code: 'INVALID_ARGUMENT',
         hintContains:
-          'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
+          'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules), go-binary (5 rules).',
       },
       {
         label: 'empty rules array',
@@ -2515,13 +2526,14 @@ describe('phase 4 acceptance: MCP stdio end to end', () => {
   it('lists all 8 tools dynamically and marks server_config_audit closed-world', async () => {
     const listed = await client.listTools();
     const names = listed.tools.map((tool) => tool.name);
-    expect(names).toHaveLength(8);
+    expect(names).toHaveLength(9);
     expect([...names].sort()).toEqual([
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
       'generic_secret_scan',
       'generic_strings_extract',
+      'go_binary_audit',
       'server_config_audit',
       'website_audit',
       'website_tls_audit',
@@ -2574,7 +2586,7 @@ describe('phase 4 acceptance: MCP stdio end to end', () => {
     const dirData = dataOf(dirResult);
     expect(dirData['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(dirData['rulesMatched']).toBe(68);
-    expect(dirData['rulePacks']).toHaveLength(5);
+    expect(dirData['rulePacks']).toHaveLength(6);
     expect(observations(dirResult)).toHaveLength(68);
     expect(conclusions(dirResult)).toHaveLength(68);
     assertObservationConventions(dirResult);
@@ -2659,7 +2671,7 @@ describe('phase 4 acceptance: MCP stdio end to end', () => {
     });
     const unknownPayload = expectMcpError(unknownRules, 'INVALID_ARGUMENT');
     expect(unknownPayload.error.hint).toContain(
-      'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
+      'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules), go-binary (5 rules).',
     );
     expect(unknownPayload.error.details?.['availablePacks']).toEqual([
       'website',
@@ -2667,6 +2679,7 @@ describe('phase 4 acceptance: MCP stdio end to end', () => {
       'electron',
       'server-config',
       'generic-secrets',
+      'go-binary',
     ]);
     expect(unknownPayload.error.details?.['availableRules']).toEqual(BUILTIN_RULE_IDS);
 

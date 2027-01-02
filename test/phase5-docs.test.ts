@@ -78,6 +78,8 @@ describe('Ward skill guidance', () => {
         expect(finding.evidence).toEqual(observation?.evidence);
       }
     }
-    expect(tools).toEqual(new Set(['website_audit', 'frontend_audit', 'electron_audit']));
+    expect(tools).toEqual(
+      new Set(['website_audit', 'frontend_audit', 'electron_audit', 'go_binary_audit']),
+    );
   });
 });

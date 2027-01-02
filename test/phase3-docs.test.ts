@@ -264,7 +264,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
     return descriptor;
   }
 
-  it('documents all 8 tools and 7 target kinds and marks Phase 3, Phase 4 and Phase 5 item #26 as shipped', () => {
+  it('documents all 9 tools and 8 target kinds and marks Phase 3, Phase 4, Phase 5 and Phase 7 as shipped', () => {
     const toolNames = tools.map((entry) => entry.tool.name);
     expect(toolNames).toEqual([
       'electron_audit',
@@ -272,6 +272,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
       'frontend_secret_scan',
       'generic_secret_scan',
       'generic_strings_extract',
+      'go_binary_audit',
       'server_config_audit',
       'website_audit',
       'website_tls_audit',
@@ -281,6 +282,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
       'asar-archive',
       'electron-app',
       'generic-file',
+      'go-binary',
       'javascript-bundle',
       'server-config',
       'web-frontend',
@@ -308,6 +310,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
         'electron',
         'server-config',
         'generic-secrets',
+        'go-binary',
       ]) {
         expect(doc.includes(packId), docName + ' should document rule pack ' + packId).toBe(true);
       }
@@ -346,6 +349,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
       'electron',
       'server-config',
       'generic-secrets',
+      'go-binary',
     ]);
     for (const pack of packs) {
       expect(pack.version).toBe(pack.id === 'website' ? '1.1.0' : '1.0.0');
@@ -360,11 +364,13 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
     const electron = packById.get('electron');
     const serverConfig = packById.get('server-config');
     const genericSecrets = packById.get('generic-secrets');
+    const goBinary = packById.get('go-binary');
     if (
       frontend === undefined ||
       electron === undefined ||
       serverConfig === undefined ||
-      genericSecrets === undefined
+      genericSecrets === undefined ||
+      goBinary === undefined
     ) {
       throw new Error('Missing packs');
     }
@@ -378,6 +384,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
       assertPackRuleTables(docName, doc, electron);
       assertPackRuleTables(docName, doc, serverConfig);
       assertPackRuleTables(docName, doc, genericSecrets);
+      assertPackRuleTables(docName, doc, goBinary);
       expectNoUnknownRuleRows(docName, doc, packs);
     }
 
@@ -391,6 +398,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
       ...electron.rules,
       ...serverConfig.rules,
       ...genericSecrets.rules,
+      ...goBinary.rules,
     ]) {
       expect(design.includes(rule.id), 'design should include rule ' + rule.id).toBe(true);
     }
@@ -398,15 +406,16 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
 
   it('documents the builtin pack summary table, fact kinds and rule counts accurately', () => {
     const factValues = Object.values(FACT_KINDS);
-    expect(factValues).toHaveLength(29);
-    expect(new Set(factValues).size).toBe(29);
+    expect(factValues).toHaveLength(32);
+    expect(new Set(factValues).size).toBe(32);
     expect(factValues.filter((kind) => kind.startsWith('frontend.')).length).toBe(8);
     expect(factValues.filter((kind) => kind.startsWith('electron.')).length).toBe(8);
     expect(factValues.filter((kind) => kind.startsWith('server-config.')).length).toBe(7);
     expect(factValues.filter((kind) => kind.startsWith('generic.')).length).toBe(1);
-    expect(factValues.length - 24).toBe(5);
+    expect(factValues.filter((kind) => kind.startsWith('go-binary.')).length).toBe(3);
+    expect(factValues.length - 24).toBe(8);
     expect(design).toContain(
-      '29 constants (5 website + 8 frontend + 8 electron + 7 server-config + 1 generic-secrets)',
+      '32 constants (5 website + 8 frontend + 8 electron + 7 server-config + 1 generic-secrets + 3 go-binary)',
     );
     for (const pack of packs) {
       for (const rule of pack.rules) {
@@ -433,6 +442,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
       electron: '§G',
       'server-config': '§H',
       'generic-secrets': '§I',
+      'go-binary': '§J',
     };
     packs.forEach((pack, index) => {
       const row = summaryTable.rows[index];

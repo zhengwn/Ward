@@ -111,6 +111,7 @@ describe('go-binary parser offline boundaries', () => {
     for (const expected of [
       'buildinfo.ts',
       'containers.ts',
+      'index.ts',
       'modinfo.ts',
       'parser.ts',
       'reader.ts',
@@ -118,13 +119,19 @@ describe('go-binary parser offline boundaries', () => {
     ]) {
       expect(files).toContain(path.join(goBinaryDir, expected));
     }
-    // PR 7-1 is the parser core only; adapter entry is added by PR 7-2.
-    expect(files).not.toContain(path.join(goBinaryDir, 'index.ts'));
     for (const file of files) {
       const source = readFileSync(path.join(src, file), 'utf8');
       expect(offlineViolations(source), file).toEqual([]);
       expect(wholeFileReadOrWriteViolations(source), file).toEqual([]);
     }
+  });
+
+  it('checks the go-binary rule pack offline and pure boundaries', () => {
+    const ruleFile = path.join(src, 'rules/packs/go-binary.ts');
+    const source = readFileSync(ruleFile, 'utf8');
+    expect(offlineViolations(source), ruleFile).toEqual([]);
+    expect(wholeFileReadOrWriteViolations(source), ruleFile).toEqual([]);
+    expect(source).not.toMatch(/from ['"]node:/);
   });
 
   it.each([

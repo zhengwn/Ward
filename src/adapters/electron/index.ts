@@ -39,7 +39,7 @@ function sanitizeAdapterError(error: WardError): WardError {
 function rulesProperty(): JsonObject {
   return {
     description:
-      'Rule selection: omit or "default" runs all 5 built-in rule packs (124 rules; only the electron pack matches electron.* facts from this tool, so other packs evaluate with no matches); "none" returns observations only; a pack id (e.g. "electron"), a rule id, or an array of pack/rule ids selects specific rules. Unknown pack or rule ids fail with INVALID_ARGUMENT and list available ids in details.availablePacks/details.availableRules.',
+      'Rule selection: omit or "default" runs all 6 built-in rule packs (147 rules; only the electron pack matches electron.* facts from this tool, so other packs evaluate with no matches); "none" returns observations only; a pack id (e.g. "electron"), a rule id, or an array of pack/rule ids selects specific rules. Unknown pack or rule ids fail with INVALID_ARGUMENT and list available ids in details.availablePacks/details.availableRules.',
     oneOf: [
       { type: 'string', minLength: 1 },
       {

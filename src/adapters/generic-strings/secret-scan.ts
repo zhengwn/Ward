@@ -111,7 +111,7 @@ export const secretScanTool: ToolDescriptor = {
       },
       rules: {
         description:
-          'Rule selection: omit or "default" runs all 5 built-in rule packs (124 rules; only generic-secrets matches generic.secret facts from this scan, so other packs evaluate with no matches); "none" returns observations only (rulesEvaluated=0, rulePacks=[]); a pack id (e.g. "generic-secrets"), a rule id (e.g. "generic-secrets.private-key"), or an array of pack/rule ids selects specific rules. Unknown ids fail with INVALID_ARGUMENT and list available ids in details.availablePacks/details.availableRules.',
+          'Rule selection: omit or "default" runs all 6 built-in rule packs (147 rules; only generic-secrets matches generic.secret facts from this scan, so other packs evaluate with no matches); "none" returns observations only (rulesEvaluated=0, rulePacks=[]); a pack id (e.g. "generic-secrets"), a rule id (e.g. "generic-secrets.private-key"), or an array of pack/rule ids selects specific rules. Unknown ids fail with INVALID_ARGUMENT and list available ids in details.availablePacks/details.availableRules.',
         oneOf: [
           { type: 'string', minLength: 1 },
           {

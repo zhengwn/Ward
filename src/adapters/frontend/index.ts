@@ -28,7 +28,7 @@ import type { ScannedTextFile } from './collect.js';
 import { MAX_SNIPPET_LENGTH } from './snippet.js';
 
 const RULES_DESCRIPTION =
-  'Rule selection: omit or "default" runs all 5 built-in rule packs (124 rules; only the frontend pack matches frontend.* facts from this tool, so other packs evaluate with no matches); "none" returns observations only (rulesEvaluated=0, rulePacks=[]); a pack id (e.g. "frontend"), a rule id (e.g. "frontend.secret.private-key"), or an array of pack/rule ids selects specific rules. Unknown ids fail with INVALID_ARGUMENT and list available ids in details.availablePacks/details.availableRules.';
+  'Rule selection: omit or "default" runs all 6 built-in rule packs (147 rules; only the frontend pack matches frontend.* facts from this tool, so other packs evaluate with no matches); "none" returns observations only (rulesEvaluated=0, rulePacks=[]); a pack id (e.g. "frontend"), a rule id (e.g. "frontend.secret.private-key"), or an array of pack/rule ids selects specific rules. Unknown ids fail with INVALID_ARGUMENT and list available ids in details.availablePacks/details.availableRules.';
 
 function rulesProperty(): JsonObject {
   return {

@@ -19,10 +19,10 @@ const SCOPE_DESCRIPTION =
   'Authorized host allow-list: exact hostnames or *.example.com subdomain wildcards (no scheme, port, path or whitespace). The target host must be included; requests and redirects to hosts outside this list are never sent. IPv6 literals (e.g. [::1]) are not supported and are rejected.';
 
 const AUDIT_RULES_DESCRIPTION =
-  'Rule selection: omit or "default" runs all 5 built-in rule packs (124 rules; only the website pack matches http/tls facts from this tool, so other packs evaluate with no matches); "none" returns observations only; a pack id (e.g. "website"), a rule id (e.g. "web.headers.missing-hsts"), or an array of pack/rule ids selects specific rules. Unknown ids fail with INVALID_ARGUMENT and list available ids in details.availablePacks/details.availableRules.';
+  'Rule selection: omit or "default" runs all 6 built-in rule packs (147 rules; only the website pack matches http/tls facts from this tool, so other packs evaluate with no matches); "none" returns observations only; a pack id (e.g. "website"), a rule id (e.g. "web.headers.missing-hsts"), or an array of pack/rule ids selects specific rules. Unknown ids fail with INVALID_ARGUMENT and list available ids in details.availablePacks/details.availableRules.';
 
 const TLS_RULES_DESCRIPTION =
-  'Rule selection: omit or "default" runs all 5 built-in rule packs (124 rules; only the website pack matches http/tls facts from this tool, so other packs evaluate with no matches); "none" returns observations only; a website rule pack id (e.g. "website"), a website rule id (e.g. "web.tls.legacy-protocol"), or an array of pack/rule ids selects specific rules. Unknown ids fail with INVALID_ARGUMENT and list available ids in details.availablePacks/details.availableRules.';
+  'Rule selection: omit or "default" runs all 6 built-in rule packs (147 rules; only the website pack matches http/tls facts from this tool, so other packs evaluate with no matches); "none" returns observations only; a website rule pack id (e.g. "website"), a website rule id (e.g. "web.tls.legacy-protocol"), or an array of pack/rule ids selects specific rules. Unknown ids fail with INVALID_ARGUMENT and list available ids in details.availablePacks/details.availableRules.';
 
 function scopeProperty(): JsonObject {
   return {
