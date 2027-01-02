@@ -50,6 +50,18 @@ export interface HttpRedirectHop {
   location: string | null;
 }
 
+/** An HTTPS-to-HTTP redirect downgrade that was blocked and not followed. */
+export type HttpBlockedDowngrade = {
+  /** HTTPS URL that returned the redirect response. */
+  url: string;
+  /** 3xx response status. */
+  status: number;
+  /** Bounded, sanitized Location header value, if present. */
+  location: string | null;
+  /** Sanitized plain-HTTP redirect target that was not requested. */
+  targetUrl: string;
+};
+
 /** Payload for the "http.response" fact kind. */
 export interface HttpResponseFactData {
   /** Requested target URL. */
@@ -74,6 +86,8 @@ export interface HttpResponseFactData {
     reflected: boolean;
   };
   redirectChain: HttpRedirectHop[];
+  /** HTTPS-to-HTTP redirect downgrade that was blocked and not followed; null when none occurred. */
+  blockedDowngrade: HttpBlockedDowngrade | null;
   /** True when the root body looks like a directory listing (e.g. contains "Index of /"). */
   directoryListing: boolean;
   bodyBytesRead: number;

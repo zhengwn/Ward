@@ -13,6 +13,7 @@ import { WARD_VERSION } from '../../core/version.js';
 import { evaluateRules } from '../../rules/engine.js';
 import { FACT_KINDS } from '../../rules/facts.js';
 import type {
+  HttpBlockedDowngrade,
   HttpCookieFactData,
   HttpProbeFactData,
   HttpProbeIndicators,
@@ -74,6 +75,32 @@ const ROOT_HEADERS: Record<string, string> = {
   ...BASE_HEADERS,
   Origin: PROBE_ORIGIN,
 };
+
+export interface ProbeOriginResolution {
+  /** Base origin used for the fixed exposure probes. */
+  origin: string;
+  /** True when the final URL origin was used; false when falling back to the original origin. */
+  usedFinalOrigin: boolean;
+}
+
+/**
+ * Choose the base origin for the fixed exposure probes. After in-scope root
+ * redirects, probes target the final http(s) URL origin when its host is still
+ * in scope; otherwise the original target origin is retained.
+ */
+export function resolveProbeOrigin(
+  finalUrl: URL,
+  originalOrigin: string,
+  scope: readonly string[],
+): ProbeOriginResolution {
+  if (
+    (finalUrl.protocol === 'http:' || finalUrl.protocol === 'https:') &&
+    hostInScope(finalUrl.hostname, scope)
+  ) {
+    return { origin: finalUrl.origin, usedFinalOrigin: true };
+  }
+  return { origin: originalOrigin, usedFinalOrigin: false };
+}
 
 interface RawHttpResponse {
   status: number;
@@ -394,6 +421,7 @@ export async function executeWebsiteAudit(context: ToolContext): Promise<ToolOut
   let currentUrl = parsedTarget;
   let response = await sendCounted(currentUrl, ROOT_HEADERS);
   const redirectChain: Array<{ url: string; status: number; location: string | null }> = [];
+  let blockedDowngrade: HttpBlockedDowngrade | null = null;
   let redirectsFollowed = 0;
 
   while (response.status >= 300 && response.status <= 399) {
@@ -425,6 +453,23 @@ export async function executeWebsiteAudit(context: ToolContext): Promise<ToolOut
     if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') {
       runLimitations.push(
         `Blocked redirect from "${safeCurrentUrl}" to "${safeNextUrl}": scheme "${nextUrl.protocol}" is not http(s); redirect was not followed.`,
+      );
+      truncated = true;
+      break;
+    }
+
+    if (currentUrl.protocol === 'https:' && nextUrl.protocol === 'http:') {
+      blockedDowngrade = {
+        url: safeCurrentUrl,
+        status: response.status,
+        location: boundText(
+          sanitizeLocationForOutput(location, currentUrl),
+          MAX_HEADER_VALUE_LENGTH,
+        ),
+        targetUrl: safeNextUrl,
+      };
+      runLimitations.push(
+        `Blocked redirect from "${safeCurrentUrl}" to "${safeNextUrl}": HTTPS-to-HTTP redirect downgrade is not followed and no plaintext request was sent.`,
       );
       truncated = true;
       break;
@@ -496,6 +541,7 @@ export async function executeWebsiteAudit(context: ToolContext): Promise<ToolOut
     headers,
     cors,
     redirectChain,
+    blockedDowngrade,
     directoryListing,
     bodyBytesRead: response.body.length,
     bodyTruncated: response.bodyTruncated,
@@ -508,6 +554,10 @@ export async function executeWebsiteAudit(context: ToolContext): Promise<ToolOut
     snippet,
     note: `Root GET response headers for "${finalUrl}"; selected header values are bounded and Set-Cookie values are never included.${
       redirectChain.length > 0 ? ` Followed ${redirectChain.length} in-scope redirect(s).` : ''
+    }${
+      blockedDowngrade !== null
+        ? ` Blocked HTTPS-to-HTTP redirect downgrade to "${blockedDowngrade.targetUrl}"; the plaintext URL was not requested.`
+        : ''
     }`,
     extra: {
       method: 'GET',
@@ -518,6 +568,7 @@ export async function executeWebsiteAudit(context: ToolContext): Promise<ToolOut
         status: hop.status,
         location: hop.location,
       })),
+      blockedDowngrade,
       cors: {
         allowOrigin: cors.allowOrigin,
         allowCredentials: cors.allowCredentials,
@@ -593,7 +644,13 @@ export async function executeWebsiteAudit(context: ToolContext): Promise<ToolOut
     facts.push({ kind: FACT_KINDS.HTTP_COOKIE, observationId, data: cookieData });
   }
 
-  const probeOrigin = parsedTarget.origin;
+  const probeOriginResolution = resolveProbeOrigin(currentUrl, parsedTarget.origin, scope);
+  const probeOrigin = probeOriginResolution.origin;
+  if (!probeOriginResolution.usedFinalOrigin) {
+    runLimitations.push(
+      `Final URL "${finalUrl}" cannot be used as the exposure-probe base origin; probes use the original target origin "${probeOrigin}".`,
+    );
+  }
   let probesAttempted = 0;
   let probesSkipped = 0;
   for (let index = 0; index < PROBE_PATHS.length; index += 1) {

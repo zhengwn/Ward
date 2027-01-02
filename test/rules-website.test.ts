@@ -100,6 +100,7 @@ function hardenedResponse(overrides: Partial<HttpResponseFactData> = {}): HttpRe
       reflected: false,
     },
     redirectChain: [],
+    blockedDowngrade: null,
     directoryListing: false,
     bodyBytesRead: 1024,
     bodyTruncated: false,
@@ -1103,6 +1104,32 @@ describe('website rule pack', () => {
         expect(() => rule.evaluate(emptyFact, { timestamp: FIXED_TIME })).not.toThrow();
         expect(() => rule.evaluate(nullFact, { timestamp: FIXED_TIME })).not.toThrow();
       }
+    });
+  });
+
+  describe('HTTPS downgrade handling', () => {
+    it('does not report https-redirect-missing when an HTTPS-to-HTTP downgrade was blocked', () => {
+      const observationId = 'website_audit:obs:http-downgrade';
+      const response: HttpResponseFactData = {
+        ...hardenedResponse(),
+        status: 302,
+        headers: { ...hardenedResponse().headers, 'content-type': 'application/json' },
+        blockedDowngrade: {
+          url: 'https://example.com/',
+          status: 302,
+          location: 'http://example.com/',
+          targetUrl: 'http://example.com/',
+        },
+      };
+      const output = run(
+        'website_audit',
+        [ruleFact(FACT_KINDS.HTTP_RESPONSE, observationId, response)],
+        [httpObservation(observationId, 'https://example.com/')],
+        { selection: ['web.transport.https-redirect-missing'] },
+      );
+      expect(output.conclusions).toEqual([]);
+      expect(output.rulesEvaluated).toBe(1);
+      expect(output.rulesMatched).toBe(0);
     });
   });
 
