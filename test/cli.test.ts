@@ -17,7 +17,7 @@ import type {
   ToolCatalogEntry,
   ToolRunResult,
 } from '../src/core/index.js';
-import { renderTools } from '../src/cli/render.js';
+import { renderError, renderTools } from '../src/cli/render.js';
 
 const distCli = fileURLToPath(new URL('../dist/cli/main.js', import.meta.url));
 
@@ -248,6 +248,40 @@ describe('ward CLI', () => {
     expect(output).toContain('    - Limited.');
   });
 
+  it('describes oneOf/anyOf union argument types instead of any', () => {
+    const genericTools = runCli('tools', 'generic-file');
+    expect(genericTools.status).toBe(0);
+    expect(genericTools.stdout).toContain('rules  string | string[]');
+    expect(genericTools.stdout).not.toContain('rules  any');
+
+    const output = renderTools([
+      {
+        tool: {
+          name: 'union_tool',
+          description: 'A tool with union arguments.',
+          returns: 'Nothing.',
+          readOnly: true,
+          limitations: ['Limited.'],
+          inputSchema: {
+            type: 'object',
+            properties: {
+              filter: {
+                anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+                description: 'Filter values.',
+              },
+            },
+          },
+        },
+        adapterId: 'test-adapter',
+        adapterName: 'Test Adapter',
+        targetKinds: [{ id: 'test-kind', label: 'Test', description: 'Test kind' }],
+        externalTools: [],
+      },
+    ]);
+    expect(output).toContain('filter  string | string[]');
+    expect(output).not.toContain('filter  any');
+  });
+
   it('runs a tool with --json and deserializes the canonical result', () => {
     const outcome = runCli('run', 'generic_strings_extract', '--target', samplePath, '--json');
     expect(outcome.status).toBe(0);
@@ -318,6 +352,166 @@ describe('ward CLI', () => {
     expect(outcome.stdout).toContain('snippet="alpha"');
     expect(outcome.stdout).toContain('Limitations:');
     expect(outcome.stdout).toContain('Data:');
+  });
+
+  it('requires --kind for explicit-kind tools before target validation on files and directories', () => {
+    const nginxPath = path.join(workDir, 'nginx.conf');
+    writeFileSync(nginxPath, 'server {\n  listen 80;\n  autoindex on;\n}\n');
+
+    for (const target of [nginxPath, samplePath, dirPath]) {
+      const human = runCli('run', 'server_config_audit', '--target', target);
+      expect(human.status).toBe(2);
+      expect(human.stdout).toBe('');
+      expect(human.stderr).toContain('INVALID_ARGUMENT');
+      expect(human.stderr).toContain('--kind server-config');
+      expectNoStackTrace(human.stderr);
+
+      const json = runCli('run', 'server_config_audit', '--target', target, '--json');
+      expect(json.status).toBe(2);
+      expect(json.stdout).toBe('');
+      const payload = parseErrorPayload(json.stderr);
+      expect(payload.error.code).toBe('INVALID_ARGUMENT');
+      expect(payload.error.details).toMatchObject({
+        field: 'kind',
+        tool: 'server_config_audit',
+        allowedKinds: ['server-config'],
+      });
+      expect(payload.error.hint).toContain('--kind server-config');
+      expect(payload.error.hint).toContain('file or directory');
+    }
+
+    const frontendFile = runCli('run', 'frontend_audit', '--target', samplePath, '--json');
+    expect(frontendFile.status).toBe(2);
+    const frontendFilePayload = parseErrorPayload(frontendFile.stderr);
+    expect(frontendFilePayload.error.details).toMatchObject({
+      field: 'kind',
+      tool: 'frontend_audit',
+      allowedKinds: ['web-frontend', 'javascript-bundle'],
+    });
+    expect(frontendFilePayload.error.hint).toContain('--kind');
+
+    const frontendDir = runCli('run', 'frontend_audit', '--target', dirPath, '--json');
+    expect(frontendDir.status).toBe(2);
+    expect(parseErrorPayload(frontendDir.stderr).error.code).toBe('INVALID_ARGUMENT');
+
+    // Explicit but wrong kind still resolves the wrong adapter and reports TOOL_NOT_FOUND.
+    const wrongKind = runCli(
+      'run',
+      'server_config_audit',
+      '--target',
+      nginxPath,
+      '--kind',
+      'generic-file',
+      '--json',
+    );
+    expect(wrongKind.status).toBe(4);
+    expect(parseErrorPayload(wrongKind.stderr).error.code).toBe('TOOL_NOT_FOUND');
+
+    // Unknown --kind remains TARGET_UNSUPPORTED, and plain file-only tools keep TARGET_NOT_A_FILE.
+    const unknownKind = runCli(
+      'run',
+      'server_config_audit',
+      '--target',
+      nginxPath,
+      '--kind',
+      'nope',
+      '--json',
+    );
+    expect(unknownKind.status).toBe(3);
+    expect(parseErrorPayload(unknownKind.stderr).error.code).toBe('TARGET_UNSUPPORTED');
+
+    const genericDir = runCli('run', 'generic_strings_extract', '--target', dirPath, '--json');
+    expect(genericDir.status).toBe(3);
+    expect(parseErrorPayload(genericDir.stderr).error.code).toBe('TARGET_NOT_A_FILE');
+  });
+
+  it('renders argument validation issue paths and messages in human mode', () => {
+    const human = runCli(
+      'run',
+      'generic_strings_extract',
+      '--target',
+      samplePath,
+      '--args',
+      '{"bogus":1}',
+    );
+    expect(human.status).toBe(2);
+    expect(human.stdout).toBe('');
+    expect(human.stderr).toContain('INVALID_ARGUMENT');
+    expect(human.stderr).toContain('details.issues:');
+    expect(human.stderr).toContain('bogus');
+    expect(human.stderr).toContain('additional properties');
+    expectNoStackTrace(human.stderr);
+
+    const json = runCli(
+      'run',
+      'generic_strings_extract',
+      '--target',
+      samplePath,
+      '--args',
+      '{"bogus":1}',
+      '--json',
+    );
+    expect(json.status).toBe(2);
+    const payload = parseErrorPayload(json.stderr);
+    expect(payload.error.code).toBe('INVALID_ARGUMENT');
+    const details = payload.error.details as {
+      tool?: string;
+      issues?: Array<{ path?: string; message?: string }>;
+    };
+    expect(details.tool).toBe('generic_strings_extract');
+    expect(JSON.stringify(details.issues)).toContain('bogus');
+
+    const rendered = renderError({
+      error: {
+        code: 'INVALID_ARGUMENT',
+        message: 'Invalid arguments for tool "x"',
+        hint: 'Fix arguments.',
+        details: {
+          tool: 'x',
+          issues: Array.from({ length: 25 }, (_, index) => ({
+            path: `/field${String(index)}`,
+            message: '/field0: API_TOKEN=SuperSecret12345 ' + 'x'.repeat(400),
+          })),
+        },
+      },
+    });
+    expect(rendered).toContain('details.issues:');
+    expect(rendered).toContain('and 5 more issue(s)');
+    expect(rendered).not.toContain('SuperSecret12345');
+    expect(rendered.split('\n').every((line) => line.length <= 300)).toBe(true);
+  });
+
+  it('renders per-finding limitations in human-readable results', () => {
+    const nginxPath = path.join(workDir, 'nginx.conf');
+    writeFileSync(nginxPath, 'server {\n  listen 80;\n  autoindex on;\n}\n');
+    const outcome = runCli(
+      'run',
+      'server_config_audit',
+      '--target',
+      nginxPath,
+      '--kind',
+      'server-config',
+      '--args',
+      '{"rules":"none"}',
+    );
+    expect(outcome.status).toBe(0);
+    expect(outcome.stderr).toBe('');
+    expect(outcome.stdout).toContain('Findings (');
+    expect(outcome.stdout).toContain('limitation: Local read-only offline static analysis only');
+
+    const json = runCli(
+      'run',
+      'server_config_audit',
+      '--target',
+      nginxPath,
+      '--kind',
+      'server-config',
+      '--args',
+      '{"rules":"none"}',
+      '--json',
+    );
+    const result = deserializeResult(json.stdout);
+    expect(result.findings[0]?.limitations.length).toBeGreaterThan(0);
   });
 
   it('rejects invalid --args values with INVALID_ARGUMENT and exit 2', () => {

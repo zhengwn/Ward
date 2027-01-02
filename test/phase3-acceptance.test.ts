@@ -2733,17 +2733,29 @@ describe('phase 3 acceptance: CLI end to end', () => {
       bundlePath,
       '--json',
     ]);
-    expect(missingKindFile.status).toBe(4);
+    expect(missingKindFile.status).toBe(2);
     expect(missingKindFile.stdout).toBe('');
     const missingKindFilePayload = expectErrorPayload(missingKindFile.stderr);
-    expect(missingKindFilePayload.error.code).toBe('TOOL_NOT_FOUND');
-    expect(missingKindFilePayload.error.details?.['kind']).toBe('generic-file');
-    expect(missingKindFilePayload.error.hint).toContain('generic_strings_extract');
+    expect(missingKindFilePayload.error.code).toBe('INVALID_ARGUMENT');
+    expect(missingKindFilePayload.error.details).toMatchObject({
+      field: 'kind',
+      tool: 'frontend_audit',
+      allowedKinds: ['web-frontend', 'javascript-bundle'],
+    });
+    expect(missingKindFilePayload.error.hint).toContain('--kind');
+    expect(missingKindFilePayload.error.hint).toContain('web-frontend');
+    expect(missingKindFilePayload.error.hint).toContain('javascript-bundle');
 
     const missingKindDir = await runCli(['run', 'frontend_audit', '--target', root, '--json']);
-    expect(missingKindDir.status).toBe(3);
+    expect(missingKindDir.status).toBe(2);
     expect(missingKindDir.stdout).toBe('');
-    expect(expectErrorPayload(missingKindDir.stderr).error.code).toBe('TARGET_NOT_A_FILE');
+    const missingKindDirPayload = expectErrorPayload(missingKindDir.stderr);
+    expect(missingKindDirPayload.error.code).toBe('INVALID_ARGUMENT');
+    expect(missingKindDirPayload.error.details).toMatchObject({
+      field: 'kind',
+      tool: 'frontend_audit',
+      allowedKinds: ['web-frontend', 'javascript-bundle'],
+    });
 
     const unknownKind = await runCli([
       'run',

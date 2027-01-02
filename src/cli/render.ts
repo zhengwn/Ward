@@ -8,7 +8,12 @@ import type {
   ToolCatalogEntry,
   ToolRunResult,
 } from '../core/index.js';
+import { redactSecretsInText } from '../adapters/shared/secrets.js';
+import { boundText } from '../adapters/shared/text.js';
 import type { CliCommand } from './args.js';
+
+const MAX_ERROR_ISSUES = 20;
+const MAX_ERROR_DETAIL_CHARS = 200;
 
 function isJsonRecord(value: JsonValue | undefined): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -79,9 +84,54 @@ export function commandUsage(command: CliCommand): string {
   }
 }
 
+function sanitizeErrorDetail(value: string): string {
+  const whole = redactSecretsInText(value, { extendedAssignments: true });
+  // A second pass per whitespace token catches assignments preceded by a
+  // benign `label: KEY=value` prefix that the whole-string scan can consume.
+  const tokenized = whole
+    .split(/\s+/)
+    .map((token) => redactSecretsInText(token, { extendedAssignments: true }))
+    .join(' ');
+  return boundText(tokenized.trim(), MAX_ERROR_DETAIL_CHARS);
+}
+
+function renderErrorDetails(details: JsonObject | undefined): string[] {
+  if (details === undefined) return [];
+  const lines: string[] = [];
+  const issues = details['issues'];
+  if (Array.isArray(issues)) {
+    const rendered: string[] = [];
+    for (const rawIssue of issues.slice(0, MAX_ERROR_ISSUES)) {
+      if (!isJsonRecord(rawIssue)) continue;
+      const rawPath = rawIssue['path'];
+      const rawMessage = rawIssue['message'];
+      const issuePath =
+        typeof rawPath === 'string' && rawPath.length > 0 ? sanitizeErrorDetail(rawPath) : '/';
+      const issueMessage = typeof rawMessage === 'string' ? sanitizeErrorDetail(rawMessage) : '';
+      rendered.push(issueMessage.length > 0 ? `${issuePath}: ${issueMessage}` : issuePath);
+    }
+    if (rendered.length > 0) {
+      lines.push('details.issues:');
+      for (const issue of rendered) lines.push(`  - ${issue}`);
+      if (issues.length > MAX_ERROR_ISSUES) {
+        lines.push(`  - ... and ${String(issues.length - MAX_ERROR_ISSUES)} more issue(s)`);
+      }
+    }
+  }
+  const allowedKinds = details['allowedKinds'];
+  if (Array.isArray(allowedKinds)) {
+    const names = allowedKinds.filter((item): item is string => typeof item === 'string');
+    if (names.length > 0) {
+      lines.push(`details.allowedKinds: ${names.map(sanitizeErrorDetail).join(', ')}`);
+    }
+  }
+  return lines;
+}
+
 export function renderError(payload: ErrorPayload): string {
   const lines = [`ward: error [${payload.error.code}]: ${payload.error.message}`];
   if (payload.error.hint !== undefined) lines.push(`hint: ${payload.error.hint}`);
+  lines.push(...renderErrorDetails(payload.error.details));
   return lines.join('\n') + '\n';
 }
 
@@ -124,9 +174,38 @@ function describeType(value: JsonValue | undefined): string {
   return 'any';
 }
 
+function describeSchemaType(schema: JsonObject, depth = 0): string {
+  const direct = describeType(schema['type']);
+  if (direct !== 'any') {
+    if (schema['type'] === 'array') {
+      const items = schema['items'];
+      if (isJsonRecord(items)) {
+        const itemType = describeSchemaType(items, depth + 1);
+        if (itemType !== 'any') {
+          return itemType.includes(' | ') ? `(${itemType})[]` : `${itemType}[]`;
+        }
+      }
+      return 'array';
+    }
+    return direct;
+  }
+  if (depth >= 4) return 'any';
+  const variantsRaw = schema['oneOf'] ?? schema['anyOf'];
+  if (Array.isArray(variantsRaw)) {
+    const names: string[] = [];
+    for (const variant of variantsRaw) {
+      if (!isJsonRecord(variant)) continue;
+      const name = describeSchemaType(variant, depth + 1);
+      if (name !== 'any' && !names.includes(name)) names.push(name);
+    }
+    if (names.length > 0) return names.join(' | ');
+  }
+  return 'any';
+}
+
 function formatArgument(name: string, rawSchema: JsonValue | undefined, required: boolean): string {
   const schema: JsonObject = isJsonRecord(rawSchema) ? rawSchema : {};
-  const type = describeType(schema['type']);
+  const type = describeSchemaType(schema);
   const flags: string[] = [];
   if (required) flags.push('required');
   const enumValues = schema['enum'];
@@ -265,6 +344,9 @@ export function renderRunResult(result: ToolRunResult): string {
         for (const link of finding.remediation.links ?? []) {
           lines.push(`       link: ${link}`);
         }
+      }
+      for (const limitation of finding.limitations) {
+        lines.push(`       limitation: ${limitation}`);
       }
       lines.push(`       data: ${canonicalJson(finding.data)}`);
     });

@@ -196,12 +196,14 @@ export function collectServerConfig(input: CollectServerConfigInput): CollectSer
   const counts = emptyFormatRecord();
   const filesByFormat = emptyFormatRecord();
   const moduleLimitations: string[] = [];
+  const candidatePaths = new Set(input.files.map((file) => file.relativePath));
   let filesScanned = 0;
   let bytesRead = 0;
   let parseErrors = 0;
   let unsupported = 0;
   let capHit = false;
   let analysisTruncated = false;
+  let composeBaseDuplicate = false;
 
   for (const file of input.files) {
     const format = classifyServerConfigFormat(file.relativePath, file.content);
@@ -272,6 +274,20 @@ export function collectServerConfig(input: CollectServerConfigInput): CollectSer
         typeof finding.factKind === 'string' && finding.factKind.length > 0
           ? finding.factKind
           : fallbackFactKind;
+      if (format === 'compose') {
+        // Findings inherited through a cross-file `extends` point data.file at
+        // the base file. When that base file is also a candidate in the same
+        // directory scan it is audited on its own, so the same base line is
+        // reported twice under different services/finding ids.
+        const rawReferenced = isRecordObject(finding.data) ? finding.data['file'] : undefined;
+        if (
+          typeof rawReferenced === 'string' &&
+          rawReferenced !== file.relativePath &&
+          candidatePaths.has(rawReferenced)
+        ) {
+          composeBaseDuplicate = true;
+        }
+      }
       const sanitized = sanitizeFinding(finding, factKind, file.relativePath, file.content);
       const nextIndex = counts[format] + 1;
       counts[format] = nextIndex;
@@ -296,9 +312,29 @@ export function collectServerConfig(input: CollectServerConfigInput): CollectSer
   for (const limitation of input.walkerLimitations ?? []) {
     if (typeof limitation !== 'string') continue;
     if (limitation.trim().length === 0) continue;
+    if (unsupported > 0 && limitation.includes('(maxFiles limit)')) {
+      // The walker's maxFiles cap counts candidate files it read before
+      // classification; spell out recognized vs unrecognized so the message
+      // agrees with data.filesScanned when unrecognized candidates were read.
+      limitations.push(
+        'Stopped scanning after ' +
+          String(input.files.length) +
+          ' candidate file(s) (maxFiles limit); ' +
+          String(filesScanned) +
+          ' recognized and analyzed, ' +
+          String(unsupported) +
+          ' unrecognized; remaining files were not scanned.',
+      );
+      continue;
+    }
     limitations.push(redactSecretsInText(limitation));
   }
   for (const limitation of moduleLimitations) limitations.push(limitation);
+  if (composeBaseDuplicate) {
+    limitations.push(
+      'Compose extends findings may be duplicated in directory targets: the referenced base Compose file is also audited as a standalone file, so inherited findings can appear once for the base service and again for each extending service (different finding ids/services); deduplicate by evidence source and line when counting.',
+    );
+  }
   if (unsupported > 0) {
     limitations.push(
       'Skipped ' +

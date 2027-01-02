@@ -1348,6 +1348,30 @@ describe('directory guardrails', () => {
     expect(result.summary).toContain('truncated');
   });
 
+  it('clarifies candidate vs recognized counts when maxFiles stops after an unrecognized file', async () => {
+    const root = makeTempDir();
+    writeFixtureFile(root, 'a-invalid.yaml', 'not: [valid\n');
+    writeFixtureFile(root, 'nginx.conf', CLEAN_NGINX);
+    const result = await runAudit(root, { rules: 'none', maxFiles: 1 });
+    validateToolRunResult(result);
+    const data = dataOf(result);
+    expect(data['filesScanned']).toBe(0);
+    expect(data['filesSkipped']).toBe(1);
+    expect(data['truncated']).toBe(true);
+    expectFormatCounts(data['filesByFormat'], {});
+    const dynamic = result.limitations.slice(serverConfigAuditTool.limitations.length);
+    expect(dynamic).toContain(
+      'Stopped scanning after 1 candidate file(s) (maxFiles limit); 0 recognized and analyzed, 1 unrecognized; remaining files were not scanned.',
+    );
+    expect(dynamic).not.toContain(
+      'Stopped scanning after 1 file(s) (maxFiles limit); remaining files were not scanned.',
+    );
+    expect(dynamic).toContain(
+      'Skipped 1 file(s) not recognized as a supported server-config format.',
+    );
+    expect(result.summary).toContain('truncated');
+  });
+
   it('enforces maxTotalBytes and reports truncation', async () => {
     const root = makeTempDir();
     const content = CLEAN_NGINX + '# ' + 'a'.repeat(450) + '\n';
