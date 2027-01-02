@@ -52,6 +52,13 @@ function parseTime(value: string | null): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+interface BlockedDowngradeView {
+  url: string | null;
+  status: number | null;
+  location: string | null;
+  targetUrl: string | null;
+}
+
 interface HttpResponseView {
   url: string | null;
   finalUrl: string | null;
@@ -65,7 +72,18 @@ interface HttpResponseView {
     reflected: boolean;
   };
   redirectChainLength: number;
+  blockedDowngrade: BlockedDowngradeView | null;
   directoryListing: boolean;
+}
+
+function parseBlockedDowngrade(value: unknown): BlockedDowngradeView | null {
+  if (!isRecord(value)) return null;
+  return {
+    url: stringOrNull(value['url']),
+    status: numberOrNull(value['status']),
+    location: stringOrNull(value['location']),
+    targetUrl: stringOrNull(value['targetUrl']),
+  };
 }
 
 function parseHttpResponse(fact: { data: JsonObject }): HttpResponseView {
@@ -89,6 +107,7 @@ function parseHttpResponse(fact: { data: JsonObject }): HttpResponseView {
       reflected: cors['reflected'] === true,
     },
     redirectChainLength: Array.isArray(raw['redirectChain']) ? raw['redirectChain'].length : 0,
+    blockedDowngrade: parseBlockedDowngrade(raw['blockedDowngrade']),
     directoryListing: raw['directoryListing'] === true,
   };
 }
@@ -99,6 +118,8 @@ interface CookieView {
   secure: boolean;
   httpOnly: boolean;
   sameSite: string | null;
+  domain: string | null;
+  path: string | null;
 }
 
 function parseCookie(fact: { data: JsonObject }): CookieView {
@@ -109,6 +130,8 @@ function parseCookie(fact: { data: JsonObject }): CookieView {
     secure: raw['secure'] === true,
     httpOnly: raw['httpOnly'] === true,
     sameSite: stringOrNull(raw['sameSite']),
+    domain: nonEmptyOrNull(stringOrNull(raw['domain'])),
+    path: nonEmptyOrNull(stringOrNull(raw['path'])),
   };
 }
 
@@ -149,6 +172,12 @@ interface CertificateView {
   validFrom: string | null;
   validTo: string | null;
   fingerprintSha256: string | null;
+  signatureAlgorithm: string | null;
+  publicKeyType: string | null;
+  publicKeyBits: number | null;
+  namedCurve: string | null;
+  selfSigned: boolean | null;
+  chainLength: number | null;
 }
 
 interface TlsHandshakeView {
@@ -173,6 +202,12 @@ function parseCertificate(value: unknown): CertificateView | null {
     validFrom: stringOrNull(raw['validFrom']),
     validTo: stringOrNull(raw['validTo']),
     fingerprintSha256: stringOrNull(raw['fingerprintSha256']),
+    signatureAlgorithm: stringOrNull(raw['signatureAlgorithm']),
+    publicKeyType: stringOrNull(raw['publicKeyType']),
+    publicKeyBits: numberOrNull(raw['publicKeyBits']),
+    namedCurve: stringOrNull(raw['namedCurve']),
+    selfSigned: booleanOrNull(raw['selfSigned']),
+    chainLength: numberOrNull(raw['chainLength']),
   };
 }
 
@@ -233,10 +268,90 @@ function isHtmlLikeResponse(data: HttpResponseView): boolean {
   return mediaType === 'text/html' || mediaType === 'application/xhtml+xml';
 }
 
+/** Minimum recommended HSTS max-age: 180 days in seconds. */
+const HSTS_MIN_MAX_AGE = 15552000;
+/** Certificate expiry warning window: 30 days in milliseconds. */
+const CERTIFICATE_EXPIRY_WARNING_MS = 30 * 24 * 60 * 60 * 1000;
+const WEAK_SIGNATURE_ALGORITHM_HINTS: readonly string[] = ['md5', 'sha1'];
+const REFERRER_POLICY_WEAK_VALUES: readonly string[] = ['unsafe-url', 'no-referrer-when-downgrade'];
+
+type CspDirectiveMap = Map<string, string[]>;
+
+/**
+ * Parse a Content-Security-Policy header into a directive map (directive name
+ * lowercased, source tokens lowercased). Duplicate directives keep the first
+ * occurrence (browsers ignore later duplicates). Malformed or empty input
+ * yields an empty map.
+ */
+function parseCspDirectives(value: string | null): CspDirectiveMap {
+  const directives: CspDirectiveMap = new Map();
+  if (value === null) return directives;
+  for (const rawDirective of value.split(';')) {
+    const trimmed = rawDirective.trim();
+    if (trimmed.length === 0) continue;
+    const tokens = trimmed.split(/\s+/);
+    const name = (tokens[0] ?? '').toLowerCase();
+    if (name.length === 0 || directives.has(name)) continue;
+    directives.set(
+      name,
+      tokens.slice(1).map((token) => token.toLowerCase()),
+    );
+  }
+  return directives;
+}
+
+function directiveTokens(directives: CspDirectiveMap, name: string): string[] | null {
+  return directives.get(name) ?? null;
+}
+
+interface HstsValue {
+  maxAge: number | null;
+  includeSubDomains: boolean;
+}
+
+/** Parse Strict-Transport-Security directives; returns null for an empty value. */
+function parseHsts(value: string | null): HstsValue | null {
+  if (value === null || value.trim() === '') return null;
+  let maxAge: number | null = null;
+  let includeSubDomains = false;
+  for (const rawDirective of value.split(';')) {
+    const directive = rawDirective.trim();
+    if (directive.length === 0) continue;
+    const eq = directive.indexOf('=');
+    const name = (eq >= 0 ? directive.slice(0, eq) : directive).trim().toLowerCase();
+    if (name === 'includesubdomains') {
+      includeSubDomains = true;
+      continue;
+    }
+    if (name === 'max-age' && eq >= 0) {
+      const rawValue = directive.slice(eq + 1).trim();
+      if (/^\d+$/.test(rawValue)) {
+        const parsed = Number(rawValue);
+        if (Number.isSafeInteger(parsed)) maxAge = parsed;
+      }
+    }
+  }
+  return { maxAge, includeSubDomains };
+}
+
+function isWeakSignatureAlgorithm(value: string | null): boolean {
+  if (value === null) return false;
+  const lower = value.toLowerCase();
+  return WEAK_SIGNATURE_ALGORITHM_HINTS.some((hint) => lower.includes(hint));
+}
+
+function isWeakPublicKey(publicKeyType: string | null, publicKeyBits: number | null): boolean {
+  if (publicKeyType === null || publicKeyBits === null) return false;
+  const type = publicKeyType.toLowerCase();
+  if (type === 'rsa' || type === 'rsa-pss') return publicKeyBits < 2048;
+  if (type === 'ec') return publicKeyBits < 256;
+  return false;
+}
+
 /** Deterministic website security baseline rule pack. */
 export const websiteRulePack: RulePack = {
   id: 'website',
-  version: '1.0.0',
+  version: '1.1.0',
   title: 'Website security baseline',
   description:
     'Deterministic baseline rules for HTTP response headers, cookie attributes, CORS policy, transport redirects, exposure indicators and the TLS certificate, protocol and cipher configuration.',
@@ -289,6 +404,71 @@ export const websiteRulePack: RulePack = {
       ],
     },
     {
+      id: 'web.headers.hsts-weak',
+      title: 'Strict-Transport-Security header is weak',
+      description:
+        'Strict-Transport-Security should use a max-age of at least 180 days (15552000 seconds), must not be disabled with max-age=0, and should include includeSubDomains.',
+      kind: 'web.header.weak',
+      severity: 'medium',
+      cwe: ['CWE-319'],
+      tags: ['web', 'headers', 'tls', 'hsts'],
+      confidence: 0.9,
+      appliesTo: FACT_KINDS.HTTP_RESPONSE,
+      evaluate(fact) {
+        const data = parseHttpResponse(fact);
+        if (!data.isHttps) return null;
+        const raw = nonEmptyOrNull(data.headers['strict-transport-security'] ?? null);
+        if (raw === null) return null;
+        const parsed = parseHsts(raw);
+        if (parsed === null) return null;
+        const issues: string[] = [];
+        if (parsed.maxAge === null) {
+          issues.push('max-age-missing');
+        } else if (parsed.maxAge === 0) {
+          issues.push('max-age-zero');
+        } else if (parsed.maxAge < HSTS_MIN_MAX_AGE) {
+          issues.push('max-age-too-short');
+        }
+        if (!parsed.includeSubDomains) issues.push('include-subdomains-missing');
+        if (issues.length === 0) return null;
+        return {
+          data: {
+            url: data.url,
+            finalUrl: data.finalUrl,
+            header: 'strict-transport-security',
+            maxAge: parsed.maxAge,
+            includeSubDomains: parsed.includeSubDomains,
+            issues,
+          },
+        };
+      },
+      remediation: {
+        summary:
+          'Use a strong HSTS policy: max-age=31536000; includeSubDomains once every subdomain serves HTTPS, and never max-age=0.',
+        steps: [
+          'Set Strict-Transport-Security: max-age=31536000; includeSubDomains (at least max-age=15552000; includeSubDomains) after confirming every subdomain supports HTTPS.',
+          'Remove max-age=0 or short max-age values that leave browsers able to fall back to plain HTTP.',
+          'Only add preload after the domain meets the HSTS preload requirements.',
+        ],
+        links: [
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security',
+          'https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html',
+          'https://www.rfc-editor.org/rfc/rfc6797',
+          'https://cwe.mitre.org/data/definitions/319.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Parsed the Strict-Transport-Security header of the fetched HTTPS response for max-age and includeSubDomains.',
+      },
+      limitations: [
+        'Weakness thresholds are fixed in this rule: max-age < 15552000 seconds (180 days, below the common one-year baseline), max-age=0, missing/invalid max-age, or missing includeSubDomains.',
+        'Checked only on the fetched HTTPS response; CDN or reverse-proxy header rewrites, host-specific policies and browser HSTS state are not observed.',
+        'A subdomain that does not support HTTPS may make includeSubDomains unsafe to enable; verify subdomains before remediation.',
+      ],
+    },
+    {
       id: 'web.headers.missing-csp',
       title: 'Content-Security-Policy header is missing',
       description:
@@ -334,6 +514,182 @@ export const websiteRulePack: RulePack = {
         'Evaluated only for HTML-like responses (Content-Type missing or text/html, application/xhtml+xml); non-HTML responses are skipped.',
         'Absence of the header is a configuration observation; it does not prove that cross-site scripting is exploitable on the site.',
         'A CDN or reverse proxy may add or remove the header before it reaches the client.',
+      ],
+    },
+    {
+      id: 'web.headers.csp-unsafe-sources',
+      title: 'Content-Security-Policy allows wildcard or insecure script sources',
+      description:
+        'Content-Security-Policy source lists for scripts/defaults should not use the wildcard * or insecure schemes (http:, data:) that weaken script injection protections.',
+      kind: 'web.header.weak',
+      severity: 'medium',
+      cwe: ['CWE-693'],
+      tags: ['web', 'headers', 'csp'],
+      confidence: 0.85,
+      appliesTo: FACT_KINDS.HTTP_RESPONSE,
+      evaluate(fact) {
+        const data = parseHttpResponse(fact);
+        const csp = nonEmptyOrNull(data.headers['content-security-policy'] ?? null);
+        if (csp === null) return null;
+        const directives = parseCspDirectives(csp);
+        if (directives.size === 0) return null;
+        const issues: string[] = [];
+        const wildcardDirectives = ['default-src', 'script-src', 'script-src-elem', 'object-src'];
+        const scriptSchemeDirectives = ['default-src', 'script-src', 'script-src-elem'];
+        for (const name of wildcardDirectives) {
+          const tokens = directiveTokens(directives, name);
+          if (tokens === null) continue;
+          for (const token of tokens) {
+            if (token === '*') issues.push(`${name}:*`);
+          }
+        }
+        for (const name of scriptSchemeDirectives) {
+          const tokens = directiveTokens(directives, name);
+          if (tokens === null) continue;
+          for (const token of tokens) {
+            if (token === 'http:' || token === 'data:') issues.push(`${name}:${token}`);
+          }
+        }
+        if (issues.length === 0) return null;
+        return {
+          data: {
+            url: data.url,
+            finalUrl: data.finalUrl,
+            header: 'content-security-policy',
+            issues: Array.from(new Set(issues)),
+          },
+        };
+      },
+      remediation: {
+        summary:
+          'Replace wildcard and scheme-only CSP sources in script/default directives with explicit trusted origins.',
+        steps: [
+          'Remove the bare * source from default-src/script-src/script-src-elem/object-src and list the exact origins the site loads from.',
+          "Remove http: and data: from script/default sources; serve scripts over HTTPS only and prefer 'self' with nonces or hashes.",
+          "Restrict object-src to 'none' and review every source-list directive before enforcing the policy.",
+        ],
+        links: [
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy',
+          'https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html',
+          'https://cwe.mitre.org/data/definitions/693.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Parsed the Content-Security-Policy header into directives and checked script/default/object source lists for * and http:/data: sources.',
+      },
+      limitations: [
+        'Checked only on the fetched response; directives inherited, assembled or rewritten by a CDN/edge worker or delivered via a <meta> tag are not observed.',
+        'The rule reports wildcard/scheme sources in script/default/object directives only; it does not perform full CSP semantics evaluation or prove exploitability.',
+        'A wildcard may be intentional on non-sensitive routes; verify the policy against the actual resource inventory before remediation.',
+      ],
+    },
+    {
+      id: 'web.headers.csp-missing-baseline',
+      title: 'Content-Security-Policy is missing baseline directives',
+      description:
+        'A Content-Security-Policy should define the baseline directives default-src, object-src, base-uri and frame-ancestors to limit script, plugin, base-URL and framing abuse.',
+      kind: 'web.header.weak',
+      severity: 'low',
+      cwe: ['CWE-693'],
+      tags: ['web', 'headers', 'csp'],
+      confidence: 0.8,
+      appliesTo: FACT_KINDS.HTTP_RESPONSE,
+      evaluate(fact) {
+        const data = parseHttpResponse(fact);
+        if (!isHtmlLikeResponse(data)) return null;
+        const csp = nonEmptyOrNull(data.headers['content-security-policy'] ?? null);
+        if (csp === null) return null;
+        const directives = parseCspDirectives(csp);
+        if (directives.size === 0) return null;
+        const baseline = ['default-src', 'object-src', 'base-uri', 'frame-ancestors'];
+        const missing = baseline.filter((name) => !directives.has(name));
+        if (missing.length === 0) return null;
+        return {
+          data: {
+            url: data.url,
+            finalUrl: data.finalUrl,
+            header: 'content-security-policy',
+            missing,
+          },
+        };
+      },
+      remediation: {
+        summary:
+          'Add the CSP baseline directives default-src, object-src, base-uri and frame-ancestors.',
+        steps: [
+          "Start from default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self' and tighten each directive to the site's actual needs.",
+          'Test the policy in Content-Security-Policy-Report-Only before enforcing it on all HTML responses.',
+        ],
+        links: [
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy',
+          'https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html',
+          'https://cwe.mitre.org/data/definitions/693.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Parsed the Content-Security-Policy header into directives and checked for default-src, object-src, base-uri and frame-ancestors.',
+      },
+      limitations: [
+        'Checked only on the fetched HTML-like response; older payloads that omit the Content-Type header are treated as HTML-like.',
+        'This is a baseline completeness check; a missing directive may be inherited differently by browser versions or covered by another policy header.',
+        'A CDN or reverse proxy may add or remove the header before it reaches the client.',
+      ],
+    },
+    {
+      id: 'web.headers.csp-report-only',
+      title: 'Content-Security-Policy-Report-Only header is present (not enforcing)',
+      description:
+        'Content-Security-Policy-Report-Only reports violations but does not enforce the policy; without an enforcing Content-Security-Policy it does not block script injection.',
+      kind: 'web.header.weak',
+      severity: 'low',
+      cwe: ['CWE-693'],
+      tags: ['web', 'headers', 'csp'],
+      confidence: 0.7,
+      appliesTo: FACT_KINDS.HTTP_RESPONSE,
+      evaluate(fact) {
+        const data = parseHttpResponse(fact);
+        if (!isHtmlLikeResponse(data)) return null;
+        const reportOnly = nonEmptyOrNull(
+          data.headers['content-security-policy-report-only'] ?? null,
+        );
+        if (reportOnly === null) return null;
+        const enforcing = nonEmptyOrNull(data.headers['content-security-policy'] ?? null);
+        return {
+          data: {
+            url: data.url,
+            finalUrl: data.finalUrl,
+            header: 'content-security-policy-report-only',
+            reportOnlyPresent: true,
+            enforcingCspPresent: enforcing !== null,
+          },
+        };
+      },
+      remediation: {
+        summary:
+          'Move the Content-Security-Policy from report-only to an enforcing Content-Security-Policy header after reviewing reports.',
+        steps: [
+          'Review the report-only violation reports for the routes that matter, fix legitimate violations, then send the same policy as Content-Security-Policy.',
+          'Keep Content-Security-Policy-Report-Only only as an additional monitoring channel alongside an enforcing policy.',
+        ],
+        links: [
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy-Report-Only',
+          'https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html',
+          'https://cwe.mitre.org/data/definitions/693.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Inspected the Content-Security-Policy-Report-Only and Content-Security-Policy response headers of the fetched response.',
+      },
+      limitations: [
+        'Checked only on the fetched HTML-like response; other routes may enforce CSP or add it via a <meta> tag.',
+        'Report-only mode is a normal rollout or monitoring stage; data.enforcingCspPresent records whether an enforcing Content-Security-Policy header was also observed, so absence of enforcement is not assumed when it is true.',
+        'A CDN or reverse proxy may add or remove either header before it reaches the client.',
       ],
     },
     {
@@ -389,7 +745,7 @@ export const websiteRulePack: RulePack = {
       id: 'web.headers.missing-frame-protection',
       title: 'Frame embedding protection is missing',
       description:
-        'HTML responses should restrict framing with Content-Security-Policy frame-ancestors and/or X-Frame-Options to prevent clickjacking.',
+        'HTML responses should restrict framing with Content-Security-Policy frame-ancestors and/or a valid X-Frame-Options value (DENY or SAMEORIGIN) to prevent clickjacking.',
       kind: 'web.header.missing',
       severity: 'medium',
       cwe: ['CWE-1021'],
@@ -399,9 +755,14 @@ export const websiteRulePack: RulePack = {
       evaluate(fact) {
         const data = parseHttpResponse(fact);
         if (!isHtmlLikeResponse(data)) return null;
-        const xFrameOptions = nonEmptyOrNull(data.headers['x-frame-options'] ?? null);
-        const csp = data.headers['content-security-policy'] ?? null;
-        const hasFrameAncestors = csp !== null && /frame-ancestors/i.test(csp);
+        const rawXFrameOptions = nonEmptyOrNull(data.headers['x-frame-options'] ?? null);
+        const xFrameOptions =
+          rawXFrameOptions !== null &&
+          ['deny', 'sameorigin'].includes(rawXFrameOptions.trim().toLowerCase())
+            ? rawXFrameOptions
+            : null;
+        const csp = nonEmptyOrNull(data.headers['content-security-policy'] ?? null);
+        const hasFrameAncestors = csp !== null && parseCspDirectives(csp).has('frame-ancestors');
         if (xFrameOptions !== null || hasFrameAncestors) return null;
         return {
           data: {
@@ -435,6 +796,7 @@ export const websiteRulePack: RulePack = {
       limitations: [
         'Checked only on the fetched response; framing protections may differ on other routes or be added by a CDN/proxy.',
         'Evaluated only for HTML-like responses (Content-Type missing or text/html, application/xhtml+xml); non-HTML responses are skipped.',
+        'X-Frame-Options is accepted only as DENY or SAMEORIGIN (case-insensitive); other values (e.g. ALLOWALL) and a frame-ancestors lookalike outside a real CSP directive are treated as missing protection.',
         'The rule flags clickjacking protection as absent; it does not test whether a clickjacking attack is actually exploitable against a specific flow.',
       ],
     },
@@ -486,6 +848,227 @@ export const websiteRulePack: RulePack = {
       ],
     },
     {
+      id: 'web.headers.referrer-policy-weak',
+      title: 'Referrer-Policy uses a weak value',
+      description:
+        'Referrer-Policy should not use unsafe-url or no-referrer-when-downgrade, which leak full URLs or referrers to other origins and on downgrades.',
+      kind: 'web.header.weak',
+      severity: 'low',
+      cwe: ['CWE-200'],
+      tags: ['web', 'headers', 'privacy'],
+      confidence: 0.85,
+      appliesTo: FACT_KINDS.HTTP_RESPONSE,
+      evaluate(fact) {
+        const data = parseHttpResponse(fact);
+        if (!isHtmlLikeResponse(data)) return null;
+        const raw = nonEmptyOrNull(data.headers['referrer-policy'] ?? null);
+        if (raw === null) return null;
+        const tokens = raw
+          .split(',')
+          .map((token) => token.trim().toLowerCase())
+          .filter((token) => token.length > 0);
+        const effective = tokens[tokens.length - 1] ?? null;
+        if (effective === null || !REFERRER_POLICY_WEAK_VALUES.includes(effective)) return null;
+        return {
+          data: {
+            url: data.url,
+            finalUrl: data.finalUrl,
+            header: 'referrer-policy',
+            value: effective,
+          },
+        };
+      },
+      remediation: {
+        summary:
+          'Use a privacy-preserving Referrer-Policy such as strict-origin-when-cross-origin or no-referrer.',
+        steps: [
+          'Replace Referrer-Policy: unsafe-url / no-referrer-when-downgrade with strict-origin-when-cross-origin (or no-referrer for stricter privacy).',
+          'Apply the header to all responses, including those that redirect off-site.',
+        ],
+        links: [
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Referrer-Policy',
+          'https://owasp.org/www-project-secure-headers/',
+          'https://cwe.mitre.org/data/definitions/200.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Inspected the effective (last comma-separated) Referrer-Policy value of the fetched response.',
+      },
+      limitations: [
+        'Checked only on the fetched HTML-like response; other routes and resources may set a different policy or supply one via <meta name="referrer">.',
+        'Only the two explicitly weak values unsafe-url and no-referrer-when-downgrade are reported; browser-specific fallback behavior for multi-value headers is approximated by the last token.',
+        'A CDN or reverse proxy may add or remove the header before it reaches the client.',
+      ],
+    },
+    {
+      id: 'web.headers.missing-permissions-policy',
+      title: 'Permissions-Policy header is missing',
+      description:
+        'HTML responses may send Permissions-Policy to restrict browser features (camera, microphone, geolocation, etc.) for the page and embedded content.',
+      kind: 'web.header.missing',
+      severity: 'low',
+      cwe: ['CWE-693'],
+      tags: ['web', 'headers', 'permissions'],
+      confidence: 0.5,
+      appliesTo: FACT_KINDS.HTTP_RESPONSE,
+      evaluate(fact) {
+        const data = parseHttpResponse(fact);
+        if (!isHtmlLikeResponse(data)) return null;
+        const value = nonEmptyOrNull(data.headers['permissions-policy'] ?? null);
+        if (value !== null) return null;
+        return {
+          data: {
+            url: data.url,
+            finalUrl: data.finalUrl,
+            header: 'permissions-policy',
+          },
+        };
+      },
+      remediation: {
+        summary:
+          'Consider sending a Permissions-Policy that disables browser features the site does not use.',
+        steps: [
+          'Add Permissions-Policy with restrictive allowlists for features you do not use, for example geolocation=(), camera=(), microphone=().',
+          'Review embedded iframes and third-party scripts before enabling features for specific origins.',
+        ],
+        links: [
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Permissions-Policy',
+          'https://owasp.org/www-project-secure-headers/',
+          'https://cwe.mitre.org/data/definitions/693.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method: 'Inspected the Permissions-Policy response header of the fetched response.',
+      },
+      limitations: [
+        'Low-confidence advisory check: a missing Permissions-Policy is not a vulnerability by itself and browsers default to policy-dependent behavior for many features.',
+        'Checked only on the fetched HTML-like response; CDN/proxy header rewrites and iframe allow attributes are not observed.',
+      ],
+    },
+    {
+      id: 'web.headers.permissions-policy-wildcard',
+      title: 'Permissions-Policy allows features for any origin',
+      description:
+        'Permissions-Policy allowlists should not use the wildcard * for sensitive browser features.',
+      kind: 'web.header.weak',
+      severity: 'low',
+      cwe: ['CWE-693'],
+      tags: ['web', 'headers', 'permissions'],
+      confidence: 0.7,
+      appliesTo: FACT_KINDS.HTTP_RESPONSE,
+      evaluate(fact) {
+        const data = parseHttpResponse(fact);
+        const raw = nonEmptyOrNull(data.headers['permissions-policy'] ?? null);
+        if (raw === null) return null;
+        const features: string[] = [];
+        for (const item of raw.split(',')) {
+          const trimmed = item.trim();
+          if (trimmed.length === 0) continue;
+          const eq = trimmed.indexOf('=');
+          if (eq < 0) continue;
+          const name = trimmed.slice(0, eq).trim().toLowerCase();
+          const allowlist = trimmed.slice(eq + 1).trim();
+          if (name.length === 0) continue;
+          if (/(^|[^a-z0-9-])\*(?=$|[^a-z0-9-])/.test(allowlist)) features.push(name);
+        }
+        if (features.length === 0) return null;
+        return {
+          data: {
+            url: data.url,
+            finalUrl: data.finalUrl,
+            header: 'permissions-policy',
+            features: Array.from(new Set(features)),
+          },
+        };
+      },
+      remediation: {
+        summary:
+          'Replace wildcard Permissions-Policy allowlists with explicit trusted origins or an empty allowlist ().',
+        steps: [
+          'Change feature=* entries to feature=() when no origin needs the feature, or list the exact origins in parentheses.',
+          'Review which features embedded iframes actually require before enabling them.',
+        ],
+        links: [
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Permissions-Policy',
+          'https://owasp.org/www-project-secure-headers/',
+          'https://cwe.mitre.org/data/definitions/693.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Parsed the Permissions-Policy response header and checked feature allowlists for the * wildcard.',
+      },
+      limitations: [
+        'Checked only on the fetched response; browser support and default behavior for individual features vary.',
+        'Some features may legitimately use * for public content; confirm the site intent before remediation.',
+      ],
+    },
+    {
+      id: 'web.headers.cross-origin-policy-weak',
+      title: 'Cross-Origin isolation header is set to a permissive value',
+      description:
+        'Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy and Cross-Origin-Resource-Policy should not be explicitly set to permissive values (unsafe-none or cross-origin) when isolation is intended.',
+      kind: 'web.header.weak',
+      severity: 'low',
+      cwe: ['CWE-346'],
+      tags: ['web', 'headers', 'cross-origin'],
+      confidence: 0.7,
+      appliesTo: FACT_KINDS.HTTP_RESPONSE,
+      evaluate(fact) {
+        const data = parseHttpResponse(fact);
+        if (!isHtmlLikeResponse(data)) return null;
+        const coop = nonEmptyOrNull(data.headers['cross-origin-opener-policy'] ?? null);
+        const coep = nonEmptyOrNull(data.headers['cross-origin-embedder-policy'] ?? null);
+        const corp = nonEmptyOrNull(data.headers['cross-origin-resource-policy'] ?? null);
+        const issues: string[] = [];
+        if (coop !== null && coop.trim().toLowerCase() === 'unsafe-none') {
+          issues.push('cross-origin-opener-policy:unsafe-none');
+        }
+        if (coep !== null && coep.trim().toLowerCase() === 'unsafe-none') {
+          issues.push('cross-origin-embedder-policy:unsafe-none');
+        }
+        if (corp !== null && corp.trim().toLowerCase() === 'cross-origin') {
+          issues.push('cross-origin-resource-policy:cross-origin');
+        }
+        if (issues.length === 0) return null;
+        return {
+          data: {
+            url: data.url,
+            finalUrl: data.finalUrl,
+            issues,
+          },
+        };
+      },
+      remediation: {
+        summary:
+          'Review explicit permissive cross-origin isolation values and tighten them when the page does not need to share cross-origin opener/embedder/resource access.',
+        steps: [
+          'Set Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp when cross-origin isolation is desired.',
+          'Use Cross-Origin-Resource-Policy: same-origin or same-site unless a resource is intentionally public cross-origin.',
+        ],
+        links: [
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cross-Origin-Opener-Policy',
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cross-Origin-Embedder-Policy',
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cross-Origin-Resource-Policy',
+          'https://cwe.mitre.org/data/definitions/346.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Inspected the COOP/COEP/CORP response headers of the fetched response for explicit permissive values.',
+      },
+      limitations: [
+        'Advisory low-severity check: ordinary sites are not required to configure COOP/COEP/CORP, so missing headers are not reported.',
+        'CORP: cross-origin is often intentional for public CDN resources; confirm the resource audience before remediation.',
+        'Checked only on the fetched HTML-like response; other routes and CDN header rewrites are not observed.',
+      ],
+    },
+    {
       id: 'web.headers.csp-unsafe-directives',
       title: 'Content-Security-Policy allows unsafe-inline or unsafe-eval',
       description:
@@ -498,11 +1081,20 @@ export const websiteRulePack: RulePack = {
       appliesTo: FACT_KINDS.HTTP_RESPONSE,
       evaluate(fact) {
         const data = parseHttpResponse(fact);
-        const csp = data.headers['content-security-policy'] ?? null;
-        if (csp === null || csp === '') return null;
+        const csp = nonEmptyOrNull(data.headers['content-security-policy'] ?? null);
+        if (csp === null) return null;
+        const parsed = parseCspDirectives(csp);
+        const found = new Set<string>();
+        for (const tokens of parsed.values()) {
+          for (const token of tokens) {
+            const normalized = token.replace(/^'+|'+$/g, '');
+            if (normalized === 'unsafe-inline') found.add('unsafe-inline');
+            if (normalized === 'unsafe-eval') found.add('unsafe-eval');
+          }
+        }
         const directives: string[] = [];
-        if (/unsafe-inline/i.test(csp)) directives.push('unsafe-inline');
-        if (/unsafe-eval/i.test(csp)) directives.push('unsafe-eval');
+        if (found.has('unsafe-inline')) directives.push('unsafe-inline');
+        if (found.has('unsafe-eval')) directives.push('unsafe-eval');
         if (directives.length === 0) return null;
         return {
           data: {
@@ -636,6 +1228,107 @@ export const websiteRulePack: RulePack = {
       ],
     },
     {
+      id: 'web.cors.allow-origin-null',
+      title: 'CORS policy allows the null origin',
+      description:
+        'Access-Control-Allow-Origin: null can be matched by sandboxed iframes or local files and allows untrusted contexts to read responses.',
+      kind: 'web.cors.misconfig',
+      severity: 'medium',
+      cwe: ['CWE-942'],
+      tags: ['web', 'cors'],
+      confidence: 0.8,
+      appliesTo: FACT_KINDS.HTTP_RESPONSE,
+      evaluate(fact) {
+        const data = parseHttpResponse(fact);
+        const allowOrigin =
+          data.cors.allowOrigin ?? data.headers['access-control-allow-origin'] ?? null;
+        if (allowOrigin === null || allowOrigin.trim().toLowerCase() !== 'null') return null;
+        return {
+          data: {
+            url: data.url,
+            finalUrl: data.finalUrl,
+            header: 'access-control-allow-origin',
+            allowOrigin: 'null',
+            probeOrigin: data.cors.probeOrigin,
+          },
+        };
+      },
+      remediation: {
+        summary:
+          'Replace Access-Control-Allow-Origin: null with an explicit allow-list of trusted HTTPS origins.',
+        steps: [
+          'Never echo or hard-code the null origin; validate the request Origin against a fixed server-side allow-list.',
+          'If sandboxed or file-based clients need access, route them through a trusted origin or a server-side proxy instead.',
+        ],
+        links: [
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Origin',
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS',
+          'https://cwe.mitre.org/data/definitions/942.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Inspected the Access-Control-Allow-Origin response header of the fetched response for the null origin.',
+      },
+      limitations: [
+        'Checked only on the fetched response to the requested URL; other API routes and preflight responses may use different CORS policies.',
+        'The rule reports the observed header value; actual exploitability depends on what data the endpoint exposes.',
+      ],
+    },
+    {
+      id: 'web.cors.wildcard-with-credentials',
+      title: 'CORS policy combines wildcard origin with credentials',
+      description:
+        'Access-Control-Allow-Origin: * together with Access-Control-Allow-Credentials: true is an invalid and commonly copied CORS misconfiguration.',
+      kind: 'web.cors.misconfig',
+      severity: 'medium',
+      cwe: ['CWE-942'],
+      tags: ['web', 'cors'],
+      confidence: 0.6,
+      appliesTo: FACT_KINDS.HTTP_RESPONSE,
+      evaluate(fact) {
+        const data = parseHttpResponse(fact);
+        const allowOrigin =
+          data.cors.allowOrigin ?? data.headers['access-control-allow-origin'] ?? null;
+        const allowCredentials =
+          data.cors.allowCredentials ||
+          (data.headers['access-control-allow-credentials'] ?? '').trim().toLowerCase() === 'true';
+        if (allowOrigin !== '*' || !allowCredentials) return null;
+        return {
+          data: {
+            url: data.url,
+            finalUrl: data.finalUrl,
+            header: 'access-control-allow-origin',
+            allowOrigin: '*',
+            allowCredentials: true,
+          },
+        };
+      },
+      remediation: {
+        summary:
+          'Do not send Access-Control-Allow-Origin: * together with Access-Control-Allow-Credentials: true.',
+        steps: [
+          'Remove Access-Control-Allow-Credentials: true from wildcard CORS responses, or replace * with an explicit allow-list of trusted origins.',
+          'Return Access-Control-Allow-Origin only for origins that need credentialed cross-origin access and add Vary: Origin.',
+        ],
+        links: [
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS',
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Access-Control-Allow-Credentials',
+          'https://cwe.mitre.org/data/definitions/942.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Inspected the Access-Control-Allow-Origin and Access-Control-Allow-Credentials response headers of the fetched response.',
+      },
+      limitations: [
+        'Browsers reject the wildcard plus credentials combination for credentialed requests, so impact is lower than reflected-origin-with-credentials (confidence is deliberately reduced).',
+        'Checked only on the fetched response; other routes, preflight responses or proxies may alter the headers.',
+      ],
+    },
+    {
       id: 'web.cors.reflected-origin-with-credentials',
       title: 'CORS policy reflects arbitrary origins with credentials',
       description:
@@ -731,6 +1424,60 @@ export const websiteRulePack: RulePack = {
       limitations: [
         'Checked on the fetched URL only; HTTP-to-HTTPS redirects may be configured differently for other hosts or paths.',
         'The observation ends at the final in-scope URL; redirects handled by a CDN or browser-only mechanisms are not observed.',
+      ],
+    },
+    {
+      id: 'web.transport.https-downgrade',
+      title: 'HTTPS response redirects to plain HTTP',
+      description:
+        'The HTTPS response returned a redirect to a plain-HTTP URL. The redirect was blocked and not followed, but it indicates a transport downgrade path.',
+      kind: 'web.transport',
+      severity: 'high',
+      cwe: ['CWE-319'],
+      tags: ['web', 'transport', 'tls'],
+      confidence: 0.95,
+      appliesTo: FACT_KINDS.HTTP_RESPONSE,
+      evaluate(fact) {
+        const data = parseHttpResponse(fact);
+        const downgrade = data.blockedDowngrade;
+        if (downgrade === null) return null;
+        if (downgrade.targetUrl === null || downgrade.targetUrl.trim() === '') return null;
+        return {
+          data: {
+            url: data.url,
+            finalUrl: data.finalUrl,
+            blockedDowngrade: {
+              url: downgrade.url,
+              status: downgrade.status,
+              location: downgrade.location,
+              targetUrl: downgrade.targetUrl,
+            },
+          },
+        };
+      },
+      remediation: {
+        summary:
+          'Remove HTTPS-to-HTTP redirects and redirect plain HTTP requests to HTTPS instead.',
+        steps: [
+          'Change the server, load balancer and application redirect target from http:// to https:// for the same host.',
+          'Keep the plain-HTTP listener serving only a 301/308 redirect to HTTPS and enable HSTS on HTTPS responses.',
+          'Audit links, canonical URLs and application redirect logic for hard-coded http:// targets.',
+        ],
+        links: [
+          'https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html',
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Redirections',
+          'https://cwe.mitre.org/data/definitions/319.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Inspected the root response blockedDowngrade record produced when an HTTPS-to-HTTP redirect was blocked before sending any plaintext request.',
+      },
+      limitations: [
+        'The downgrade target was blocked and never requested; the finding relies on the Location header observed on the HTTPS response.',
+        'Checked on the fetched URL only; other routes, hosts or CDN-level redirects may differ.',
+        'The blocked redirect is recorded in root data and run limitations with data.truncated: true; no follow-up request is made.',
       ],
     },
     {
@@ -905,6 +1652,155 @@ export const websiteRulePack: RulePack = {
         'Checked only on cookies set by the fetched response; other routes, APIs or subdomains are not observed.',
         'A missing SameSite attribute and an unrecognized value (e.g. SameSite=Bogus, recorded as sameSite: null) are both reported as an invalid/missing SameSite state.',
         'Some browsers default a missing SameSite to Lax; the rule reports the explicit attribute state, not browser-specific behavior.',
+      ],
+    },
+    {
+      id: 'web.cookie.host-prefix-invalid',
+      title: 'Cookie with __Host- prefix violates prefix requirements',
+      description:
+        'The __Host- cookie prefix requires the Secure attribute, Path=/ and no Domain attribute; browsers reject cookies that violate these rules.',
+      kind: 'web.cookie.attribute',
+      severity: 'medium',
+      cwe: ['CWE-614'],
+      tags: ['web', 'cookies', 'prefix'],
+      confidence: 0.95,
+      appliesTo: FACT_KINDS.HTTP_COOKIE,
+      evaluate(fact) {
+        const data = parseCookie(fact);
+        if (data.name === null || !data.name.startsWith('__Host-')) return null;
+        if (data.secure && data.path === '/' && data.domain === null) return null;
+        const issues: string[] = [];
+        if (!data.secure) issues.push('missing-secure');
+        if (data.path !== '/') issues.push('path-not-root');
+        if (data.domain !== null) issues.push('domain-present');
+        return {
+          data: {
+            url: data.url,
+            name: data.name,
+            attribute: 'Prefix',
+            prefix: '__Host-',
+            secure: data.secure,
+            path: data.path,
+            domain: data.domain,
+            issues,
+          },
+        };
+      },
+      remediation: {
+        summary: 'Set __Host- cookies with Secure, Path=/ and no Domain attribute.',
+        steps: [
+          'Append ; Secure and ; Path=/ to the Set-Cookie header for this cookie and remove any Domain attribute.',
+          'Serve the site over HTTPS so the cookie is never sent in clear text.',
+        ],
+        links: [
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Cookies#cookie_prefixes',
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie',
+          'https://cwe.mitre.org/data/definitions/614.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Inspected the Set-Cookie name, Secure, Path and Domain attributes of the cookie in the fetched HTTP response.',
+      },
+      limitations: [
+        'Checked only on cookies set by the fetched response; cookie values are not retained.',
+        'A cookie whose Path or Domain attribute was omitted is treated as violating the __Host- prefix contract (Path=/ and no Domain are both required).',
+        'Browsers reject non-conforming __Host- cookies, so the impact depends on the client behavior being tested.',
+      ],
+    },
+    {
+      id: 'web.cookie.secure-prefix-invalid',
+      title: 'Cookie with __Secure- prefix is not Secure',
+      description:
+        'The __Secure- cookie prefix requires the Secure attribute; browsers reject a __Secure- cookie without Secure.',
+      kind: 'web.cookie.attribute',
+      severity: 'medium',
+      cwe: ['CWE-614'],
+      tags: ['web', 'cookies', 'prefix'],
+      confidence: 0.95,
+      appliesTo: FACT_KINDS.HTTP_COOKIE,
+      evaluate(fact) {
+        const data = parseCookie(fact);
+        if (data.name === null || !data.name.startsWith('__Secure-')) return null;
+        if (data.secure) return null;
+        return {
+          data: {
+            url: data.url,
+            name: data.name,
+            attribute: 'Prefix',
+            prefix: '__Secure-',
+            secure: false,
+          },
+        };
+      },
+      remediation: {
+        summary: 'Add the Secure attribute to cookies using the __Secure- prefix.',
+        steps: [
+          'Append ; Secure to the Set-Cookie header for this cookie on HTTPS responses.',
+          'Serve the whole site over HTTPS so the cookie is never sent in clear text.',
+        ],
+        links: [
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Cookies#cookie_prefixes',
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie',
+          'https://cwe.mitre.org/data/definitions/614.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Inspected the Set-Cookie name and Secure attribute of the cookie in the fetched HTTP response.',
+      },
+      limitations: [
+        'Checked only on cookies set by the fetched response; other routes and subdomains may set different attributes.',
+        'This rule overlaps with web.cookie.missing-secure for __Secure- cookies; both conclusions can reference the same cookie observation.',
+      ],
+    },
+    {
+      id: 'web.cookie.samesite-none-without-secure',
+      title: 'Cookie uses SameSite=None without Secure',
+      description:
+        'Cookies with SameSite=None must also carry Secure; browsers reject SameSite=None cookies without the Secure attribute.',
+      kind: 'web.cookie.attribute',
+      severity: 'medium',
+      cwe: ['CWE-1275'],
+      tags: ['web', 'cookies'],
+      confidence: 0.95,
+      appliesTo: FACT_KINDS.HTTP_COOKIE,
+      evaluate(fact) {
+        const data = parseCookie(fact);
+        if (data.secure) return null;
+        if ((data.sameSite ?? '').trim().toLowerCase() !== 'none') return null;
+        return {
+          data: {
+            url: data.url,
+            name: data.name,
+            attribute: 'SameSite',
+            sameSite: 'none',
+            secure: false,
+          },
+        };
+      },
+      remediation: {
+        summary: 'Add the Secure attribute when SameSite=None is required.',
+        steps: [
+          'Append ; Secure to any cookie that sets SameSite=None.',
+          'If the cookie does not need cross-site sending, use SameSite=Lax or Strict instead of None.',
+        ],
+        links: [
+          'https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie/SameSite',
+          'https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html',
+          'https://cwe.mitre.org/data/definitions/1275.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Inspected the SameSite and Secure attributes of the cookie in the fetched HTTP response.',
+      },
+      limitations: [
+        'This rule overlaps with web.cookie.missing-secure; it specifically flags the browser requirement that SameSite=None cookies must be Secure.',
+        'Checked only on cookies set by the fetched response; server-side session behavior is not observed.',
       ],
     },
     {
@@ -1142,6 +2038,57 @@ export const websiteRulePack: RulePack = {
       ],
     },
     {
+      id: 'tls.certificate.self-signed',
+      title: 'TLS certificate is self-signed',
+      description:
+        'The leaf certificate has an identical subject and issuer (self-signed). Reported when the chain was not already flagged as untrusted to avoid duplicate conclusions.',
+      kind: 'tls.certificate',
+      severity: 'medium',
+      cwe: ['CWE-295'],
+      tags: ['tls', 'certificate'],
+      confidence: 0.85,
+      appliesTo: FACT_KINDS.TLS_HANDSHAKE,
+      evaluate(fact) {
+        const data = parseTlsHandshake(fact);
+        const certificate = data.certificate;
+        if (certificate === null || certificate.selfSigned !== true) return null;
+        if (data.authorized === false) return null;
+        return {
+          data: {
+            host: data.host,
+            port: data.port,
+            subject: certificate.subject,
+            issuer: certificate.issuer,
+            selfSigned: true,
+            chainLength: certificate.chainLength,
+          },
+        };
+      },
+      remediation: {
+        summary:
+          'Replace the self-signed leaf with a certificate issued by a publicly trusted CA or a managed internal CA.',
+        steps: [
+          "Install a certificate issued by a publicly trusted CA (for example an ACME certificate from Let's Encrypt) and serve the full chain including intermediates.",
+          'For internal environments, issue leaf certificates from an internal CA and distribute the CA certificate to client trust stores instead of using self-signed leaves.',
+        ],
+        links: [
+          'https://www.rfc-editor.org/rfc/rfc5280',
+          'https://ssl-config.mozilla.org/',
+          'https://cwe.mitre.org/data/definitions/295.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Compared the leaf certificate subject and issuer DNs and checked the handshake authorization state.',
+      },
+      limitations: [
+        'Self-signed certificates are a common cause of untrusted-chain failures; when authorized === false this rule stays silent because tls.certificate.untrusted already reports the handshake failure (deduplication).',
+        'Subject equals issuer is the self-signed heuristic; a certificate with a different subject/issuer that is still self-issued is not detected.',
+        'A self-signed certificate issued by a CA that clients explicitly trust can be intentional; verify the deployment context before remediation.',
+      ],
+    },
+    {
       id: 'tls.certificate.expired',
       title: 'TLS certificate has expired',
       description:
@@ -1193,6 +2140,62 @@ export const websiteRulePack: RulePack = {
       ],
     },
     {
+      id: 'tls.certificate.expiring-soon',
+      title: 'TLS certificate expires soon',
+      description:
+        'The certificate notAfter timestamp is within 30 days of the result timestamp (and not yet expired), leaving little time for renewal.',
+      kind: 'tls.certificate',
+      severity: 'medium',
+      cwe: ['CWE-295'],
+      tags: ['tls', 'certificate'],
+      confidence: 0.9,
+      appliesTo: FACT_KINDS.TLS_HANDSHAKE,
+      evaluate(fact, context) {
+        const data = parseTlsHandshake(fact);
+        const certificate = data.certificate;
+        if (certificate === null) return null;
+        const validTo = parseTime(certificate.validTo);
+        const now = parseTime(context.timestamp);
+        if (validTo === null || now === null) return null;
+        const remainingMs = validTo - now;
+        if (remainingMs <= 0 || remainingMs > CERTIFICATE_EXPIRY_WARNING_MS) return null;
+        return {
+          data: {
+            host: data.host,
+            port: data.port,
+            subject: certificate.subject,
+            issuer: certificate.issuer,
+            validTo: certificate.validTo,
+            evaluatedAt: context.timestamp,
+            remainingDays: Math.floor(remainingMs / (24 * 60 * 60 * 1000)),
+          },
+        };
+      },
+      remediation: {
+        summary: 'Renew and deploy the certificate before the 30-day expiry window closes.',
+        steps: [
+          'Renew the certificate now and deploy it with its full chain well before notAfter.',
+          'Automate renewal with ACME (for example certbot) and reload the web server or load balancer after renewal.',
+          'Add expiry monitoring and alerting at 30 and 7 days before notAfter.',
+        ],
+        links: [
+          'https://letsencrypt.org/docs/',
+          'https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html',
+          'https://cwe.mitre.org/data/definitions/295.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Compared the certificate notAfter timestamp with the result timestamp (30-day warning window).',
+      },
+      limitations: [
+        'Threshold is fixed at 30 days (30 * 24 * 60 * 60 * 1000 ms) using the injected result timestamp; clock skew between the Ward host and the server can shift the comparison.',
+        'Expired certificates are reported by tls.certificate.expired instead; renewal may already be in progress at the observation time.',
+        'This is a single handshake at the result timestamp and does not check revocation or automated renewal configuration.',
+      ],
+    },
+    {
       id: 'tls.certificate.not-yet-valid',
       title: 'TLS certificate is not yet valid',
       description:
@@ -1241,6 +2244,109 @@ export const websiteRulePack: RulePack = {
       limitations: [
         'Based on the certificate validity window reported in one handshake at the result timestamp; clock skew between the Ward host and server can affect the comparison.',
         'The check only reports the notBefore comparison and does not inspect revocation or issuance practices.',
+      ],
+    },
+    {
+      id: 'tls.certificate.weak-signature-algorithm',
+      title: 'TLS certificate uses a weak signature algorithm',
+      description:
+        'The certificate signature algorithm is MD5 or SHA-1, which is collision-prone and rejected by modern clients (CWE-327 / CWE-295).',
+      kind: 'tls.certificate',
+      severity: 'high',
+      cwe: ['CWE-327', 'CWE-295'],
+      tags: ['tls', 'certificate'],
+      confidence: 0.9,
+      appliesTo: FACT_KINDS.TLS_HANDSHAKE,
+      evaluate(fact) {
+        const data = parseTlsHandshake(fact);
+        const certificate = data.certificate;
+        if (certificate === null) return null;
+        const algorithm = certificate.signatureAlgorithm;
+        if (algorithm === null || !isWeakSignatureAlgorithm(algorithm)) return null;
+        return {
+          data: {
+            host: data.host,
+            port: data.port,
+            subject: certificate.subject,
+            issuer: certificate.issuer,
+            signatureAlgorithm: algorithm,
+          },
+        };
+      },
+      remediation: {
+        summary: 'Reissue the certificate with a SHA-256 or stronger signature algorithm.',
+        steps: [
+          'Request a new certificate from the CA using SHA-256 (for example rsa-sha256 / ecdsa-with-SHA256) and deploy it with the full chain.',
+          'Check that intermediate certificates in the served chain also use SHA-256 or stronger signatures.',
+        ],
+        links: [
+          'https://www.rfc-editor.org/rfc/rfc5280',
+          'https://ssl-config.mozilla.org/',
+          'https://cwe.mitre.org/data/definitions/327.html',
+          'https://cwe.mitre.org/data/definitions/295.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Inspected the leaf certificate signatureAlgorithm extracted from the peer certificate metadata for MD5 or SHA-1.',
+      },
+      limitations: [
+        'Modern OpenSSL/Node TLS stacks often reject MD5/SHA-1 certificates during the handshake, so the weak algorithm may only be observable from metadata or static certificate analysis; the rule reports the observed metadata only.',
+        'Only the leaf certificate signature algorithm is inspected; signatures of intermediate/root certificates are not evaluated.',
+        'Checked on one handshake snapshot; a renewed certificate may already be deployed.',
+      ],
+    },
+    {
+      id: 'tls.certificate.weak-public-key',
+      title: 'TLS certificate uses a weak public key',
+      description:
+        'The certificate public key is weaker than RSA 2048 bits or EC 256 bits, which is below current minimum strength guidance.',
+      kind: 'tls.certificate',
+      severity: 'high',
+      cwe: ['CWE-326', 'CWE-327'],
+      tags: ['tls', 'certificate'],
+      confidence: 0.9,
+      appliesTo: FACT_KINDS.TLS_HANDSHAKE,
+      evaluate(fact) {
+        const data = parseTlsHandshake(fact);
+        const certificate = data.certificate;
+        if (certificate === null) return null;
+        if (!isWeakPublicKey(certificate.publicKeyType, certificate.publicKeyBits)) return null;
+        return {
+          data: {
+            host: data.host,
+            port: data.port,
+            subject: certificate.subject,
+            issuer: certificate.issuer,
+            publicKeyType: certificate.publicKeyType,
+            publicKeyBits: certificate.publicKeyBits,
+            namedCurve: certificate.namedCurve,
+          },
+        };
+      },
+      remediation: {
+        summary: 'Reissue the certificate with at least an RSA 2048-bit or EC P-256 (256-bit) key.',
+        steps: [
+          'Generate a new key pair with RSA >= 2048 bits or an EC curve with >= 256 bits (P-256, P-384 or P-521) and reissue the certificate.',
+          'Remove legacy RSA 1024 and EC P-192 keys from the server and load balancer configuration.',
+        ],
+        links: [
+          'https://www.rfc-editor.org/rfc/rfc5280',
+          'https://ssl-config.mozilla.org/',
+          'https://cwe.mitre.org/data/definitions/326.html',
+          'https://cwe.mitre.org/data/definitions/327.html',
+        ],
+      },
+      verification: {
+        status: 'verified',
+        method:
+          'Inspected the leaf certificate publicKeyType and publicKeyBits metadata against the RSA < 2048 / EC < 256 thresholds.',
+      },
+      limitations: [
+        'Thresholds align with the shared X.509 helper and server-config PEM analyzer: RSA/rsa-pss < 2048 bits or EC < 256 bits; other key types (ed25519/ed448) are not flagged.',
+        'Modern OpenSSL/Node builds may reject weak-key certificates during the handshake, so weak keys may only be observable from metadata or static certificate analysis.',
+        'Only the leaf public key is inspected; intermediate/root key strength is not evaluated.',
       ],
     },
     {

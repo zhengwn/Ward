@@ -711,7 +711,7 @@ describe('phase 4 acceptance: default audit and clean fixtures', () => {
       },
       parseErrors: 0,
       rulePacks: [
-        { id: 'website', version: '1.0.0' },
+        { id: 'website', version: '1.1.0' },
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
@@ -939,7 +939,7 @@ describe('phase 4 acceptance: default audit and clean fixtures', () => {
       },
       parseErrors: 0,
       rulePacks: [
-        { id: 'website', version: '1.0.0' },
+        { id: 'website', version: '1.1.0' },
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
@@ -1720,7 +1720,7 @@ describe('phase 4 acceptance: rules selection', () => {
     expect(dataOf(defaultResult)['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(dataOf(defaultResult)['rulesMatched']).toBe(67);
     expect(dataOf(defaultResult)['rulePacks']).toEqual([
-      { id: 'website', version: '1.0.0' },
+      { id: 'website', version: '1.1.0' },
       { id: 'frontend', version: '1.0.0' },
       { id: 'electron', version: '1.0.0' },
       { id: 'server-config', version: '1.0.0' },
@@ -1763,8 +1763,8 @@ describe('phase 4 acceptance: rules selection', () => {
     const otherPack = await runServerConfig(dir, { rules: 'website' });
     expectValidResult(otherPack);
     const otherPackData = dataOf(otherPack);
-    expect(otherPackData['rulePacks']).toEqual([{ id: 'website', version: '1.0.0' }]);
-    expect(otherPackData['rulesEvaluated']).toBe(25);
+    expect(otherPackData['rulePacks']).toEqual([{ id: 'website', version: '1.1.0' }]);
+    expect(otherPackData['rulesEvaluated']).toBe(43);
     expect(otherPackData['rulesMatched']).toBe(0);
     expect(conclusions(otherPack)).toHaveLength(0);
     expect(observations(otherPack)).toHaveLength(67);
@@ -1842,7 +1842,7 @@ describe('phase 4 acceptance: rules selection', () => {
     expect(error.code).toBe('INVALID_ARGUMENT');
     expect(error.message).toContain('Unknown rule pack or rule "no-such-rule"');
     expect(error.hint).toContain(
-      'Available rule packs: website (25 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
+      'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
     );
     expect(error.hint).toContain('details.availableRules');
     expect(error.hint).not.toContain('server-config.nginx.weak-ssl-protocols');
@@ -1864,7 +1864,7 @@ describe('phase 4 acceptance: rules selection', () => {
     expect(multiError.code).toBe('INVALID_ARGUMENT');
     expect(multiError.message).toContain('nope');
     expect(multiError.hint).toContain(
-      'Available rule packs: website (25 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
+      'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
     );
 
     const badArgsList: JsonObject[] = [
@@ -2267,7 +2267,7 @@ describe('phase 4 acceptance: CLI end to end', () => {
         exitCode: ERROR_EXIT_CODES.INVALID_ARGUMENT,
         code: 'INVALID_ARGUMENT',
         hintContains:
-          'Available rule packs: website (25 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
+          'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
       },
       {
         label: 'empty rules array',
@@ -2659,7 +2659,7 @@ describe('phase 4 acceptance: MCP stdio end to end', () => {
     });
     const unknownPayload = expectMcpError(unknownRules, 'INVALID_ARGUMENT');
     expect(unknownPayload.error.hint).toContain(
-      'Available rule packs: website (25 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
+      'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
     );
     expect(unknownPayload.error.details?.['availablePacks']).toEqual([
       'website',

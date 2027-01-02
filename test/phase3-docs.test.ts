@@ -348,7 +348,7 @@ describe('phase 3 acceptance: docs and skill consistency', () => {
       'generic-secrets',
     ]);
     for (const pack of packs) {
-      expect(pack.version).toBe('1.0.0');
+      expect(pack.version).toBe(pack.id === 'website' ? '1.1.0' : '1.0.0');
       for (const rule of pack.rules) {
         expect(
           rule.verification.status === 'verified' || rule.verification.status === 'unverified',

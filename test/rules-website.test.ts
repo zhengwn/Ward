@@ -23,26 +23,44 @@ const PROBE_ORIGIN = 'https://ward-probe.example';
 
 const EXPECTED_RULE_IDS = [
   'web.headers.missing-hsts',
+  'web.headers.hsts-weak',
   'web.headers.missing-csp',
+  'web.headers.csp-unsafe-sources',
+  'web.headers.csp-missing-baseline',
+  'web.headers.csp-report-only',
   'web.headers.missing-nosniff',
   'web.headers.missing-frame-protection',
   'web.headers.missing-referrer-policy',
+  'web.headers.referrer-policy-weak',
+  'web.headers.missing-permissions-policy',
+  'web.headers.permissions-policy-wildcard',
+  'web.headers.cross-origin-policy-weak',
   'web.headers.csp-unsafe-directives',
   'web.headers.version-disclosure',
   'web.cors.wildcard-origin',
+  'web.cors.allow-origin-null',
+  'web.cors.wildcard-with-credentials',
   'web.cors.reflected-origin-with-credentials',
   'web.transport.https-redirect-missing',
+  'web.transport.https-downgrade',
   'web.exposure.directory-listing',
   'web.cookie.missing-secure',
   'web.cookie.missing-httponly',
   'web.cookie.samesite-missing',
+  'web.cookie.host-prefix-invalid',
+  'web.cookie.secure-prefix-invalid',
+  'web.cookie.samesite-none-without-secure',
   'web.exposure.git-head',
   'web.exposure.env-file',
   'web.exposure.backup-file',
   'web.exposure.server-status',
   'tls.certificate.untrusted',
+  'tls.certificate.self-signed',
   'tls.certificate.expired',
+  'tls.certificate.expiring-soon',
   'tls.certificate.not-yet-valid',
+  'tls.certificate.weak-signature-algorithm',
+  'tls.certificate.weak-public-key',
   'tls.certificate.hostname-mismatch',
   'tls.cipher.weak',
   'tls.protocol.weak-negotiated',
@@ -82,7 +100,8 @@ function hardenedResponse(overrides: Partial<HttpResponseFactData> = {}): HttpRe
     ],
     headers: {
       'strict-transport-security': 'max-age=31536000; includeSubDomains',
-      'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
+      'content-security-policy':
+        "default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
       'x-content-type-options': 'nosniff',
       'x-frame-options': 'DENY',
       'referrer-policy': 'strict-origin-when-cross-origin',
@@ -253,6 +272,8 @@ interface RuleCase {
   observationSource: string;
   fact: FactPayload;
   expectedData: JsonObject;
+  /** Additional rules legitimately match the same fact and observation. */
+  alsoMatches?: string[];
 }
 
 const RULE_CASES: RuleCase[] = [
@@ -276,6 +297,34 @@ const RULE_CASES: RuleCase[] = [
     },
   },
   {
+    ruleId: 'web.headers.hsts-weak',
+    title: 'Strict-Transport-Security header is weak',
+    kind: 'web.header.weak',
+    severity: 'medium',
+    cwe: ['CWE-319'],
+    tags: ['web', 'headers', 'tls', 'hsts'],
+    confidence: 0.9,
+    appliesTo: FACT_KINDS.HTTP_RESPONSE,
+    evidenceKind: 'http',
+    observationId: 'website_audit:obs:http-response-hsts-weak',
+    observationSource: 'https://example.com/',
+    fact: {
+      ...hardenedResponse(),
+      headers: {
+        ...hardenedResponse().headers,
+        'strict-transport-security': 'max-age=0; includeSubDomains',
+      },
+    },
+    expectedData: {
+      url: 'https://example.com/',
+      finalUrl: 'https://example.com/',
+      header: 'strict-transport-security',
+      maxAge: 0,
+      includeSubDomains: true,
+      issues: ['max-age-zero'],
+    },
+  },
+  {
     ruleId: 'web.headers.missing-csp',
     title: 'Content-Security-Policy header is missing',
     kind: 'web.header.missing',
@@ -292,6 +341,86 @@ const RULE_CASES: RuleCase[] = [
       url: 'https://example.com/',
       finalUrl: 'https://example.com/',
       header: 'content-security-policy',
+    },
+  },
+  {
+    ruleId: 'web.headers.csp-unsafe-sources',
+    title: 'Content-Security-Policy allows wildcard or insecure script sources',
+    kind: 'web.header.weak',
+    severity: 'medium',
+    cwe: ['CWE-693'],
+    tags: ['web', 'headers', 'csp'],
+    confidence: 0.85,
+    appliesTo: FACT_KINDS.HTTP_RESPONSE,
+    evidenceKind: 'http',
+    observationId: 'website_audit:obs:http-response-csp-sources',
+    observationSource: 'https://example.com/',
+    fact: {
+      ...hardenedResponse(),
+      headers: {
+        ...hardenedResponse().headers,
+        'content-security-policy':
+          "default-src 'self'; script-src 'self' * http: data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+      },
+    },
+    expectedData: {
+      url: 'https://example.com/',
+      finalUrl: 'https://example.com/',
+      header: 'content-security-policy',
+      issues: ['script-src:*', 'script-src:http:', 'script-src:data:'],
+    },
+  },
+  {
+    ruleId: 'web.headers.csp-missing-baseline',
+    title: 'Content-Security-Policy is missing baseline directives',
+    kind: 'web.header.weak',
+    severity: 'low',
+    cwe: ['CWE-693'],
+    tags: ['web', 'headers', 'csp'],
+    confidence: 0.8,
+    appliesTo: FACT_KINDS.HTTP_RESPONSE,
+    evidenceKind: 'http',
+    observationId: 'website_audit:obs:http-response-csp-baseline',
+    observationSource: 'https://example.com/',
+    fact: {
+      ...hardenedResponse(),
+      headers: {
+        ...hardenedResponse().headers,
+        'content-security-policy': "default-src 'self'",
+      },
+    },
+    expectedData: {
+      url: 'https://example.com/',
+      finalUrl: 'https://example.com/',
+      header: 'content-security-policy',
+      missing: ['object-src', 'base-uri', 'frame-ancestors'],
+    },
+  },
+  {
+    ruleId: 'web.headers.csp-report-only',
+    title: 'Content-Security-Policy-Report-Only header is present (not enforcing)',
+    kind: 'web.header.weak',
+    severity: 'low',
+    cwe: ['CWE-693'],
+    tags: ['web', 'headers', 'csp'],
+    confidence: 0.7,
+    appliesTo: FACT_KINDS.HTTP_RESPONSE,
+    evidenceKind: 'http',
+    observationId: 'website_audit:obs:http-response-csp-report-only',
+    observationSource: 'https://example.com/',
+    fact: {
+      ...hardenedResponse(),
+      headers: {
+        ...hardenedResponse().headers,
+        'content-security-policy-report-only': "default-src 'self'; report-uri /csp",
+      },
+    },
+    expectedData: {
+      url: 'https://example.com/',
+      finalUrl: 'https://example.com/',
+      header: 'content-security-policy-report-only',
+      reportOnlyPresent: true,
+      enforcingCspPresent: true,
     },
   },
   {
@@ -340,6 +469,7 @@ const RULE_CASES: RuleCase[] = [
       xFrameOptions: null,
       cspFrameAncestors: false,
     },
+    alsoMatches: ['web.headers.csp-missing-baseline'],
   },
   {
     ruleId: 'web.headers.missing-referrer-policy',
@@ -361,6 +491,108 @@ const RULE_CASES: RuleCase[] = [
     },
   },
   {
+    ruleId: 'web.headers.referrer-policy-weak',
+    title: 'Referrer-Policy uses a weak value',
+    kind: 'web.header.weak',
+    severity: 'low',
+    cwe: ['CWE-200'],
+    tags: ['web', 'headers', 'privacy'],
+    confidence: 0.85,
+    appliesTo: FACT_KINDS.HTTP_RESPONSE,
+    evidenceKind: 'http',
+    observationId: 'website_audit:obs:http-response-referrer-weak',
+    observationSource: 'https://example.com/',
+    fact: {
+      ...hardenedResponse(),
+      headers: {
+        ...hardenedResponse().headers,
+        'referrer-policy': 'unsafe-url',
+      },
+    },
+    expectedData: {
+      url: 'https://example.com/',
+      finalUrl: 'https://example.com/',
+      header: 'referrer-policy',
+      value: 'unsafe-url',
+    },
+  },
+  {
+    ruleId: 'web.headers.missing-permissions-policy',
+    title: 'Permissions-Policy header is missing',
+    kind: 'web.header.missing',
+    severity: 'low',
+    cwe: ['CWE-693'],
+    tags: ['web', 'headers', 'permissions'],
+    confidence: 0.5,
+    appliesTo: FACT_KINDS.HTTP_RESPONSE,
+    evidenceKind: 'http',
+    observationId: 'website_audit:obs:http-response-permissions-missing',
+    observationSource: 'https://example.com/',
+    fact: withoutResponseHeader(hardenedResponse(), 'permissions-policy'),
+    expectedData: {
+      url: 'https://example.com/',
+      finalUrl: 'https://example.com/',
+      header: 'permissions-policy',
+    },
+  },
+  {
+    ruleId: 'web.headers.permissions-policy-wildcard',
+    title: 'Permissions-Policy allows features for any origin',
+    kind: 'web.header.weak',
+    severity: 'low',
+    cwe: ['CWE-693'],
+    tags: ['web', 'headers', 'permissions'],
+    confidence: 0.7,
+    appliesTo: FACT_KINDS.HTTP_RESPONSE,
+    evidenceKind: 'http',
+    observationId: 'website_audit:obs:http-response-permissions-wildcard',
+    observationSource: 'https://example.com/',
+    fact: {
+      ...hardenedResponse(),
+      headers: {
+        ...hardenedResponse().headers,
+        'permissions-policy': 'geolocation=*, camera=()',
+      },
+    },
+    expectedData: {
+      url: 'https://example.com/',
+      finalUrl: 'https://example.com/',
+      header: 'permissions-policy',
+      features: ['geolocation'],
+    },
+  },
+  {
+    ruleId: 'web.headers.cross-origin-policy-weak',
+    title: 'Cross-Origin isolation header is set to a permissive value',
+    kind: 'web.header.weak',
+    severity: 'low',
+    cwe: ['CWE-346'],
+    tags: ['web', 'headers', 'cross-origin'],
+    confidence: 0.7,
+    appliesTo: FACT_KINDS.HTTP_RESPONSE,
+    evidenceKind: 'http',
+    observationId: 'website_audit:obs:http-response-cross-origin',
+    observationSource: 'https://example.com/',
+    fact: {
+      ...hardenedResponse(),
+      headers: {
+        ...hardenedResponse().headers,
+        'cross-origin-opener-policy': 'unsafe-none',
+        'cross-origin-embedder-policy': 'unsafe-none',
+        'cross-origin-resource-policy': 'cross-origin',
+      },
+    },
+    expectedData: {
+      url: 'https://example.com/',
+      finalUrl: 'https://example.com/',
+      issues: [
+        'cross-origin-opener-policy:unsafe-none',
+        'cross-origin-embedder-policy:unsafe-none',
+        'cross-origin-resource-policy:cross-origin',
+      ],
+    },
+  },
+  {
     ruleId: 'web.headers.csp-unsafe-directives',
     title: 'Content-Security-Policy allows unsafe-inline or unsafe-eval',
     kind: 'web.header.weak',
@@ -377,7 +609,7 @@ const RULE_CASES: RuleCase[] = [
       headers: {
         ...hardenedResponse().headers,
         'content-security-policy':
-          "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+          "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
       },
     },
     expectedData: {
@@ -444,6 +676,65 @@ const RULE_CASES: RuleCase[] = [
     },
   },
   {
+    ruleId: 'web.cors.allow-origin-null',
+    title: 'CORS policy allows the null origin',
+    kind: 'web.cors.misconfig',
+    severity: 'medium',
+    cwe: ['CWE-942'],
+    tags: ['web', 'cors'],
+    confidence: 0.8,
+    appliesTo: FACT_KINDS.HTTP_RESPONSE,
+    evidenceKind: 'http',
+    observationId: 'website_audit:obs:http-response-cors-null',
+    observationSource: 'https://example.com/',
+    fact: {
+      ...hardenedResponse(),
+      cors: {
+        allowOrigin: 'null',
+        allowCredentials: false,
+        probeOrigin: PROBE_ORIGIN,
+        reflected: false,
+      },
+    },
+    expectedData: {
+      url: 'https://example.com/',
+      finalUrl: 'https://example.com/',
+      header: 'access-control-allow-origin',
+      allowOrigin: 'null',
+      probeOrigin: PROBE_ORIGIN,
+    },
+  },
+  {
+    ruleId: 'web.cors.wildcard-with-credentials',
+    title: 'CORS policy combines wildcard origin with credentials',
+    kind: 'web.cors.misconfig',
+    severity: 'medium',
+    cwe: ['CWE-942'],
+    tags: ['web', 'cors'],
+    confidence: 0.6,
+    appliesTo: FACT_KINDS.HTTP_RESPONSE,
+    evidenceKind: 'http',
+    observationId: 'website_audit:obs:http-response-cors-wildcard-creds',
+    observationSource: 'https://example.com/',
+    fact: {
+      ...hardenedResponse(),
+      cors: {
+        allowOrigin: '*',
+        allowCredentials: true,
+        probeOrigin: PROBE_ORIGIN,
+        reflected: false,
+      },
+    },
+    expectedData: {
+      url: 'https://example.com/',
+      finalUrl: 'https://example.com/',
+      header: 'access-control-allow-origin',
+      allowOrigin: '*',
+      allowCredentials: true,
+    },
+    alsoMatches: ['web.cors.wildcard-origin'],
+  },
+  {
     ruleId: 'web.cors.reflected-origin-with-credentials',
     title: 'CORS policy reflects arbitrary origins with credentials',
     kind: 'web.cors.misconfig',
@@ -496,6 +787,40 @@ const RULE_CASES: RuleCase[] = [
       finalUrl: 'http://example.com/',
       isHttps: false,
       redirectChainLength: 0,
+    },
+  },
+  {
+    ruleId: 'web.transport.https-downgrade',
+    title: 'HTTPS response redirects to plain HTTP',
+    kind: 'web.transport',
+    severity: 'high',
+    cwe: ['CWE-319'],
+    tags: ['web', 'transport', 'tls'],
+    confidence: 0.95,
+    appliesTo: FACT_KINDS.HTTP_RESPONSE,
+    evidenceKind: 'http',
+    observationId: 'website_audit:obs:http-downgrade',
+    observationSource: 'https://example.com/',
+    fact: {
+      ...hardenedResponse(),
+      status: 302,
+      headers: { ...hardenedResponse().headers, 'content-type': 'application/json' },
+      blockedDowngrade: {
+        url: 'https://example.com/',
+        status: 302,
+        location: 'http://example.com/',
+        targetUrl: 'http://example.com/',
+      },
+    },
+    expectedData: {
+      url: 'https://example.com/',
+      finalUrl: 'https://example.com/',
+      blockedDowngrade: {
+        url: 'https://example.com/',
+        status: 302,
+        location: 'http://example.com/',
+        targetUrl: 'http://example.com/',
+      },
     },
   },
   {
@@ -566,6 +891,79 @@ const RULE_CASES: RuleCase[] = [
       attribute: 'SameSite',
       sameSite: null,
     },
+  },
+  {
+    ruleId: 'web.cookie.host-prefix-invalid',
+    title: 'Cookie with __Host- prefix violates prefix requirements',
+    kind: 'web.cookie.attribute',
+    severity: 'medium',
+    cwe: ['CWE-614'],
+    tags: ['web', 'cookies', 'prefix'],
+    confidence: 0.95,
+    appliesTo: FACT_KINDS.HTTP_COOKIE,
+    evidenceKind: 'http',
+    observationId: 'website_audit:obs:cookie-host-prefix',
+    observationSource: 'https://example.com/',
+    fact: cookieFact({
+      name: '__Host-session',
+      secure: true,
+      path: '/app',
+      domain: 'example.com',
+    }),
+    expectedData: {
+      url: 'https://example.com/',
+      name: '__Host-session',
+      attribute: 'Prefix',
+      prefix: '__Host-',
+      secure: true,
+      path: '/app',
+      domain: 'example.com',
+      issues: ['path-not-root', 'domain-present'],
+    },
+  },
+  {
+    ruleId: 'web.cookie.secure-prefix-invalid',
+    title: 'Cookie with __Secure- prefix is not Secure',
+    kind: 'web.cookie.attribute',
+    severity: 'medium',
+    cwe: ['CWE-614'],
+    tags: ['web', 'cookies', 'prefix'],
+    confidence: 0.95,
+    appliesTo: FACT_KINDS.HTTP_COOKIE,
+    evidenceKind: 'http',
+    observationId: 'website_audit:obs:cookie-secure-prefix',
+    observationSource: 'https://example.com/',
+    fact: cookieFact({ name: '__Secure-session', secure: false }),
+    expectedData: {
+      url: 'https://example.com/',
+      name: '__Secure-session',
+      attribute: 'Prefix',
+      prefix: '__Secure-',
+      secure: false,
+    },
+    alsoMatches: ['web.cookie.missing-secure'],
+  },
+  {
+    ruleId: 'web.cookie.samesite-none-without-secure',
+    title: 'Cookie uses SameSite=None without Secure',
+    kind: 'web.cookie.attribute',
+    severity: 'medium',
+    cwe: ['CWE-1275'],
+    tags: ['web', 'cookies'],
+    confidence: 0.95,
+    appliesTo: FACT_KINDS.HTTP_COOKIE,
+    evidenceKind: 'http',
+    observationId: 'website_audit:obs:cookie-samesite-none',
+    observationSource: 'https://example.com/',
+    fact: cookieFact({ name: 'session', secure: false, sameSite: 'none' }),
+    expectedData: {
+      url: 'https://example.com/',
+      name: 'session',
+      attribute: 'SameSite',
+      sameSite: 'none',
+      secure: false,
+    },
+    alsoMatches: ['web.cookie.missing-secure'],
   },
   {
     ruleId: 'web.exposure.git-head',
@@ -680,6 +1078,34 @@ const RULE_CASES: RuleCase[] = [
     },
   },
   {
+    ruleId: 'tls.certificate.self-signed',
+    title: 'TLS certificate is self-signed',
+    kind: 'tls.certificate',
+    severity: 'medium',
+    cwe: ['CWE-295'],
+    tags: ['tls', 'certificate'],
+    confidence: 0.85,
+    appliesTo: FACT_KINDS.TLS_HANDSHAKE,
+    evidenceKind: 'tls',
+    observationId: 'website_tls_audit:obs:tls-self-signed',
+    observationSource: 'example.com:443',
+    fact: handshakeFact({
+      certificate: {
+        ...VALID_CERTIFICATE,
+        selfSigned: true,
+        chainLength: 1,
+      },
+    }),
+    expectedData: {
+      host: 'example.com',
+      port: 443,
+      subject: 'CN=example.com',
+      issuer: 'CN=Example CA',
+      selfSigned: true,
+      chainLength: 1,
+    },
+  },
+  {
     ruleId: 'tls.certificate.expired',
     title: 'TLS certificate has expired',
     kind: 'tls.certificate',
@@ -708,6 +1134,35 @@ const RULE_CASES: RuleCase[] = [
     },
   },
   {
+    ruleId: 'tls.certificate.expiring-soon',
+    title: 'TLS certificate expires soon',
+    kind: 'tls.certificate',
+    severity: 'medium',
+    cwe: ['CWE-295'],
+    tags: ['tls', 'certificate'],
+    confidence: 0.9,
+    appliesTo: FACT_KINDS.TLS_HANDSHAKE,
+    evidenceKind: 'tls',
+    observationId: 'website_tls_audit:obs:tls-expiring-soon',
+    observationSource: 'example.com:443',
+    fact: handshakeFact({
+      certificate: {
+        ...VALID_CERTIFICATE,
+        validFrom: '2026-01-01T00:00:00.000Z',
+        validTo: '2026-07-01T00:00:00.000Z',
+      },
+    }),
+    expectedData: {
+      host: 'example.com',
+      port: 443,
+      subject: 'CN=example.com',
+      issuer: 'CN=Example CA',
+      validTo: '2026-07-01T00:00:00.000Z',
+      evaluatedAt: FIXED_TIME,
+      remainingDays: 15,
+    },
+  },
+  {
     ruleId: 'tls.certificate.not-yet-valid',
     title: 'TLS certificate is not yet valid',
     kind: 'tls.certificate',
@@ -733,6 +1188,68 @@ const RULE_CASES: RuleCase[] = [
       issuer: 'CN=Example CA',
       validFrom: '2026-12-01T00:00:00.000Z',
       evaluatedAt: FIXED_TIME,
+    },
+  },
+  {
+    ruleId: 'tls.certificate.weak-signature-algorithm',
+    title: 'TLS certificate uses a weak signature algorithm',
+    kind: 'tls.certificate',
+    severity: 'high',
+    cwe: ['CWE-327', 'CWE-295'],
+    tags: ['tls', 'certificate'],
+    confidence: 0.9,
+    appliesTo: FACT_KINDS.TLS_HANDSHAKE,
+    evidenceKind: 'tls',
+    observationId: 'website_tls_audit:obs:tls-weak-signature',
+    observationSource: 'example.com:443',
+    fact: handshakeFact({
+      certificate: {
+        ...VALID_CERTIFICATE,
+        signatureAlgorithm: 'sha1WithRSAEncryption',
+        publicKeyType: 'rsa',
+        publicKeyBits: 2048,
+        namedCurve: null,
+        selfSigned: false,
+      },
+    }),
+    expectedData: {
+      host: 'example.com',
+      port: 443,
+      subject: 'CN=example.com',
+      issuer: 'CN=Example CA',
+      signatureAlgorithm: 'sha1WithRSAEncryption',
+    },
+  },
+  {
+    ruleId: 'tls.certificate.weak-public-key',
+    title: 'TLS certificate uses a weak public key',
+    kind: 'tls.certificate',
+    severity: 'high',
+    cwe: ['CWE-326', 'CWE-327'],
+    tags: ['tls', 'certificate'],
+    confidence: 0.9,
+    appliesTo: FACT_KINDS.TLS_HANDSHAKE,
+    evidenceKind: 'tls',
+    observationId: 'website_tls_audit:obs:tls-weak-key',
+    observationSource: 'example.com:443',
+    fact: handshakeFact({
+      certificate: {
+        ...VALID_CERTIFICATE,
+        signatureAlgorithm: 'sha256WithRSAEncryption',
+        publicKeyType: 'rsa',
+        publicKeyBits: 1024,
+        namedCurve: null,
+        selfSigned: false,
+      },
+    }),
+    expectedData: {
+      host: 'example.com',
+      port: 443,
+      subject: 'CN=example.com',
+      issuer: 'CN=Example CA',
+      publicKeyType: 'rsa',
+      publicKeyBits: 1024,
+      namedCurve: null,
     },
   },
   {
@@ -869,7 +1386,7 @@ describe('website rule pack', () => {
   describe('pack metadata and invariants', () => {
     it('declares the pack identity and is registered as a built-in pack', () => {
       expect(websiteRulePack.id).toBe('website');
-      expect(websiteRulePack.version).toBe('1.0.0');
+      expect(websiteRulePack.version).toBe('1.1.0');
       expect(websiteRulePack.title).toBe('Website security baseline');
       expect(websiteRulePack.description.length).toBeGreaterThan(40);
       expect(websiteRulePack.description).toMatch(/HTTP/);
@@ -878,10 +1395,10 @@ describe('website rule pack', () => {
       expect(builtinRulePacks).toContain(websiteRulePack);
     });
 
-    it('declares exactly 25 unique rules in the specified deterministic order', () => {
+    it('declares exactly 43 unique rules in the specified deterministic order', () => {
       const ids = websiteRulePack.rules.map((rule) => rule.id);
-      expect(ids).toHaveLength(25);
-      expect(new Set(ids).size).toBe(25);
+      expect(ids).toHaveLength(43);
+      expect(new Set(ids).size).toBe(43);
       expect(ids).toEqual([...EXPECTED_RULE_IDS]);
       expect(RULE_CASES.map((testCase) => testCase.ruleId)).toEqual([...EXPECTED_RULE_IDS]);
     });
@@ -954,13 +1471,19 @@ describe('website rule pack', () => {
         const observation = observationFor(testCase);
         const fact = ruleFact(testCase.appliesTo, testCase.observationId, testCase.fact);
         const output = run('website_audit', [fact], [observation]);
+        const expectedRuleIds = [testCase.ruleId, ...(testCase.alsoMatches ?? [])].sort(
+          (left, right) => EXPECTED_RULE_IDS.indexOf(left) - EXPECTED_RULE_IDS.indexOf(right),
+        );
 
-        expect(output.rulesEvaluated).toBe(25);
-        expect(output.rulesMatched).toBe(1);
-        expect(output.rulePacks).toEqual([{ id: 'website', version: '1.0.0' }]);
-        expect(output.conclusions).toHaveLength(1);
+        expect(output.rulesEvaluated).toBe(43);
+        expect(output.rulesMatched).toBe(expectedRuleIds.length);
+        expect(output.rulePacks).toEqual([{ id: 'website', version: '1.1.0' }]);
+        expect(output.conclusions.map((item) => item.rule?.id)).toEqual(expectedRuleIds);
+        for (const additional of output.conclusions) {
+          expect(additional.references).toEqual([testCase.observationId]);
+        }
 
-        const conclusion = output.conclusions[0]!;
+        const conclusion = output.conclusions.find((item) => item.rule?.id === testCase.ruleId)!;
         const rule = findRule(testCase.ruleId);
         expect(conclusion.id).toBe(`website_audit:rule:${testCase.ruleId}`);
         expect(conclusion.findingType).toBe('conclusion');
@@ -979,7 +1502,7 @@ describe('website rule pack', () => {
         expect(conclusion.rule).toEqual({
           id: testCase.ruleId,
           pack: 'website',
-          version: '1.0.0',
+          version: '1.1.0',
         });
         expect(conclusion.references).toEqual([testCase.observationId]);
         expect(conclusion.evidence).toEqual(observation.evidence);
@@ -999,7 +1522,7 @@ describe('website rule pack', () => {
         );
         const output = run('website_audit', [fact], [observation]);
 
-        expect(output.rulesEvaluated).toBe(25);
+        expect(output.rulesEvaluated).toBe(43);
         expect(output.rulesMatched).toBe(0);
         expect(output.conclusions).toEqual([]);
       });
@@ -1014,16 +1537,21 @@ describe('website rule pack', () => {
         observationById.set(testCase.observationId, observationFor(testCase));
       }
       const output = run('website_audit', facts, [...observationById.values()]);
+      const overlapCount = RULE_CASES.reduce(
+        (total, testCase) => total + (testCase.alsoMatches?.length ?? 0),
+        0,
+      );
 
-      expect(output.rulesEvaluated).toBe(25);
-      expect(output.rulesMatched).toBe(25);
-      expect(output.conclusions).toHaveLength(25);
-      expect(output.conclusions.map((conclusion) => conclusion.id)).toEqual(
-        RULE_CASES.map((testCase) => `website_audit:rule:${testCase.ruleId}`),
-      );
-      expect(output.conclusions.map((conclusion) => conclusion.references?.[0])).toEqual(
-        RULE_CASES.map((testCase) => testCase.observationId),
-      );
+      expect(output.rulesEvaluated).toBe(43);
+      expect(output.rulesMatched).toBe(43 + overlapCount);
+      expect(output.conclusions).toHaveLength(43 + overlapCount);
+      const firstSeen = output.conclusions
+        .map((conclusion) => conclusion.rule?.id)
+        .filter((id, index, all) => all.indexOf(id) === index);
+      expect(firstSeen).toEqual([...EXPECTED_RULE_IDS]);
+      for (const conclusion of output.conclusions) {
+        expect(observationById.has(conclusion.references?.[0] ?? '')).toBe(true);
+      }
     });
 
     it('evaluates HTML-only header rules only for HTML-like responses', () => {
@@ -1225,7 +1753,10 @@ describe('website rule pack', () => {
       expect(evaluateTlsHandshake(fact, '2026-05-31T23:59:59.000Z').conclusions[0]?.rule?.id).toBe(
         'tls.certificate.not-yet-valid',
       );
-      expect(evaluateTlsHandshake(fact, '2026-06-15T12:00:00.000Z').conclusions).toEqual([]);
+      const nearExpiry = evaluateTlsHandshake(fact, '2026-06-15T12:00:00.000Z');
+      expect(nearExpiry.conclusions.map((conclusion) => conclusion.rule?.id)).toEqual([
+        'tls.certificate.expiring-soon',
+      ]);
       const afterExpiry = evaluateTlsHandshake(fact, '2026-07-01T00:00:00.001Z');
       expect(afterExpiry.conclusions).toHaveLength(1);
       expect(afterExpiry.conclusions[0]?.rule?.id).toBe('tls.certificate.expired');
@@ -1261,7 +1792,14 @@ describe('website rule pack', () => {
         }),
         'obs:null-cert',
       );
-      for (const ruleId of ['tls.certificate.expired', 'tls.certificate.not-yet-valid']) {
+      for (const ruleId of [
+        'tls.certificate.self-signed',
+        'tls.certificate.expired',
+        'tls.certificate.expiring-soon',
+        'tls.certificate.not-yet-valid',
+        'tls.certificate.weak-signature-algorithm',
+        'tls.certificate.weak-public-key',
+      ]) {
         expect(findRule(ruleId).evaluate(fact, { timestamp: FIXED_TIME })).toBeNull();
       }
       const output = run('website_tls_audit', [fact], [tlsObservation('obs:null-cert')]);
@@ -1366,6 +1904,569 @@ describe('website rule pack', () => {
     });
   });
 
+  describe('value-level website and TLS rules (Phase 6B-2)', () => {
+    const responseFact = (overrides: Partial<HttpResponseFactData> = {}): RuleFact =>
+      ruleFact(
+        FACT_KINDS.HTTP_RESPONSE,
+        'website_audit:obs:value-response',
+        hardenedResponse(overrides),
+      );
+
+    it('parses HSTS max-age thresholds and includeSubDomains', () => {
+      const rule = findRule('web.headers.hsts-weak');
+      const withHsts = (value: string | null, isHttps = true): RuleFact =>
+        responseFact({
+          isHttps,
+          headers: { ...hardenedResponse().headers, 'strict-transport-security': value },
+        });
+      expect(
+        rule.evaluate(withHsts('max-age=15552000; includeSubDomains'), { timestamp: FIXED_TIME }),
+      ).toBeNull();
+      expect(
+        rule.evaluate(withHsts('max-age=15551999; includeSubDomains'), {
+          timestamp: FIXED_TIME,
+        })?.data,
+      ).toEqual({
+        url: 'https://example.com/',
+        finalUrl: 'https://example.com/',
+        header: 'strict-transport-security',
+        maxAge: 15551999,
+        includeSubDomains: true,
+        issues: ['max-age-too-short'],
+      });
+      expect(
+        rule.evaluate(withHsts('max-age=31536000'), { timestamp: FIXED_TIME })?.data,
+      ).toMatchObject({ includeSubDomains: false, issues: ['include-subdomains-missing'] });
+      expect(
+        rule.evaluate(withHsts('max-age=abc; includeSubDomains'), { timestamp: FIXED_TIME })?.data,
+      ).toMatchObject({ maxAge: null, issues: ['max-age-missing'] });
+      expect(rule.evaluate(withHsts(null), { timestamp: FIXED_TIME })).toBeNull();
+      expect(rule.evaluate(withHsts('max-age=0', false), { timestamp: FIXED_TIME })).toBeNull();
+    });
+
+    it('parses CSP directives structurally and ignores report-only as enforcing CSP', () => {
+      const unsafeSources = findRule('web.headers.csp-unsafe-sources');
+      const unsafeDirectives = findRule('web.headers.csp-unsafe-directives');
+      expect(
+        unsafeSources.evaluate(
+          responseFact({
+            headers: {
+              ...hardenedResponse().headers,
+              'content-security-policy':
+                "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+            },
+          }),
+          { timestamp: FIXED_TIME },
+        ),
+      ).toBeNull();
+      expect(
+        unsafeSources.evaluate(
+          responseFact({
+            headers: {
+              ...hardenedResponse().headers,
+              'content-security-policy':
+                "default-src 'self'; script-src 'self' *; img-src *; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+            },
+          }),
+          { timestamp: FIXED_TIME },
+        )?.data,
+      ).toMatchObject({ issues: ['script-src:*'] });
+
+      const reportOnlyFact = responseFact({
+        headers: {
+          ...hardenedResponse().headers,
+          'content-security-policy': null,
+          'content-security-policy-report-only':
+            "default-src 'self'; script-src 'unsafe-inline' 'unsafe-eval'",
+        },
+      });
+      expect(unsafeDirectives.evaluate(reportOnlyFact, { timestamp: FIXED_TIME })).toBeNull();
+      expect(unsafeSources.evaluate(reportOnlyFact, { timestamp: FIXED_TIME })).toBeNull();
+      expect(
+        findRule('web.headers.csp-report-only').evaluate(reportOnlyFact, {
+          timestamp: FIXED_TIME,
+        })?.data,
+      ).toMatchObject({ reportOnlyPresent: true, enforcingCspPresent: false });
+    });
+
+    it('flags missing CSP baseline directives only for HTML-like responses', () => {
+      const rule = findRule('web.headers.csp-missing-baseline');
+      const missingAll = responseFact({
+        headers: { ...hardenedResponse().headers, 'content-security-policy': "script-src 'self'" },
+      });
+      expect(rule.evaluate(missingAll, { timestamp: FIXED_TIME })?.data).toMatchObject({
+        missing: ['default-src', 'object-src', 'base-uri', 'frame-ancestors'],
+      });
+      const jsonResponse = responseFact({
+        headers: {
+          ...hardenedResponse().headers,
+          'content-type': 'application/json',
+          'content-security-policy': "script-src 'self'",
+        },
+      });
+      expect(rule.evaluate(jsonResponse, { timestamp: FIXED_TIME })).toBeNull();
+      expect(
+        rule.evaluate(
+          responseFact({
+            headers: {
+              ...hardenedResponse().headers,
+              'content-security-policy':
+                "default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+            },
+          }),
+          { timestamp: FIXED_TIME },
+        ),
+      ).toBeNull();
+    });
+
+    it('accepts only DENY/SAMEORIGIN for X-Frame-Options and a real frame-ancestors directive', () => {
+      const rule = findRule('web.headers.missing-frame-protection');
+      for (const value of ['DENY', 'deny', 'SAMEORIGIN', 'SameOrigin']) {
+        expect(
+          rule.evaluate(
+            responseFact({
+              headers: { ...hardenedResponse().headers, 'x-frame-options': value },
+            }),
+            { timestamp: FIXED_TIME },
+          ),
+        ).toBeNull();
+      }
+      for (const value of ['ALLOWALL', 'DENY, ALLOWALL', 'invalid']) {
+        expect(
+          rule.evaluate(
+            responseFact({
+              headers: {
+                ...hardenedResponse().headers,
+                'x-frame-options': value,
+                'content-security-policy': "default-src 'self'",
+              },
+            }),
+            { timestamp: FIXED_TIME },
+          )?.data,
+        ).toMatchObject({ xFrameOptions: null, cspFrameAncestors: false });
+      }
+      expect(
+        rule.evaluate(
+          responseFact({
+            headers: {
+              ...hardenedResponse().headers,
+              'x-frame-options': null,
+              // frame-ancestors appears only as a token/comment, not a directive.
+              'content-security-policy': "default-src 'self'; script-src 'self' frame-ancestors",
+            },
+          }),
+          { timestamp: FIXED_TIME },
+        )?.data,
+      ).toMatchObject({ cspFrameAncestors: false });
+      expect(
+        rule.evaluate(
+          responseFact({
+            headers: {
+              ...hardenedResponse().headers,
+              'x-frame-options': null,
+              'content-security-policy':
+                "default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+            },
+          }),
+          { timestamp: FIXED_TIME },
+        ),
+      ).toBeNull();
+    });
+
+    it('flags weak Referrer-Policy values and evaluates the effective fallback token', () => {
+      const rule = findRule('web.headers.referrer-policy-weak');
+      for (const value of ['unsafe-url', 'UNSAFE-URL', 'no-referrer-when-downgrade']) {
+        expect(
+          rule.evaluate(
+            responseFact({
+              headers: { ...hardenedResponse().headers, 'referrer-policy': value },
+            }),
+            { timestamp: FIXED_TIME },
+          )?.data,
+        ).toMatchObject({ header: 'referrer-policy', value: value.toLowerCase() });
+      }
+      expect(
+        rule.evaluate(
+          responseFact({
+            headers: {
+              ...hardenedResponse().headers,
+              'referrer-policy': 'strict-origin, unsafe-url',
+            },
+          }),
+          { timestamp: FIXED_TIME },
+        )?.data,
+      ).toMatchObject({ value: 'unsafe-url' });
+      for (const value of [
+        'strict-origin-when-cross-origin',
+        'no-referrer',
+        'origin, strict-origin',
+      ]) {
+        expect(
+          rule.evaluate(
+            responseFact({
+              headers: { ...hardenedResponse().headers, 'referrer-policy': value },
+            }),
+            { timestamp: FIXED_TIME },
+          ),
+        ).toBeNull();
+      }
+    });
+
+    it('reports missing and wildcard Permissions-Policy with HTML-only gating', () => {
+      const missingRule = findRule('web.headers.missing-permissions-policy');
+      const wildcardRule = findRule('web.headers.permissions-policy-wildcard');
+      expect(
+        missingRule.evaluate(
+          responseFact(withoutResponseHeader(hardenedResponse(), 'permissions-policy')),
+          { timestamp: FIXED_TIME },
+        ),
+      ).not.toBeNull();
+      expect(
+        missingRule.evaluate(
+          responseFact({
+            headers: {
+              ...withoutResponseHeader(hardenedResponse(), 'permissions-policy').headers,
+              'content-type': 'application/json',
+            },
+          }),
+          { timestamp: FIXED_TIME },
+        ),
+      ).toBeNull();
+      expect(
+        wildcardRule.evaluate(
+          responseFact({
+            headers: { ...hardenedResponse().headers, 'permissions-policy': 'geolocation=*' },
+          }),
+          { timestamp: FIXED_TIME },
+        )?.data,
+      ).toMatchObject({ features: ['geolocation'] });
+      for (const value of [
+        'geolocation=()',
+        'camera=(self "https://app.example.com")',
+        'microphone=(), geolocation=()',
+      ]) {
+        expect(
+          wildcardRule.evaluate(
+            responseFact({
+              headers: { ...hardenedResponse().headers, 'permissions-policy': value },
+            }),
+            { timestamp: FIXED_TIME },
+          ),
+        ).toBeNull();
+      }
+    });
+
+    it('reports only explicitly permissive COOP/COEP/CORP values', () => {
+      const rule = findRule('web.headers.cross-origin-policy-weak');
+      expect(rule.evaluate(responseFact(), { timestamp: FIXED_TIME })).toBeNull();
+      expect(
+        rule.evaluate(
+          responseFact({
+            headers: {
+              ...hardenedResponse().headers,
+              'cross-origin-opener-policy': 'same-origin',
+              'cross-origin-embedder-policy': 'require-corp',
+              'cross-origin-resource-policy': 'same-origin',
+            },
+          }),
+          { timestamp: FIXED_TIME },
+        ),
+      ).toBeNull();
+      for (const [header, value, expectedIssue] of [
+        ['cross-origin-opener-policy', 'unsafe-none', 'cross-origin-opener-policy:unsafe-none'],
+        ['cross-origin-embedder-policy', 'unsafe-none', 'cross-origin-embedder-policy:unsafe-none'],
+        [
+          'cross-origin-resource-policy',
+          'cross-origin',
+          'cross-origin-resource-policy:cross-origin',
+        ],
+      ] as const) {
+        expect(
+          rule.evaluate(
+            responseFact({ headers: { ...hardenedResponse().headers, [header]: value } }),
+            { timestamp: FIXED_TIME },
+          )?.data,
+        ).toMatchObject({ issues: [expectedIssue] });
+      }
+    });
+
+    it('flags ACAO: null and wildcard+credentials without breaking existing CORS rules', () => {
+      const nullRule = findRule('web.cors.allow-origin-null');
+      const comboRule = findRule('web.cors.wildcard-with-credentials');
+      const nullFact = responseFact({
+        cors: {
+          allowOrigin: 'null',
+          allowCredentials: false,
+          probeOrigin: PROBE_ORIGIN,
+          reflected: false,
+        },
+      });
+      expect(nullRule.evaluate(nullFact, { timestamp: FIXED_TIME })?.data).toMatchObject({
+        allowOrigin: 'null',
+      });
+      expect(comboRule.evaluate(nullFact, { timestamp: FIXED_TIME })).toBeNull();
+      const wildcardCreds = responseFact({
+        cors: {
+          allowOrigin: '*',
+          allowCredentials: true,
+          probeOrigin: PROBE_ORIGIN,
+          reflected: false,
+        },
+      });
+      expect(comboRule.evaluate(wildcardCreds, { timestamp: FIXED_TIME })?.data).toMatchObject({
+        allowOrigin: '*',
+        allowCredentials: true,
+      });
+      expect(
+        comboRule.evaluate(
+          responseFact({
+            cors: {
+              allowOrigin: '*',
+              allowCredentials: false,
+              probeOrigin: PROBE_ORIGIN,
+              reflected: false,
+            },
+          }),
+          { timestamp: FIXED_TIME },
+        ),
+      ).toBeNull();
+    });
+
+    it('enforces cookie prefix and SameSite=None Secure requirements', () => {
+      const hostRule = findRule('web.cookie.host-prefix-invalid');
+      const secureRule = findRule('web.cookie.secure-prefix-invalid');
+      const noneRule = findRule('web.cookie.samesite-none-without-secure');
+      const fact = (overrides: Partial<HttpCookieFactData>): RuleFact =>
+        ruleFact(FACT_KINDS.HTTP_COOKIE, 'website_audit:obs:cookie-value', cookieFact(overrides));
+      expect(
+        hostRule.evaluate(fact({ name: '__Host-a', secure: true, path: '/', domain: null }), {
+          timestamp: FIXED_TIME,
+        }),
+      ).toBeNull();
+      expect(
+        hostRule.evaluate(fact({ name: '__Host-a', secure: false, path: '/', domain: null }), {
+          timestamp: FIXED_TIME,
+        })?.data,
+      ).toMatchObject({ issues: ['missing-secure'] });
+      expect(
+        hostRule.evaluate(fact({ name: '__Host-a', secure: true, path: null }), {
+          timestamp: FIXED_TIME,
+        })?.data,
+      ).toMatchObject({ issues: ['path-not-root'] });
+      expect(
+        hostRule.evaluate(
+          fact({ name: '__Host-a', secure: true, path: '/', domain: 'example.com' }),
+          { timestamp: FIXED_TIME },
+        )?.data,
+      ).toMatchObject({ issues: ['domain-present'] });
+      expect(
+        hostRule.evaluate(fact({ name: 'host-a', secure: false, path: '/app' }), {
+          timestamp: FIXED_TIME,
+        }),
+      ).toBeNull();
+
+      expect(
+        secureRule.evaluate(fact({ name: '__Secure-a', secure: true }), {
+          timestamp: FIXED_TIME,
+        }),
+      ).toBeNull();
+      expect(
+        secureRule.evaluate(fact({ name: '__Secure-a', secure: false }), {
+          timestamp: FIXED_TIME,
+        })?.data,
+      ).toMatchObject({ prefix: '__Secure-', secure: false });
+      expect(
+        secureRule.evaluate(fact({ name: 'secure-a', secure: false }), {
+          timestamp: FIXED_TIME,
+        }),
+      ).toBeNull();
+
+      expect(
+        noneRule.evaluate(fact({ name: 'session', secure: true, sameSite: 'none' }), {
+          timestamp: FIXED_TIME,
+        }),
+      ).toBeNull();
+      expect(
+        noneRule.evaluate(fact({ name: 'session', secure: false, sameSite: 'none' }), {
+          timestamp: FIXED_TIME,
+        })?.data,
+      ).toMatchObject({ sameSite: 'none', secure: false });
+      expect(
+        noneRule.evaluate(fact({ name: 'session', secure: false, sameSite: 'lax' }), {
+          timestamp: FIXED_TIME,
+        }),
+      ).toBeNull();
+    });
+
+    it('reports blocked HTTPS downgrade records and ignores missing or malformed ones', () => {
+      const rule = findRule('web.transport.https-downgrade');
+      expect(
+        rule.evaluate(
+          responseFact({
+            blockedDowngrade: {
+              url: 'https://example.com/',
+              status: 302,
+              location: 'http://example.com/',
+              targetUrl: 'http://example.com/',
+            },
+          }),
+          { timestamp: FIXED_TIME },
+        )?.data,
+      ).toMatchObject({ blockedDowngrade: { targetUrl: 'http://example.com/' } });
+      const malformed = responseFact();
+      malformed.data = { ...malformed.data, blockedDowngrade: { url: 'x' } };
+      expect(rule.evaluate(malformed, { timestamp: FIXED_TIME })).toBeNull();
+      malformed.data = { ...malformed.data, blockedDowngrade: 'not-an-object' };
+      expect(rule.evaluate(malformed, { timestamp: FIXED_TIME })).toBeNull();
+    });
+
+    it('evaluates TLS weak signature, weak key, expiring-soon and self-signed rules with guards', () => {
+      const weakSig = findRule('tls.certificate.weak-signature-algorithm');
+      const weakKey = findRule('tls.certificate.weak-public-key');
+      const expiring = findRule('tls.certificate.expiring-soon');
+      const selfSigned = findRule('tls.certificate.self-signed');
+      const cert = (
+        overrides: Partial<NonNullable<TlsHandshakeFactData['certificate']>>,
+      ): RuleFact =>
+        tlsRuleFact(handshakeFact({ certificate: { ...VALID_CERTIFICATE, ...overrides } }));
+
+      for (const algorithm of [
+        'md5WithRSAEncryption',
+        'SHA1WithRSAEncryption',
+        'ecdsa-with-sha1',
+      ]) {
+        expect(
+          weakSig.evaluate(cert({ signatureAlgorithm: algorithm }), { timestamp: FIXED_TIME }),
+        ).not.toBeNull();
+      }
+      for (const algorithm of ['sha256WithRSAEncryption', 'ecdsa-with-SHA256', 'ed25519', null]) {
+        expect(
+          weakSig.evaluate(cert({ signatureAlgorithm: algorithm }), { timestamp: FIXED_TIME }),
+        ).toBeNull();
+      }
+
+      expect(
+        weakKey.evaluate(cert({ publicKeyType: 'rsa', publicKeyBits: 2047 }), {
+          timestamp: FIXED_TIME,
+        }),
+      ).not.toBeNull();
+      expect(
+        weakKey.evaluate(cert({ publicKeyType: 'rsa', publicKeyBits: 2048 }), {
+          timestamp: FIXED_TIME,
+        }),
+      ).toBeNull();
+      expect(
+        weakKey.evaluate(cert({ publicKeyType: 'rsa-pss', publicKeyBits: 1024 }), {
+          timestamp: FIXED_TIME,
+        })?.data,
+      ).toMatchObject({ publicKeyType: 'rsa-pss', publicKeyBits: 1024 });
+      expect(
+        weakKey.evaluate(cert({ publicKeyType: 'ec', publicKeyBits: 256 }), {
+          timestamp: FIXED_TIME,
+        }),
+      ).toBeNull();
+      expect(
+        weakKey.evaluate(
+          cert({ publicKeyType: 'ec', publicKeyBits: 192, namedCurve: 'secp192r1' }),
+          {
+            timestamp: FIXED_TIME,
+          },
+        )?.data,
+      ).toMatchObject({ publicKeyType: 'ec', publicKeyBits: 192, namedCurve: 'secp192r1' });
+      expect(
+        weakKey.evaluate(cert({ publicKeyType: 'ed25519', publicKeyBits: 256 }), {
+          timestamp: FIXED_TIME,
+        }),
+      ).toBeNull();
+      expect(
+        weakKey.evaluate(cert({ publicKeyType: 'rsa', publicKeyBits: null }), {
+          timestamp: FIXED_TIME,
+        }),
+      ).toBeNull();
+
+      const thirtyDays = 30 * 24 * 60 * 60 * 1000;
+      const atBoundary = new Date(Date.parse(FIXED_TIME) + thirtyDays).toISOString();
+      const oneMsOver = new Date(Date.parse(FIXED_TIME) + thirtyDays + 1).toISOString();
+      expect(
+        expiring.evaluate(cert({ validTo: atBoundary }), { timestamp: FIXED_TIME })?.data,
+      ).toMatchObject({ remainingDays: 30 });
+      expect(expiring.evaluate(cert({ validTo: oneMsOver }), { timestamp: FIXED_TIME })).toBeNull();
+      expect(
+        expiring.evaluate(cert({ validTo: '2025-01-01T00:00:00.000Z' }), {
+          timestamp: FIXED_TIME,
+        }),
+      ).toBeNull();
+
+      expect(
+        selfSigned.evaluate(cert({ selfSigned: true, chainLength: 1 }), {
+          timestamp: FIXED_TIME,
+        })?.data,
+      ).toMatchObject({ selfSigned: true });
+      expect(
+        selfSigned.evaluate(
+          tlsRuleFact(
+            handshakeFact({
+              authorized: false,
+              certificate: { ...VALID_CERTIFICATE, selfSigned: true },
+            }),
+          ),
+          { timestamp: FIXED_TIME },
+        ),
+      ).toBeNull();
+      expect(
+        selfSigned.evaluate(cert({ selfSigned: false }), { timestamp: FIXED_TIME }),
+      ).toBeNull();
+      expect(selfSigned.evaluate(cert({}), { timestamp: FIXED_TIME })).toBeNull();
+    });
+
+    it('returns null for malformed new payload shapes without throwing', () => {
+      for (const rule of websiteRulePack.rules) {
+        const malformedFacts: RuleFact[] = [
+          { kind: rule.appliesTo, observationId: 'obs:bad', data: { headers: 'nope' } },
+          {
+            kind: rule.appliesTo,
+            observationId: 'obs:bad',
+            data: {
+              url: 42,
+              finalUrl: true,
+              blockedDowngrade: 'nope',
+              headers: {
+                'strict-transport-security': 7,
+                'content-security-policy': ['x'],
+                'content-type': 3,
+                'x-frame-options': {},
+                'referrer-policy': 5,
+                'permissions-policy': false,
+                'cross-origin-opener-policy': 1,
+              },
+              cors: 'nope',
+              name: 7,
+              secure: 'yes',
+              sameSite: 3,
+              path: 4,
+              domain: [],
+              certificate: {
+                subject: 1,
+                issuer: 2,
+                validFrom: 3,
+                validTo: 4,
+                signatureAlgorithm: 5,
+                publicKeyType: 6,
+                publicKeyBits: '2048',
+                namedCurve: 7,
+                selfSigned: 'true',
+                chainLength: '1',
+              },
+            },
+          },
+        ];
+        for (const fact of malformedFacts) {
+          expect(() => rule.evaluate(fact, { timestamp: FIXED_TIME })).not.toThrow();
+        }
+      }
+    });
+  });
+
   describe('multiple facts and cookie findings', () => {
     it('numbers repeated cookie matches and keeps per-cookie references and evidence', () => {
       const sessionObservation = httpObservation(
@@ -1439,7 +2540,24 @@ describe('website rule pack', () => {
   describe('rule-specific conclusion data projection contract', () => {
     const PROJECTION_FIELDS: Record<string, string[]> = {
       'web.headers.missing-hsts': ['url', 'finalUrl', 'header'],
+      'web.headers.hsts-weak': [
+        'url',
+        'finalUrl',
+        'header',
+        'maxAge',
+        'includeSubDomains',
+        'issues',
+      ],
       'web.headers.missing-csp': ['url', 'finalUrl', 'header'],
+      'web.headers.csp-unsafe-sources': ['url', 'finalUrl', 'header', 'issues'],
+      'web.headers.csp-missing-baseline': ['url', 'finalUrl', 'header', 'missing'],
+      'web.headers.csp-report-only': [
+        'url',
+        'finalUrl',
+        'header',
+        'reportOnlyPresent',
+        'enforcingCspPresent',
+      ],
       'web.headers.missing-nosniff': ['url', 'finalUrl', 'header', 'value'],
       'web.headers.missing-frame-protection': [
         'url',
@@ -1448,9 +2566,21 @@ describe('website rule pack', () => {
         'cspFrameAncestors',
       ],
       'web.headers.missing-referrer-policy': ['url', 'finalUrl', 'header'],
+      'web.headers.referrer-policy-weak': ['url', 'finalUrl', 'header', 'value'],
+      'web.headers.missing-permissions-policy': ['url', 'finalUrl', 'header'],
+      'web.headers.permissions-policy-wildcard': ['url', 'finalUrl', 'header', 'features'],
+      'web.headers.cross-origin-policy-weak': ['url', 'finalUrl', 'issues'],
       'web.headers.csp-unsafe-directives': ['url', 'finalUrl', 'header', 'directives'],
       'web.headers.version-disclosure': ['url', 'finalUrl', 'server', 'xPoweredBy'],
       'web.cors.wildcard-origin': ['url', 'finalUrl', 'header', 'allowOrigin', 'probeOrigin'],
+      'web.cors.allow-origin-null': ['url', 'finalUrl', 'header', 'allowOrigin', 'probeOrigin'],
+      'web.cors.wildcard-with-credentials': [
+        'url',
+        'finalUrl',
+        'header',
+        'allowOrigin',
+        'allowCredentials',
+      ],
       'web.cors.reflected-origin-with-credentials': [
         'url',
         'finalUrl',
@@ -1460,16 +2590,46 @@ describe('website rule pack', () => {
         'allowCredentials',
       ],
       'web.transport.https-redirect-missing': ['url', 'finalUrl', 'isHttps', 'redirectChainLength'],
+      'web.transport.https-downgrade': ['url', 'finalUrl', 'blockedDowngrade'],
       'web.exposure.directory-listing': ['url', 'finalUrl', 'directoryListing'],
       'web.cookie.missing-secure': ['url', 'name', 'attribute'],
       'web.cookie.missing-httponly': ['url', 'name', 'attribute'],
       'web.cookie.samesite-missing': ['url', 'name', 'attribute', 'sameSite'],
+      'web.cookie.host-prefix-invalid': [
+        'url',
+        'name',
+        'attribute',
+        'prefix',
+        'secure',
+        'path',
+        'domain',
+        'issues',
+      ],
+      'web.cookie.secure-prefix-invalid': ['url', 'name', 'attribute', 'prefix', 'secure'],
+      'web.cookie.samesite-none-without-secure': ['url', 'name', 'attribute', 'sameSite', 'secure'],
       'web.exposure.git-head': ['url', 'path', 'status', 'indicator'],
       'web.exposure.env-file': ['url', 'path', 'status', 'indicator'],
       'web.exposure.backup-file': ['url', 'path', 'status', 'indicator'],
       'web.exposure.server-status': ['url', 'path', 'status', 'indicator'],
       'tls.certificate.untrusted': ['host', 'port', 'authorized', 'authorizationError'],
+      'tls.certificate.self-signed': [
+        'host',
+        'port',
+        'subject',
+        'issuer',
+        'selfSigned',
+        'chainLength',
+      ],
       'tls.certificate.expired': ['host', 'port', 'subject', 'issuer', 'validTo', 'evaluatedAt'],
+      'tls.certificate.expiring-soon': [
+        'host',
+        'port',
+        'subject',
+        'issuer',
+        'validTo',
+        'evaluatedAt',
+        'remainingDays',
+      ],
       'tls.certificate.not-yet-valid': [
         'host',
         'port',
@@ -1477,6 +2637,22 @@ describe('website rule pack', () => {
         'issuer',
         'validFrom',
         'evaluatedAt',
+      ],
+      'tls.certificate.weak-signature-algorithm': [
+        'host',
+        'port',
+        'subject',
+        'issuer',
+        'signatureAlgorithm',
+      ],
+      'tls.certificate.weak-public-key': [
+        'host',
+        'port',
+        'subject',
+        'issuer',
+        'publicKeyType',
+        'publicKeyBits',
+        'namedCurve',
       ],
       'tls.certificate.hostname-mismatch': [
         'host',
@@ -1527,12 +2703,12 @@ describe('website rule pack', () => {
       cookieFact({ secure: false }),
     );
 
-    it('default, undefined and "website" selection evaluate all 25 rules', () => {
+    it('default, undefined and "website" selection evaluate all 43 rules', () => {
       const defaultOutput = run('website_audit', [hardenedFact], [responseObservation]);
-      expect(defaultOutput.rulesEvaluated).toBe(25);
+      expect(defaultOutput.rulesEvaluated).toBe(43);
       expect(defaultOutput.rulesMatched).toBe(0);
       expect(defaultOutput.conclusions).toEqual([]);
-      expect(defaultOutput.rulePacks).toEqual([{ id: 'website', version: '1.0.0' }]);
+      expect(defaultOutput.rulePacks).toEqual([{ id: 'website', version: '1.1.0' }]);
       expect(
         run('website_audit', [hardenedFact], [responseObservation], { selection: 'default' }),
       ).toEqual(defaultOutput);
@@ -1562,14 +2738,14 @@ describe('website rule pack', () => {
       );
       expect(output.rulesEvaluated).toBe(1);
       expect(output.rulesMatched).toBe(1);
-      expect(output.rulePacks).toEqual([{ id: 'website', version: '1.0.0' }]);
+      expect(output.rulePacks).toEqual([{ id: 'website', version: '1.1.0' }]);
       expect(output.conclusions.map((conclusion) => conclusion.id)).toEqual([
         'website_audit:rule:web.headers.missing-hsts',
       ]);
       expect(output.conclusions[0]?.rule).toEqual({
         id: 'web.headers.missing-hsts',
         pack: 'website',
-        version: '1.0.0',
+        version: '1.1.0',
       });
     });
 
@@ -1582,7 +2758,7 @@ describe('website rule pack', () => {
       );
       expect(chosen.rulesEvaluated).toBe(2);
       expect(chosen.rulesMatched).toBe(2);
-      expect(chosen.rulePacks).toEqual([{ id: 'website', version: '1.0.0' }]);
+      expect(chosen.rulePacks).toEqual([{ id: 'website', version: '1.1.0' }]);
       expect(chosen.conclusions.map((conclusion) => conclusion.id)).toEqual([
         'website_audit:rule:web.headers.missing-hsts',
         'website_audit:rule:web.cookie.missing-secure',
@@ -1594,7 +2770,7 @@ describe('website rule pack', () => {
         [responseObservation, cookieObservation],
         { selection: ['website', 'web.headers.missing-hsts'] },
       );
-      expect(packAndRule.rulesEvaluated).toBe(25);
+      expect(packAndRule.rulesEvaluated).toBe(43);
       expect(packAndRule.rulesMatched).toBe(2);
       expect(packAndRule.conclusions.map((conclusion) => conclusion.id)).toEqual([
         'website_audit:rule:web.headers.missing-hsts',
@@ -1610,14 +2786,14 @@ describe('website rule pack', () => {
         handshakeFact({ authorized: false, authorizationError: 'self signed certificate' }),
       );
       const tlsOutput = run('website_tls_audit', [untrustedFact], [handshakeObservation]);
-      expect(tlsOutput.rulesEvaluated).toBe(25);
-      expect(tlsOutput.rulePacks).toEqual([{ id: 'website', version: '1.0.0' }]);
+      expect(tlsOutput.rulesEvaluated).toBe(43);
+      expect(tlsOutput.rulePacks).toEqual([{ id: 'website', version: '1.1.0' }]);
       expect(tlsOutput.conclusions).toHaveLength(1);
       expect(tlsOutput.conclusions[0]?.id).toBe('website_tls_audit:rule:tls.certificate.untrusted');
       expect(tlsOutput.conclusions[0]?.rule).toEqual({
         id: 'tls.certificate.untrusted',
         pack: 'website',
-        version: '1.0.0',
+        version: '1.1.0',
       });
       expect(tlsOutput.conclusions[0]?.references).toEqual(['website_tls_audit:obs:tls-handshake']);
       expect(tlsOutput.conclusions[0]?.evidence[0]?.kind).toBe('tls');
@@ -1655,7 +2831,7 @@ describe('website rule pack', () => {
         const unknown = selection instanceof Array ? 'web.nope' : selection;
         expect(wardError.code).toBe('INVALID_ARGUMENT');
         expect(wardError.message).toBe(`Unknown rule pack or rule "${unknown}"`);
-        expect(wardError.hint).toContain('Available rule packs: website (25 rules).');
+        expect(wardError.hint).toContain('Available rule packs: website (43 rules).');
         expect(wardError.hint).toContain('details.availableRules');
         expect(wardError.hint).not.toContain('web.headers.missing-hsts');
         expect(wardError.details?.['availablePacks']).toEqual(['website']);
@@ -1690,7 +2866,7 @@ describe('website rule pack', () => {
       const second = run('website_audit', facts, observations);
 
       expect(second).toEqual(first);
-      expect(first.conclusions).toHaveLength(25);
+      expect(first.conclusions).toHaveLength(47);
       expect(JSON.stringify({ facts, observations })).toBe(before);
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(timerSpy).not.toHaveBeenCalled();

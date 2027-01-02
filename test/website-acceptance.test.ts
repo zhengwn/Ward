@@ -129,7 +129,10 @@ function hardenedHandler(req: IncomingMessage, res: ServerResponse): void {
     res.statusCode = 200;
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'self'");
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'",
+    );
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -152,6 +155,7 @@ const WEAK_EXPECTED_RULE_IDS = [
   'web.headers.missing-csp',
   'web.headers.missing-frame-protection',
   'web.headers.missing-nosniff',
+  'web.headers.missing-permissions-policy',
   'web.headers.missing-referrer-policy',
   'web.headers.version-disclosure',
   'web.transport.https-redirect-missing',
@@ -212,7 +216,7 @@ function assertRuleConclusionShape(
   const rule = finding.rule;
   expect(rule).toBeDefined();
   expect(rule?.pack).toBe('website');
-  expect(rule?.version).toBe('1.0.0');
+  expect(rule?.version).toBe('1.1.0');
   expect(typeof rule?.id).toBe('string');
   expect(finding.id).toBe(`${toolName}:rule:${rule?.id ?? ''}`);
   expect(Array.isArray(finding.cwe)).toBe(true);
@@ -417,7 +421,7 @@ describe('phase 2 option A acceptance: default rules end to end', () => {
       probesSkipped: 0,
       truncated: false,
       rulePacks: [
-        { id: 'website', version: '1.0.0' },
+        { id: 'website', version: '1.1.0' },
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
@@ -426,7 +430,7 @@ describe('phase 2 option A acceptance: default rules end to end', () => {
       rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: conclusionFindings.length,
     });
-    expect(result.summary).toContain('7 observation(s) and 11 conclusion(s)');
+    expect(result.summary).toContain('7 observation(s) and 12 conclusion(s)');
   });
 
   it('website_tls_audit emits TLS observations and rule conclusions with tls evidence', async () => {
@@ -500,7 +504,7 @@ describe('phase 2 option A acceptance: default rules end to end', () => {
       timeoutMs: 5000,
       scope: ['127.0.0.1'],
       rulePacks: [
-        { id: 'website', version: '1.0.0' },
+        { id: 'website', version: '1.1.0' },
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
@@ -542,7 +546,20 @@ describe('phase 2 option A acceptance: weak vs hardened fixtures', () => {
     // HSTS and CORS rules do not apply to this HTTP response without CSP/CORS headers.
     for (const absent of [
       'web.headers.missing-hsts',
+      'web.headers.hsts-weak',
       'web.headers.csp-unsafe-directives',
+      'web.headers.csp-unsafe-sources',
+      'web.headers.csp-missing-baseline',
+      'web.headers.csp-report-only',
+      'web.headers.referrer-policy-weak',
+      'web.headers.permissions-policy-wildcard',
+      'web.headers.cross-origin-policy-weak',
+      'web.cors.allow-origin-null',
+      'web.cors.wildcard-with-credentials',
+      'web.transport.https-downgrade',
+      'web.cookie.host-prefix-invalid',
+      'web.cookie.secure-prefix-invalid',
+      'web.cookie.samesite-none-without-secure',
       'web.cors.wildcard-origin',
       'web.cors.reflected-origin-with-credentials',
       'web.exposure.backup-file',
@@ -566,8 +583,22 @@ describe('phase 2 option A acceptance: weak vs hardened fixtures', () => {
     for (const absent of [
       ...WEAK_EXPECTED_RULE_IDS,
       'web.headers.missing-hsts',
+      'web.headers.hsts-weak',
       'web.headers.csp-unsafe-directives',
+      'web.headers.csp-unsafe-sources',
+      'web.headers.csp-missing-baseline',
+      'web.headers.csp-report-only',
+      'web.headers.referrer-policy-weak',
+      'web.headers.missing-permissions-policy',
+      'web.headers.permissions-policy-wildcard',
+      'web.headers.cross-origin-policy-weak',
       'web.cors.wildcard-origin',
+      'web.cors.allow-origin-null',
+      'web.cors.wildcard-with-credentials',
+      'web.transport.https-downgrade',
+      'web.cookie.host-prefix-invalid',
+      'web.cookie.secure-prefix-invalid',
+      'web.cookie.samesite-none-without-secure',
       'web.cors.reflected-origin-with-credentials',
       'web.exposure.directory-listing',
       'web.exposure.backup-file',
@@ -593,7 +624,8 @@ describe('phase 2 option A acceptance: weak vs hardened fixtures', () => {
     expect(root?.data).toMatchObject({
       headers: {
         'strict-transport-security': 'max-age=63072000; includeSubDomains',
-        'content-security-policy': "default-src 'none'; frame-ancestors 'self'",
+        'content-security-policy':
+          "default-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'",
         'x-content-type-options': 'nosniff',
         'x-frame-options': 'DENY',
         'referrer-policy': 'no-referrer',
@@ -608,6 +640,132 @@ describe('phase 2 option A acceptance: weak vs hardened fixtures', () => {
         reflected: false,
       },
     });
+  });
+});
+
+describe('phase 6B-2 acceptance: value-level website rules on local fixtures', () => {
+  it('evaluates HSTS/CSP/XFO/Referrer/Permissions/COOP/cookie value rules through website_audit', async () => {
+    const server = await httpsFixture((req, res) => {
+      if (req.url === '/') {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Strict-Transport-Security', 'max-age=0; includeSubDomains');
+        res.setHeader(
+          'Content-Security-Policy',
+          "default-src 'self'; script-src * http: data: frame-ancestors",
+        );
+        res.setHeader('Content-Security-Policy-Report-Only', "default-src 'self'; report-uri /csp");
+        res.setHeader('X-Frame-Options', 'ALLOWALL');
+        res.setHeader('Referrer-Policy', 'unsafe-url');
+        res.setHeader('Permissions-Policy', 'geolocation=*, camera=()');
+        res.setHeader('Cross-Origin-Opener-Policy', 'unsafe-none');
+        res.setHeader('Cross-Origin-Embedder-Policy', 'unsafe-none');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.setHeader('Set-Cookie', [
+          '__Host-hostcookie=PHASE6B_SECRET_A; Secure; HttpOnly; SameSite=Lax; Path=/app; Domain=example.com',
+          '__Secure-securecookie=PHASE6B_SECRET_B; HttpOnly; SameSite=Lax; Path=/',
+          'nonecookie=PHASE6B_SECRET_C; HttpOnly; SameSite=None; Path=/',
+        ]);
+        res.end('<html><body>phase6b</body></html>');
+        return;
+      }
+      res.statusCode = 404;
+      res.end('not found');
+    });
+    const tempDir = mkdtempSync(join(tmpdir(), 'ward-tls-'));
+    const caPath = join(tempDir, 'cert.pem');
+    writeFileSync(caPath, TEST_TLS_CERT_PEM);
+    try {
+      const targetUrl = `${server.origin}/`;
+      const outcome = await runCli(
+        [
+          'run',
+          'website_audit',
+          '--target',
+          targetUrl,
+          '--args',
+          JSON.stringify({
+            scope: ['127.0.0.1'],
+            timeoutMs: 5000,
+            rateLimitPerSecond: 10,
+            maxRequests: 1,
+          }),
+          '--json',
+        ],
+        { NODE_EXTRA_CA_CERTS: caPath },
+      );
+      expect(outcome.status).toBe(0);
+      expect(outcome.stderr).toBe('');
+      const parsedJson = expectSingleLineJson(outcome.stdout);
+      const result = deserializeResult(outcome.stdout);
+      expect(result).toEqual(parsedJson);
+      expect(validateToolRunResult(result)).toEqual(result);
+      expectSchemaValid(parsedJson);
+
+      const ids = new Set(conclusionRuleIds(result));
+      for (const expected of [
+        'web.headers.hsts-weak',
+        'web.headers.csp-unsafe-sources',
+        'web.headers.csp-missing-baseline',
+        'web.headers.csp-report-only',
+        'web.headers.missing-frame-protection',
+        'web.headers.referrer-policy-weak',
+        'web.headers.permissions-policy-wildcard',
+        'web.headers.cross-origin-policy-weak',
+        'web.cookie.host-prefix-invalid',
+        'web.cookie.secure-prefix-invalid',
+        'web.cookie.missing-secure',
+        'web.cookie.samesite-none-without-secure',
+      ]) {
+        expect(ids.has(expected), expected).toBe(true);
+      }
+      expect(ids.has('web.headers.csp-unsafe-directives')).toBe(false);
+      expect(ids.has('web.headers.missing-csp')).toBe(false);
+      const serialized = serializeResult(result);
+      for (const secret of ['PHASE6B_SECRET_A', 'PHASE6B_SECRET_B', 'PHASE6B_SECRET_C']) {
+        expect(serialized).not.toContain(secret);
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  }, 15000);
+
+  it('reports CORS null and wildcard+credentials combinations from local fixtures', async () => {
+    const nullServer = await httpFixture((_req, res) => {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/html');
+      res.setHeader('Access-Control-Allow-Origin', 'null');
+      res.end('<html>null</html>');
+    });
+    const nullResult = await runAudit(`${nullServer.origin}/`, {
+      scope: ['127.0.0.1'],
+      rules: 'website',
+      timeoutMs: 5000,
+      rateLimitPerSecond: 10,
+      maxRequests: 1,
+    });
+    expect(validateToolRunResult(nullResult)).toEqual(nullResult);
+    expect(conclusionRuleIds(nullResult)).toContain('web.cors.allow-origin-null');
+
+    const wildcardServer = await httpFixture((_req, res) => {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/html');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.end('<html>wildcard</html>');
+    });
+    const wildcardResult = await runAudit(`${wildcardServer.origin}/`, {
+      scope: ['127.0.0.1'],
+      rules: ['web.cors.wildcard-with-credentials', 'web.cors.wildcard-origin'],
+      timeoutMs: 5000,
+      rateLimitPerSecond: 10,
+      maxRequests: 1,
+    });
+    expect(validateToolRunResult(wildcardResult)).toEqual(wildcardResult);
+    expect(conclusionRuleIds(wildcardResult).sort()).toEqual([
+      'web.cors.wildcard-origin',
+      'web.cors.wildcard-with-credentials',
+    ]);
   });
 });
 
@@ -642,8 +800,8 @@ describe('phase 2 option A acceptance: rule selection through the adapter tool',
       expect(selected.findings.map((finding) => finding.id)).toEqual(
         byDefault.findings.map((finding) => finding.id),
       );
-      expect(selected.data?.['rulePacks']).toEqual([{ id: 'website', version: '1.0.0' }]);
-      expect(selected.data?.['rulesEvaluated']).toBe(25);
+      expect(selected.data?.['rulePacks']).toEqual([{ id: 'website', version: '1.1.0' }]);
+      expect(selected.data?.['rulesEvaluated']).toBe(43);
       expect(selected.data?.['rulesMatched']).toBe(conclusions(selected).length);
       expect(selected.data?.['rulesMatched']).toBe(conclusions(byDefault).length);
       expect(observations(selected).map((finding) => finding.id)).toEqual(
@@ -666,7 +824,7 @@ describe('phase 2 option A acceptance: rule selection through the adapter tool',
     expect(conclusions(single).map((finding) => finding.id)).toEqual([
       'website_audit:rule:web.headers.missing-csp',
     ]);
-    expect(single.data?.['rulePacks']).toEqual([{ id: 'website', version: '1.0.0' }]);
+    expect(single.data?.['rulePacks']).toEqual([{ id: 'website', version: '1.1.0' }]);
     expect(single.data?.['rulesEvaluated']).toBe(1);
     expect(single.data?.['rulesMatched']).toBe(1);
 
@@ -679,7 +837,7 @@ describe('phase 2 option A acceptance: rule selection through the adapter tool',
     );
     expect(unknownString.code).toBe('INVALID_ARGUMENT');
     expect(unknownString.hint).toBeDefined();
-    expect(unknownString.hint).toContain('website (25 rules)');
+    expect(unknownString.hint).toContain('website (43 rules)');
     expect(unknownString.hint).toContain('details.availableRules');
     expect(unknownString.hint).not.toContain('web.headers.missing-csp');
     expect(unknownString.details?.['availableRules']).toContain('web.headers.missing-csp');
@@ -831,7 +989,7 @@ describe('phase 2 option A acceptance: CLI end to end', () => {
     expect(conclusions(result).length).toBe(WEAK_EXPECTED_RULE_IDS.length);
     expect(result.data?.['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(result.data?.['rulePacks']).toEqual([
-      { id: 'website', version: '1.0.0' },
+      { id: 'website', version: '1.1.0' },
       { id: 'frontend', version: '1.0.0' },
       { id: 'electron', version: '1.0.0' },
       { id: 'server-config', version: '1.0.0' },
@@ -861,7 +1019,7 @@ describe('phase 2 option A acceptance: CLI end to end', () => {
     expect(outcome.stdout).toContain('website_audit:rule:web.headers.missing-csp');
     expect(outcome.stdout).toMatch(/^\s+severity: \S+/m);
     expect(outcome.stdout).toMatch(
-      /^\s+rule: web\.headers\.missing-csp \(pack website v1\.0\.0\)$/m,
+      /^\s+rule: web\.headers\.missing-csp \(pack website v1\.1\.0\)$/m,
     );
     expect(outcome.stdout).toMatch(/^\s+remediation: \S+/m);
     expect(outcome.stdout).toMatch(/^\s+step: \S+/m);
@@ -987,7 +1145,7 @@ describe('phase 6A website transport fixes', () => {
         ),
       ).toBe(true);
       expect(conclusionRuleIds(result)).not.toContain('web.transport.https-redirect-missing');
-      expect(conclusionRuleIds(result)).toEqual([]);
+      expect(conclusionRuleIds(result)).toEqual(['web.transport.https-downgrade']);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -1180,7 +1338,7 @@ describe('phase 2 option A acceptance: MCP stdio end to end', () => {
       assertRuleConclusionShape(conclusion, 'website_audit', observationById, 'http');
     }
     expect(parsed.data?.['rulePacks']).toEqual([
-      { id: 'website', version: '1.0.0' },
+      { id: 'website', version: '1.1.0' },
       { id: 'frontend', version: '1.0.0' },
       { id: 'electron', version: '1.0.0' },
       { id: 'server-config', version: '1.0.0' },

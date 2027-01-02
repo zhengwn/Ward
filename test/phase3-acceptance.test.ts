@@ -426,7 +426,7 @@ describe('phase 3 acceptance: builtin registration and catalog', () => {
     ]);
     expect(getBuiltinRulePacks()).toBe(builtinRulePacks);
     expect(builtinRulePacks.map((pack) => pack.version)).toEqual([
-      '1.0.0',
+      '1.1.0',
       '1.0.0',
       '1.0.0',
       '1.0.0',
@@ -597,7 +597,7 @@ describe('phase 3 acceptance: frontend clean fixtures', () => {
         csp: 1,
       },
       rulePacks: [
-        { id: 'website', version: '1.0.0' },
+        { id: 'website', version: '1.1.0' },
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
@@ -634,7 +634,7 @@ describe('phase 3 acceptance: frontend clean fixtures', () => {
       truncated: false,
       secretsFound: 0,
       rulePacks: [
-        { id: 'website', version: '1.0.0' },
+        { id: 'website', version: '1.1.0' },
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
@@ -674,7 +674,7 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
         csp: 2,
       },
       rulePacks: [
-        { id: 'website', version: '1.0.0' },
+        { id: 'website', version: '1.1.0' },
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
@@ -813,7 +813,7 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
       truncated: false,
       secretsFound: 12,
       rulePacks: [
-        { id: 'website', version: '1.0.0' },
+        { id: 'website', version: '1.1.0' },
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
@@ -1452,7 +1452,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
       {
         args: {},
         packs: [
-          { id: 'website', version: '1.0.0' },
+          { id: 'website', version: '1.1.0' },
           { id: 'frontend', version: '1.0.0' },
           { id: 'electron', version: '1.0.0' },
           { id: 'server-config', version: '1.0.0' },
@@ -1465,7 +1465,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
       {
         args: { rules: 'default' },
         packs: [
-          { id: 'website', version: '1.0.0' },
+          { id: 'website', version: '1.1.0' },
           { id: 'frontend', version: '1.0.0' },
           { id: 'electron', version: '1.0.0' },
           { id: 'server-config', version: '1.0.0' },
@@ -1589,7 +1589,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
       {
         args: {},
         packs: [
-          { id: 'website', version: '1.0.0' },
+          { id: 'website', version: '1.1.0' },
           { id: 'frontend', version: '1.0.0' },
           { id: 'electron', version: '1.0.0' },
           { id: 'server-config', version: '1.0.0' },
@@ -1602,7 +1602,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
       {
         args: { rules: 'default' },
         packs: [
-          { id: 'website', version: '1.0.0' },
+          { id: 'website', version: '1.1.0' },
           { id: 'frontend', version: '1.0.0' },
           { id: 'electron', version: '1.0.0' },
           { id: 'server-config', version: '1.0.0' },
@@ -1720,7 +1720,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
       expect(error.message).toContain(entry.selection);
       expect(error.message).toContain('Unknown rule pack or rule');
       expect(error.hint).toContain(
-        'Available rule packs: website (25 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
+        'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
       );
       expect(error.hint).toContain('details.availableRules');
       expect(error.hint).not.toContain('frontend.secret.private-key');
@@ -1784,7 +1784,7 @@ describe('phase 3 acceptance: electron-app directory targets', () => {
         secrets: 8,
       },
       rulePacks: [
-        { id: 'website', version: '1.0.0' },
+        { id: 'website', version: '1.1.0' },
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
@@ -1923,7 +1923,7 @@ describe('phase 3 acceptance: electron-app directory targets', () => {
         secrets: 0,
       },
       rulePacks: [
-        { id: 'website', version: '1.0.0' },
+        { id: 'website', version: '1.1.0' },
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
@@ -1976,7 +1976,7 @@ describe('phase 3 acceptance: ASAR archive targets', () => {
         secrets: 8,
       },
       rulePacks: [
-        { id: 'website', version: '1.0.0' },
+        { id: 'website', version: '1.1.0' },
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
@@ -2525,7 +2525,7 @@ describe('phase 3 acceptance: CLI end to end', () => {
     expect(result.data?.['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(result.data?.['rulesMatched']).toBe(35);
     expect(result.data?.['rulePacks']).toEqual([
-      { id: 'website', version: '1.0.0' },
+      { id: 'website', version: '1.1.0' },
       { id: 'frontend', version: '1.0.0' },
       { id: 'electron', version: '1.0.0' },
       { id: 'server-config', version: '1.0.0' },
@@ -2697,7 +2697,7 @@ describe('phase 3 acceptance: CLI end to end', () => {
     const unknownPayload = expectErrorPayload(unknownRules.stderr);
     expect(unknownPayload.error.code).toBe('INVALID_ARGUMENT');
     expect(unknownPayload.error.hint).toContain(
-      'Available rule packs: website (25 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
+      'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
     );
     expect(unknownPayload.error.hint).toContain('details.availableRules');
     expect(unknownPayload.error.hint).not.toContain('frontend.secret.private-key');
@@ -2981,7 +2981,7 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
     expect(parsedAudit.data?.['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
     expect(parsedAudit.data?.['rulesMatched']).toBe(35);
     expect(parsedAudit.data?.['rulePacks']).toEqual([
-      { id: 'website', version: '1.0.0' },
+      { id: 'website', version: '1.1.0' },
       { id: 'frontend', version: '1.0.0' },
       { id: 'electron', version: '1.0.0' },
       { id: 'server-config', version: '1.0.0' },
@@ -3066,7 +3066,7 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
     });
     const unknownPayload = expectMcpError(unknownRules, 'INVALID_ARGUMENT');
     expect(unknownPayload.error.hint).toContain(
-      'Available rule packs: website (25 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
+      'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
     );
     expect(unknownPayload.error.hint).toContain('details.availableRules');
     expect(unknownPayload.error.hint).not.toContain('web.headers.missing-hsts');
