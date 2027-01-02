@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { Finding, JsonValue, ToolRunResult } from '../src/core/index.js';
 import { runTool } from '../src/core/index.js';
 import { VULNERABLE_FILES } from './electron-fixtures.js';
+import { buildElfFixture } from './go-binary-fixtures.js';
 import { vulnerableFrontendFiles, writeFixtureTree } from './frontend-fixtures.js';
 import { vulnerableFixtureFiles } from './server-config-fixtures.js';
 
@@ -127,6 +128,23 @@ describe('rule conclusion data contract on adapter output', () => {
       (finding.rule?.id ?? '').startsWith('electron.navigation.'),
     );
     expect(navigation?.data).not.toHaveProperty('mainFileCount');
+  });
+
+  it('go_binary_audit conclusions mirror redacted observation data', async () => {
+    const dir = makeTempDir();
+    const file = path.join(dir, 'app');
+    writeFileSync(file, buildElfFixture().buffer);
+    const result = await runTool({
+      tool: 'go_binary_audit',
+      target: file,
+      kind: 'go-binary',
+    });
+    assertConclusionDataMirrorsObservation(result);
+    const localReplace = conclusions(result).find(
+      (finding) => finding.rule?.id === 'go-binary.replace.local-path',
+    );
+    expect(localReplace?.data).toMatchObject({ role: 'replace', localPath: true });
+    expect(localReplace?.data).not.toHaveProperty('slice');
   });
 
   it('generic_secret_scan conclusions mirror masked observation data for text and binary files', async () => {

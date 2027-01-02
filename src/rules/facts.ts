@@ -35,6 +35,9 @@ export const FACT_KINDS = {
   SERVER_CONFIG_KUBERNETES: 'server-config.kubernetes',
   SERVER_CONFIG_TLS: 'server-config.tls',
   GENERIC_SECRET: 'generic.secret',
+  GO_BINARY_BUILDINFO: 'go-binary.buildinfo',
+  GO_BINARY_BUILD_SETTING: 'go-binary.build-setting',
+  GO_BINARY_MODULE: 'go-binary.module',
 } as const;
 
 /** Union of the normalized fact kind strings. */
@@ -564,4 +567,71 @@ export interface ServerTlsFactData {
   publicKeyType: string | null;
   publicKeyBits: number | null;
   value: string | null;
+}
+
+/** Payload for the "go-binary.buildinfo" fact kind (one per parseable slice buildinfo). */
+export interface GoBinaryBuildInfoFactData {
+  container: 'elf' | 'macho' | 'macho-fat' | 'pe';
+  format: 'elf' | 'macho' | 'pe';
+  bits: 32 | 64;
+  endianness: 'little' | 'big';
+  /** Fat Mach-O slice index; null for single-image containers. */
+  sliceIndex: number | null;
+  /** Slice architecture label for fat Mach-O; null otherwise. */
+  arch: string | null;
+  /** Containing section name, or null when found by bounded magic fallback. */
+  section: string | null;
+  sectionSource: 'named-section' | 'fallback-scan';
+  sectionOffset: number;
+  fileOffset: number;
+  length: number;
+  /** Bounded, redacted toolchain version string (for example go1.22.1). */
+  toolchain: string;
+  modinfoPresent: boolean;
+  /** Bounded, redacted package path from the `path` record; null when absent. */
+  packagePath: string | null;
+  /** Bounded, redacted main module path from the `mod` record; null when absent. */
+  mainModulePath: string | null;
+  /** Parsed module records (main + dependencies + replace) in file order. */
+  moduleCount: number;
+  dependencyCount: number;
+  replaceCount: number;
+  buildSettingCount: number;
+  /** True when a `-trimpath=true` (or empty flag) build setting is recorded. */
+  hasTrimpath: boolean;
+  /** True when a non-empty `vcs.revision` build setting is recorded. */
+  vcsRevisionPresent: boolean;
+  /** Parsed `vcs.modified` value; null when absent or not true/false. */
+  vcsModified: boolean | null;
+  /** True when the underlying parser truncated modules/fields/bytes. */
+  truncated: boolean;
+}
+
+/** Payload for the "go-binary.build-setting" fact kind. */
+export interface GoBinaryBuildSettingFactData {
+  /** Bounded, redacted setting key. */
+  key: string;
+  /** Bounded, redacted setting value; raw secret values never appear. */
+  value: string;
+}
+
+/** Payload for the "go-binary.module" fact kind. */
+export interface GoBinaryModuleFactData {
+  role: 'main' | 'dependency' | 'replace';
+  /** Bounded, redacted module path. */
+  path: string;
+  /** Bounded, redacted module version. */
+  version: string;
+  /** Bounded, redacted module sum; null when absent. */
+  sum: string | null;
+  /** True when this main/dependency record was replaced by a following `=>` line. */
+  replaced: boolean;
+  /** For replace records: replaced module path; null otherwise. */
+  replacesPath: string | null;
+  /** For replace records: replaced module version; null otherwise. */
+  replacesVersion: string | null;
+  /** For replace records: target path is a local filesystem path. */
+  localPath: boolean;
+  /** True when any module field was truncated by the parser field cap. */
+  truncated: boolean;
 }

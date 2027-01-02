@@ -46,7 +46,7 @@ describe('server-config rule pack scaffold', () => {
 
 describe('server-config fact kinds', () => {
   it('adds the seven server-config kinds after the existing 21 (28 at Phase 4; 29 with generic.secret)', () => {
-    expect(Object.keys(FACT_KINDS)).toHaveLength(29);
+    expect(Object.keys(FACT_KINDS)).toHaveLength(32);
     expect(Object.values(FACT_KINDS)).toContain('server-config.nginx');
     expect(Object.values(FACT_KINDS)).toContain('server-config.sshd');
     expect(Object.values(FACT_KINDS)).toContain('server-config.systemd');

@@ -852,25 +852,28 @@ describe('phase 4 docs consistency', () => {
       'electron',
       'server-config',
       'generic-secrets',
+      'go-binary',
     ]);
     for (const pack of packs) {
       expect(pack.version).toBe(pack.id === 'website' ? '1.1.0' : SERVER_CONFIG_PACK_VERSION);
     }
     const factValues = Object.values(FACT_KINDS);
-    expect(factValues).toHaveLength(29);
+    expect(factValues).toHaveLength(32);
     expect(factValues.filter((kind) => kind.startsWith('server-config.'))).toHaveLength(7);
     expect(factValues.filter((kind) => kind.startsWith('generic.'))).toHaveLength(1);
+    expect(factValues.filter((kind) => kind.startsWith('go-binary.'))).toHaveLength(3);
 
     const toolNames = tools.map((entry) => entry.tool.name);
     const kindIds = targets.map((entry) => entry.kind.id);
-    expect(toolNames).toHaveLength(8);
-    expect(kindIds).toHaveLength(7);
+    expect(toolNames).toHaveLength(9);
+    expect(kindIds).toHaveLength(8);
     expect([...toolNames].sort()).toEqual([
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
       'generic_secret_scan',
       'generic_strings_extract',
+      'go_binary_audit',
       'server_config_audit',
       'website_audit',
       'website_tls_audit',
@@ -879,6 +882,7 @@ describe('phase 4 docs consistency', () => {
       'asar-archive',
       'electron-app',
       'generic-file',
+      'go-binary',
       'javascript-bundle',
       'server-config',
       'web-frontend',
@@ -889,7 +893,7 @@ describe('phase 4 docs consistency', () => {
       'Phase 4 (Option C, shipped)',
       'Shipped (Phase 4 Option C)',
       `Built-in rule packs total ${BUILTIN_RULE_COUNT} rules`,
-      'there are 8 built-in tools, 7 target kinds and 29 ' + cs('FACT_KINDS') + ' constants',
+      'there are 9 built-in tools, 8 target kinds and 32 ' + cs('FACT_KINDS') + ' constants',
       'server_config_audit',
       cs('server-config') + ' adapter',
       OBSERVATION_PREFIX,
@@ -897,9 +901,9 @@ describe('phase 4 docs consistency', () => {
     expectNeedles('docs/design.md', design, [
       'Phase 4 Option C (shipped)',
       `Built-in rule packs total ${BUILTIN_RULE_COUNT} rules`,
-      'built-in tools total 8 across 7 target kinds, and ' +
+      'built-in tools total 9 across 8 target kinds, and ' +
         cs('FACT_KINDS') +
-        ' holds 29 constants',
+        ' holds 32 constants',
       '### Phase 4 Option C — ' + cs('server-config') + ' adapter',
       cs('server-config') + ' rule pack (53 rules, version ' + cs(SERVER_CONFIG_PACK_VERSION) + ')',
       OBSERVATION_PREFIX,
@@ -909,7 +913,7 @@ describe('phase 4 docs consistency', () => {
       'Phase 4 Option C',
       '均已实现',
       `内置共 ${BUILTIN_RULE_COUNT} 条规则`,
-      '8 个工具、7 个 target kind、29 种 fact kind',
+      '9 个工具、8 个 target kind、32 种 fact kind',
       'server_config_audit',
       cs('server-config'),
       OBSERVATION_PREFIX,
@@ -918,7 +922,7 @@ describe('phase 4 docs consistency', () => {
       '### D.3 server-config（Phase 4 Option C，已实现）',
       '## H. Server configuration baseline audit（server_config_audit，Phase 4 Option C 已实现）',
       'rule pack ' + cs('server-config') + ' 53 条',
-      'D.4–D.7 仍尚未实现',
+      'D.5–D.7 仍尚未实现',
       OBSERVATION_PREFIX,
       'server_config_audit',
     ]);
@@ -947,8 +951,8 @@ describe('phase 4 docs consistency', () => {
       `builtin rules total ${ITEM_27_CATALOG.rules} across ${ITEM_27_CATALOG.packs} packs`,
       `Builtin packs (${packs.length}, ${BUILTIN_RULE_COUNT} rules)`,
       'rule pack ' + cs('server-config') + ' with 53 rules',
-      '29 fact kinds',
-      cs('FACT_KINDS') + ' holds 29 kinds',
+      '32 fact kinds',
+      cs('FACT_KINDS') + ' holds 32 kinds',
       'Phase 4 = Option C',
       'server_config_audit',
       cs('server-config'),

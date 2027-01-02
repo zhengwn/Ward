@@ -33,7 +33,7 @@ import type {
 } from './types.js';
 
 const RULES_DESCRIPTION =
-  'Rule selection: omit or "default" runs all 5 built-in rule packs (124 rules; only the server-config pack matches server-config.* facts from this tool, so other packs evaluate with no matches); "none" returns observations only (rulesEvaluated=0, rulePacks=[]); a pack id (e.g. "server-config"), a rule id (e.g. "server-config.nginx.weak-ssl-protocols"), or an array of pack/rule ids selects specific rules. Unknown ids fail with INVALID_ARGUMENT and list available ids in details.availablePacks/details.availableRules.';
+  'Rule selection: omit or "default" runs all 6 built-in rule packs (147 rules; only the server-config pack matches server-config.* facts from this tool, so other packs evaluate with no matches); "none" returns observations only (rulesEvaluated=0, rulePacks=[]); a pack id (e.g. "server-config"), a rule id (e.g. "server-config.nginx.weak-ssl-protocols"), or an array of pack/rule ids selects specific rules. Unknown ids fail with INVALID_ARGUMENT and list available ids in details.availablePacks/details.availableRules.';
 
 const SUPPORTED_FORMATS_HINT =
   'Pass a supported server-config format: nginx, sshd_config, systemd unit, Dockerfile, docker-compose, Kubernetes YAML/JSON manifest, or PEM TLS certificate/private key.';

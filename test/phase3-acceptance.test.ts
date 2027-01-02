@@ -423,10 +423,12 @@ describe('phase 3 acceptance: builtin registration and catalog', () => {
       'electron',
       'server-config',
       'generic-secrets',
+      'go-binary',
     ]);
     expect(getBuiltinRulePacks()).toBe(builtinRulePacks);
     expect(builtinRulePacks.map((pack) => pack.version)).toEqual([
       '1.1.0',
+      '1.0.0',
       '1.0.0',
       '1.0.0',
       '1.0.0',
@@ -438,8 +440,9 @@ describe('phase 3 acceptance: builtin registration and catalog', () => {
       'Electron security baseline',
       'Server configuration security baseline',
       'Generic file secret scan baseline',
+      'Go binary build metadata baseline',
     ]);
-    expect(Object.values(FACT_KINDS)).toHaveLength(29);
+    expect(Object.values(FACT_KINDS)).toHaveLength(32);
     expect(Object.values(FACT_KINDS)).toContain(FACT_KINDS.FRONTEND_SECRET);
     expect(Object.values(FACT_KINDS)).toContain(FACT_KINDS.ELECTRON_SECRET);
     expect(Object.values(FACT_KINDS)).toContain(FACT_KINDS.SERVER_CONFIG_TLS);
@@ -473,6 +476,7 @@ describe('phase 3 acceptance: builtin registration and catalog', () => {
       'frontend_secret_scan',
       'generic_secret_scan',
       'generic_strings_extract',
+      'go_binary_audit',
       'server_config_audit',
       'website_audit',
       'website_tls_audit',
@@ -524,6 +528,7 @@ describe('phase 3 acceptance: builtin registration and catalog', () => {
       'asar-archive',
       'electron-app',
       'generic-file',
+      'go-binary',
       'javascript-bundle',
       'server-config',
       'web-frontend',
@@ -602,6 +607,7 @@ describe('phase 3 acceptance: frontend clean fixtures', () => {
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
+        { id: 'go-binary', version: '1.0.0' },
       ],
       rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 0,
@@ -639,6 +645,7 @@ describe('phase 3 acceptance: frontend clean fixtures', () => {
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
+        { id: 'go-binary', version: '1.0.0' },
       ],
       rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 0,
@@ -679,6 +686,7 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
+        { id: 'go-binary', version: '1.0.0' },
       ],
       rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 35,
@@ -818,6 +826,7 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
+        { id: 'go-binary', version: '1.0.0' },
       ],
       rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 12,
@@ -1457,6 +1466,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
           { id: 'electron', version: '1.0.0' },
           { id: 'server-config', version: '1.0.0' },
           { id: 'generic-secrets', version: '1.0.0' },
+          { id: 'go-binary', version: '1.0.0' },
         ],
         evaluated: BUILTIN_RULE_COUNT,
         matched: 35,
@@ -1470,6 +1480,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
           { id: 'electron', version: '1.0.0' },
           { id: 'server-config', version: '1.0.0' },
           { id: 'generic-secrets', version: '1.0.0' },
+          { id: 'go-binary', version: '1.0.0' },
         ],
         evaluated: BUILTIN_RULE_COUNT,
         matched: 35,
@@ -1594,6 +1605,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
           { id: 'electron', version: '1.0.0' },
           { id: 'server-config', version: '1.0.0' },
           { id: 'generic-secrets', version: '1.0.0' },
+          { id: 'go-binary', version: '1.0.0' },
         ],
         evaluated: BUILTIN_RULE_COUNT,
         matched: 31,
@@ -1607,6 +1619,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
           { id: 'electron', version: '1.0.0' },
           { id: 'server-config', version: '1.0.0' },
           { id: 'generic-secrets', version: '1.0.0' },
+          { id: 'go-binary', version: '1.0.0' },
         ],
         evaluated: BUILTIN_RULE_COUNT,
         matched: 31,
@@ -1720,7 +1733,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
       expect(error.message).toContain(entry.selection);
       expect(error.message).toContain('Unknown rule pack or rule');
       expect(error.hint).toContain(
-        'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
+        'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules), go-binary (5 rules).',
       );
       expect(error.hint).toContain('details.availableRules');
       expect(error.hint).not.toContain('frontend.secret.private-key');
@@ -1731,6 +1744,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
         'electron',
         'server-config',
         'generic-secrets',
+        'go-binary',
       ]);
       const availableRules = error.details?.['availableRules'];
       expect(availableRules).toEqual(BUILTIN_RULE_IDS);
@@ -1755,6 +1769,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
       'electron',
       'server-config',
       'generic-secrets',
+      'go-binary',
     ]);
   });
 });
@@ -1789,6 +1804,7 @@ describe('phase 3 acceptance: electron-app directory targets', () => {
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
+        { id: 'go-binary', version: '1.0.0' },
       ],
       rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 31,
@@ -1928,6 +1944,7 @@ describe('phase 3 acceptance: electron-app directory targets', () => {
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
+        { id: 'go-binary', version: '1.0.0' },
       ],
       rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 0,
@@ -1981,6 +1998,7 @@ describe('phase 3 acceptance: ASAR archive targets', () => {
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
         { id: 'generic-secrets', version: '1.0.0' },
+        { id: 'go-binary', version: '1.0.0' },
       ],
       rulesEvaluated: BUILTIN_RULE_COUNT,
       rulesMatched: 31,
@@ -2402,6 +2420,7 @@ describe('phase 3 acceptance: CLI end to end', () => {
       'frontend_secret_scan',
       'generic_secret_scan',
       'generic_strings_extract',
+      'go_binary_audit',
       'server_config_audit',
       'website_audit',
       'website_tls_audit',
@@ -2427,6 +2446,7 @@ describe('phase 3 acceptance: CLI end to end', () => {
       'frontend_secret_scan',
       'generic_secret_scan',
       'generic_strings_extract',
+      'go_binary_audit',
       'server_config_audit',
       'website_audit',
       'website_tls_audit',
@@ -2454,6 +2474,7 @@ describe('phase 3 acceptance: CLI end to end', () => {
       'asar-archive',
       'electron-app',
       'generic-file',
+      'go-binary',
       'javascript-bundle',
       'server-config',
       'web-frontend',
@@ -2530,6 +2551,7 @@ describe('phase 3 acceptance: CLI end to end', () => {
       { id: 'electron', version: '1.0.0' },
       { id: 'server-config', version: '1.0.0' },
       { id: 'generic-secrets', version: '1.0.0' },
+      { id: 'go-binary', version: '1.0.0' },
     ]);
     expect(conclusions(result)).toHaveLength(35);
     assertRuleConclusions(result, 'frontend_audit', 'frontend');
@@ -2697,7 +2719,7 @@ describe('phase 3 acceptance: CLI end to end', () => {
     const unknownPayload = expectErrorPayload(unknownRules.stderr);
     expect(unknownPayload.error.code).toBe('INVALID_ARGUMENT');
     expect(unknownPayload.error.hint).toContain(
-      'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
+      'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules), go-binary (5 rules).',
     );
     expect(unknownPayload.error.hint).toContain('details.availableRules');
     expect(unknownPayload.error.hint).not.toContain('frontend.secret.private-key');
@@ -2708,6 +2730,7 @@ describe('phase 3 acceptance: CLI end to end', () => {
       'electron',
       'server-config',
       'generic-secrets',
+      'go-binary',
     ]);
 
     const badArgs = await runCli([
@@ -2912,13 +2935,14 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
   it('tools/list includes all 8 tools dynamically with consistent descriptors and annotations', async () => {
     const listed = await client.listTools();
     const names = listed.tools.map((tool) => tool.name);
-    expect(names).toHaveLength(8);
+    expect(names).toHaveLength(9);
     expect([...names].sort()).toEqual([
       'electron_audit',
       'frontend_audit',
       'frontend_secret_scan',
       'generic_secret_scan',
       'generic_strings_extract',
+      'go_binary_audit',
       'server_config_audit',
       'website_audit',
       'website_tls_audit',
@@ -2986,6 +3010,7 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
       { id: 'electron', version: '1.0.0' },
       { id: 'server-config', version: '1.0.0' },
       { id: 'generic-secrets', version: '1.0.0' },
+      { id: 'go-binary', version: '1.0.0' },
     ]);
     expect(conclusions(parsedAudit)).toHaveLength(35);
     const checked = assertRuleConclusions(parsedAudit, 'frontend_audit', 'frontend');
@@ -3066,7 +3091,7 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
     });
     const unknownPayload = expectMcpError(unknownRules, 'INVALID_ARGUMENT');
     expect(unknownPayload.error.hint).toContain(
-      'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules).',
+      'Available rule packs: website (43 rules), frontend (17 rules), electron (25 rules), server-config (53 rules), generic-secrets (4 rules), go-binary (5 rules).',
     );
     expect(unknownPayload.error.hint).toContain('details.availableRules');
     expect(unknownPayload.error.hint).not.toContain('web.headers.missing-hsts');
@@ -3077,6 +3102,7 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
       'electron',
       'server-config',
       'generic-secrets',
+      'go-binary',
     ]);
 
     const missingTarget = await client.callTool({
