@@ -17,9 +17,15 @@ function errorMessage(error: unknown): string {
 }
 
 function sanitizeAdapterError(error: WardError): WardError {
-  const message = redactSecretsInText(error.message);
-  const hint = error.hint === undefined ? undefined : redactSecretsInText(error.hint);
-  const details = error.details === undefined ? undefined : redactSecretsInJsonValue(error.details);
+  const message = redactSecretsInText(error.message, { extendedAssignments: true });
+  const hint =
+    error.hint === undefined
+      ? undefined
+      : redactSecretsInText(error.hint, { extendedAssignments: true });
+  const details =
+    error.details === undefined
+      ? undefined
+      : redactSecretsInJsonValue(error.details, { extendedAssignments: true });
   if (
     message === error.message &&
     hint === error.hint &&
@@ -50,7 +56,7 @@ const electronAuditLimitations = [
   'Local read-only static analysis only: target files are never modified, the Electron application is never launched, JavaScript is never executed and no network requests are made.',
   'Electron settings are detected with deterministic text heuristics: webPreferences parsing is single-level regex based, certificate-error and setCertificateVerifyProc checks use a bounded 500-character lookahead window, contextBridge analysis inspects at most 600 characters of call text, and obfuscated, computed, minified or dynamically constructed values can be missed or misclassified.',
   'CSP checks inspect <meta http-equiv="Content-Security-Policy"> tags in .html/.htm files and in .jsx/.tsx files containing template HTML markers; HTTP headers or runtime-injected policies are not evaluated.',
-  'Secret detection uses curated text patterns and never validates or uses a detected secret; every reported value is masked and raw secret values are never written to results, evidence, facts or limitations. Quoted literal values stored through localStorage/sessionStorage setItem(...), dot (localStorage.token = ...) and bracket (sessionStorage["token"] = ...) forms, including window./globalThis prefixes, are masked at any literal length (short values become <redacted>). Secret findings are capped at 1000 per run and adjacent unterminated private-key headers separated only by whitespace are merged into one finding; both mark data.truncated=true and add a run limitation.',
+  'Secret detection uses curated text patterns plus extended sensitive-key assignments (for example env-style token or password assignments; long benign identifier-like or same-key assignments such as a plain authentication word are skipped) and never validates or uses a detected secret; every reported value is masked and raw secret values are never written to results, evidence, facts or limitations. Quoted literal values stored through localStorage/sessionStorage setItem(...), dot (localStorage.token = ...) and bracket (sessionStorage["token"] = ...) forms, including window./globalThis prefixes, are masked at any literal length (short values become <redacted>). Secret findings are capped at 1000 per run and adjacent unterminated private-key headers separated only by whitespace are merged into one finding; both mark data.truncated=true and add a run limitation.',
   'Directory targets skip node_modules, VCS metadata, caches, symbolic links, binary files and non-text-like extensions; skipped entries are counted and reported in limitations and hidden content is not analyzed.',
   'ASAR archives are parsed in memory only and entries are never extracted to disk, written or executed; header size (4 MiB), directory nesting depth (256), entry count (maxAsarEntries), entry size (maxAsarEntryBytes), scanned entry count (maxFiles) and cumulative read bytes (maxTotalBytes) caps apply, and skipped or truncated content is not analyzed.',
   'ASAR entries under node_modules, link entries, unpacked entries, non-text-like entries, binary entries, over-size entries and entries outside the archive bounds are skipped with counts and limitations; over-size or out-of-bounds entries are never partially parsed and app.asar.unpacked content is not scanned.',

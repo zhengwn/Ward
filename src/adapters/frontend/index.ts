@@ -82,8 +82,8 @@ function frontendInputSchema(): JsonObject {
 const frontendAuditLimitations = [
   'Local read-only scan: no JavaScript execution, no network requests and no writes into the target.',
   'Directory walks skip .git, .hg, .svn, node_modules, .cache, .turbo, .parcel-cache, __pycache__ and .venv; symbolic links are never followed; binary, non-text-like and over-cap files are skipped and reported as run limitations.',
-  'Heuristic secret, unsafe-pattern, debug-indicator, SRI and CSP checks are static text or regex matches; they can produce false positives and miss obfuscated, minified, transformed or runtime-generated code.',
-  'Detected secret values are masked (first 4 + last 2 characters + ellipsis for values of length >= 10, otherwise <redacted>); raw secret values are never recorded, validated or used. Quoted literal values stored through localStorage/sessionStorage setItem(...), dot (localStorage.token = ...) and bracket (sessionStorage["token"] = ...) forms, including window./globalThis prefixes, are masked at any literal length (short values become <redacted>).',
+  'Heuristic secret, unsafe-pattern, debug-indicator, SRI and CSP checks are static text or regex matches; they can produce false positives and miss obfuscated, minified, transformed or runtime-generated code. Secret scanning covers curated patterns plus extended sensitive-key assignments (for example env-style token or password assignments) across all scanned text files including .env/.env.*; long benign identifier-like or same-key assignments (such as a plain authentication word) are skipped.',
+  'Detected secret values are masked (first 4 + last 2 characters + ellipsis for values of length >= 10, otherwise <redacted>); raw secret values are never recorded, validated or used. Quoted literal values stored through localStorage/sessionStorage setItem(...), dot (localStorage.token = ...) and bracket (sessionStorage["token"] = ...) forms, including window./globalThis prefixes, are masked at any literal length (short values become <redacted>). Environment-file observations record key names only while .env text is scanned like any other file and detected values are reported masked.',
   'Secret findings are capped at 1000 per run and adjacent unterminated private-key headers separated only by whitespace are merged into a single finding; both mark data.truncated=true and add a run limitation.',
   'Secret scanning covers normal text files and source-map sourcesContent virtual sources only; inline data: source maps, remote maps and raw map metadata are not decoded or fetched.',
   'Source maps referenced by sourceMappingURL are parsed only when the .map file is part of the scanned target (javascript-bundle inspects only the single file passed); map JSON parse errors and package.json parse errors are reported as limitations without aborting the scan.',
@@ -98,7 +98,7 @@ const frontendAuditLimitations = [
 const frontendSecretScanLimitations = [
   'Local read-only scan: only hardcoded-secret detectors run; source maps, .env files, debug config, package.json dependencies, unsafe patterns, SRI and CSP meta are not inspected by this tool (use frontend_audit).',
   'Directory walks skip .git, .hg, .svn, node_modules, .cache, .turbo, .parcel-cache, __pycache__ and .venv; symbolic links are never followed; binary, non-text-like and over-cap files are skipped and reported as run limitations.',
-  'Heuristic secret detectors are static text matches; they can produce false positives and miss obfuscated, split, transformed or runtime-generated secrets.',
+  'Heuristic secret detectors are static text matches; they can produce false positives and miss obfuscated, split, transformed or runtime-generated secrets. Secret scanning covers curated patterns plus extended sensitive-key assignments (for example env-style token or password assignments) across all scanned text files including .env/.env.*; long benign identifier-like or same-key assignments (such as a plain authentication word) are skipped.',
   'Detected secret values are masked (first 4 + last 2 characters + ellipsis for values of length >= 10, otherwise <redacted>); raw secret values are never recorded, validated or used. Quoted literal values stored through localStorage/sessionStorage setItem(...), dot (localStorage.token = ...) and bracket (sessionStorage["token"] = ...) forms, including window./globalThis prefixes, are masked at any literal length (short values become <redacted>).',
   'Secret findings are capped at 1000 per run and adjacent unterminated private-key headers separated only by whitespace are merged into a single finding; both mark data.truncated=true and add a run limitation.',
   'Secret scanning covers normal text files and source-map sourcesContent virtual sources only; inline data: source maps, remote maps and raw map metadata are not decoded or fetched.',
@@ -143,9 +143,15 @@ function errnoCode(error: unknown): string | undefined {
 }
 
 function sanitizeAdapterError(error: WardError): WardError {
-  const message = redactSecretsInText(error.message);
-  const hint = error.hint === undefined ? undefined : redactSecretsInText(error.hint);
-  const details = error.details === undefined ? undefined : redactSecretsInJsonValue(error.details);
+  const message = redactSecretsInText(error.message, { extendedAssignments: true });
+  const hint =
+    error.hint === undefined
+      ? undefined
+      : redactSecretsInText(error.hint, { extendedAssignments: true });
+  const details =
+    error.details === undefined
+      ? undefined
+      : redactSecretsInJsonValue(error.details, { extendedAssignments: true });
   if (
     message === error.message &&
     hint === error.hint &&
@@ -559,7 +565,13 @@ async function executeFrontendTool(tool: string, context: ToolContext): Promise<
       engine.conclusions.length +
       ' conclusion(s).';
     return boundSnippetsInJsonValue(
-      redactSecretsInJsonValue({ findings, limitations: runLimitations, summary, data }),
+      redactSecretsInJsonValue(
+        { findings, limitations: runLimitations, summary, data },
+        {
+          extendedAssignments: true,
+          preserveKeys: ['id', 'observationId', 'references'],
+        },
+      ),
       MAX_SNIPPET_LENGTH,
     );
   }
@@ -588,7 +600,13 @@ async function executeFrontendTool(tool: string, context: ToolContext): Promise<
     engine.conclusions.length +
     ' conclusion(s).';
   return boundSnippetsInJsonValue(
-    redactSecretsInJsonValue({ findings, limitations: runLimitations, summary, data }),
+    redactSecretsInJsonValue(
+      { findings, limitations: runLimitations, summary, data },
+      {
+        extendedAssignments: true,
+        preserveKeys: ['id', 'observationId', 'references'],
+      },
+    ),
     MAX_SNIPPET_LENGTH,
   );
 }

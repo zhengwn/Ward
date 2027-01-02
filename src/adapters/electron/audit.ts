@@ -76,9 +76,13 @@ export async function executeElectronAudit(context: ToolContext): Promise<ToolOu
             context.target.path +
             '": ' +
             errorMessage(error),
+          { extendedAssignments: true },
         ),
         hint: 'Check that the target is a readable directory and pass it with --kind electron-app.',
-        details: redactSecretsInJsonValue({ path: context.target.path }),
+        details: redactSecretsInJsonValue(
+          { path: context.target.path },
+          { extendedAssignments: true },
+        ),
         cause: error,
       });
     }
@@ -95,7 +99,7 @@ export async function executeElectronAudit(context: ToolContext): Promise<ToolOu
   } else if (targetKind === 'asar-archive') {
     const archivePath = context.target.path;
     const archiveName = path.basename(archivePath);
-    const safeArchiveName = redactSecretsInText(archiveName);
+    const safeArchiveName = redactSecretsInText(archiveName, { extendedAssignments: true });
     let header: AsarHeader;
     try {
       header = await readAsarHeader(archivePath);
@@ -105,6 +109,7 @@ export async function executeElectronAudit(context: ToolContext): Promise<ToolOu
           code: 'TOOL_EXECUTION_FAILED',
           message: redactSecretsInText(
             'Failed to parse ASAR archive "' + safeArchiveName + '": ' + error.message,
+            { extendedAssignments: true },
           ),
           hint: ASAR_INVALID_HINT,
           details: { archive: safeArchiveName, reason: error.reason },
@@ -115,6 +120,7 @@ export async function executeElectronAudit(context: ToolContext): Promise<ToolOu
         code: 'TOOL_EXECUTION_FAILED',
         message: redactSecretsInText(
           'Failed to read ASAR archive "' + safeArchiveName + '": ' + errorMessage(error),
+          { extendedAssignments: true },
         ),
         hint: 'Check that the archive exists and is readable; pass --kind asar-archive for an Electron ASAR archive.',
         details: { archive: safeArchiveName },
@@ -195,7 +201,9 @@ export async function executeElectronAudit(context: ToolContext): Promise<ToolOu
           asarTruncated = true;
           continue;
         }
-        const safeEntryPath = redactSecretsInText(boundText(entry.path, 120));
+        const safeEntryPath = redactSecretsInText(boundText(entry.path, 120), {
+          extendedAssignments: true,
+        });
         throw new WardError({
           code: 'TOOL_EXECUTION_FAILED',
           message: redactSecretsInText(
@@ -205,6 +213,7 @@ export async function executeElectronAudit(context: ToolContext): Promise<ToolOu
               safeArchiveName +
               '": ' +
               errorMessage(error),
+            { extendedAssignments: true },
           ),
           hint: 'Check that the archive is readable and not truncated; pass --kind asar-archive for an Electron ASAR archive.',
           details: { archive: safeArchiveName, entry: safeEntryPath },
@@ -401,7 +410,13 @@ export async function executeElectronAudit(context: ToolContext): Promise<ToolOu
     String(engine.conclusions.length) +
     ' conclusion(s).';
   return boundSnippetsInJsonValue(
-    redactSecretsInJsonValue({ findings, limitations: runLimitations, summary, data }),
+    redactSecretsInJsonValue(
+      { findings, limitations: runLimitations, summary, data },
+      {
+        extendedAssignments: true,
+        preserveKeys: ['id', 'observationId', 'references'],
+      },
+    ),
     200,
   );
 }

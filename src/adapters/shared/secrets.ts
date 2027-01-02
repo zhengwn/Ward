@@ -379,11 +379,13 @@ const EXTENDED_NUMERIC_VALUE_REGEX = /^\d+(?:\.\d+)?$/;
 const EXTENDED_BOOLEAN_VALUE_REGEX = /^(?:true|false|none|null|undefined)$/i;
 
 // Extended sensitive-key assignment detector used only when a caller opts in
-// (generic_secret_scan). It recognizes quoted AND unquoted assignments for
-// normalized sensitive key names (e.g. API_TOKEN=..., "aws_secret_key": ...)
-// that the default curated patterns intentionally leave alone. Value length
-// is enforced by the caller: detection requires >= 8 chars and skips benign
-// values, while redaction masks every non-placeholder assignment value.
+// (generic_secret_scan, frontend and electron). It recognizes quoted AND
+// unquoted assignments for normalized sensitive key names (e.g. API_TOKEN=...,
+// "aws_secret_key": ...) that the default curated patterns intentionally leave
+// alone. Detection skips benign identifier-like values (and values that simply
+// repeat the key name) when they are long enough to be maskable/elevated, while
+// short values remain masked observations only; redaction masks every
+// non-placeholder assignment value.
 const EXTENDED_ASSIGNMENT_REGEX =
   /(?<![A-Za-z0-9_.])(?:"([A-Za-z_][A-Za-z0-9_.-]*)"|'([A-Za-z_][A-Za-z0-9_.-]*)'|([A-Za-z_][A-Za-z0-9_.-]*))([ \t]*[:=][ \t]*)(?:"((?:(?!\$\{)[^"\\\r\n]|\\.)*)"|'((?:(?!\$\{)[^'\\\r\n]|\\.)*)'|`((?:(?!\$\{)[^`\\\r\n]|\\.)*)`|([^\s"'`,;&|<>]+))/g;
 
@@ -401,8 +403,93 @@ function isExtendedSensitiveKey(key: string): boolean {
   return false;
 }
 
+/**
+ * Common configuration/auth/session vocabulary that frequently appears as a
+ * literal value under a sensitive-looking key (for example a mode, scheme or
+ * enum). Extended assignment detection skips long bare words from this list
+ * so values such as auth: "authentication" or authType: "password" do not
+ * produce noisy medium conclusions, while arbitrary lowercase secrets
+ * (for example `abcdefghijkl`) remain detected.
+ */
+const BENIGN_EXTENDED_SEMANTIC_VALUES: ReadonlySet<string> = new Set([
+  'admin',
+  'anonymous',
+  'auth',
+  'authentication',
+  'authorization',
+  'basic',
+  'bearer',
+  'cookie',
+  'credential',
+  'credentials',
+  'decrypt',
+  'default',
+  'development',
+  'digest',
+  'disabled',
+  'ecdsa',
+  'enabled',
+  'encrypt',
+  'encryption',
+  'external',
+  'false',
+  'guest',
+  'hash',
+  'hmac',
+  'internal',
+  'jwt',
+  'local',
+  'localhost',
+  'md5',
+  'none',
+  'oauth',
+  'oauth2',
+  'off',
+  'on',
+  'optional',
+  'passwd',
+  'password',
+  'private',
+  'production',
+  'public',
+  'readonly',
+  'readwrite',
+  'required',
+  'root',
+  'rsa',
+  'secret',
+  'service',
+  'session',
+  'sha1',
+  'sha256',
+  'sha512',
+  'signature',
+  'signing',
+  'staging',
+  'system',
+  'test',
+  'testing',
+  'token',
+  'true',
+  'user',
+  'yes',
+]);
+
+function normalizeAssignmentComparison(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+function isBenignExtendedAssignmentValue(value: string, keyName: string): boolean {
+  if (normalizeAssignmentComparison(value) === normalizeAssignmentComparison(keyName)) return true;
+  if (DOTTED_IDENTIFIER.test(value)) return true;
+  if (LOWERCASE_HYPHENATED_WORD.test(value)) return true;
+  if (PLAIN_LOWERCASE_WORD.test(value)) return BENIGN_EXTENDED_SEMANTIC_VALUES.has(value);
+  return false;
+}
+
 function isExtendedAssignmentValue(
   rawValue: string,
+  keyName: string,
   redactMode: boolean,
   valueQuoted: boolean,
 ): boolean {
@@ -411,6 +498,12 @@ function isExtendedAssignmentValue(
   if (isPlaceholderValue(value) || isAlreadyMaskedValue(value)) return false;
   if (EXTENDED_ENV_REFERENCE_REGEX.test(value)) return false;
   if (redactMode) return true;
+  // Values long enough to be maskable/elevated that are benign identifier-like
+  // forms (for example auth: "authentication", password: "password") or repeat
+  // the key name are skipped like the curated generic-assignment filter.
+  // Shorter values stay masked observations (<redacted>) and never produce
+  // conclusions because the rule suppresses them.
+  if (value.length >= 10 && isBenignExtendedAssignmentValue(value, keyName)) return false;
   // Quoted JSON/YAML/INI literals under a sensitive key are reported even
   // when short or lowercase (e.g. "password": "short"); unquoted values still
   // skip numeric/boolean/expression shapes to avoid config/code noise.
@@ -458,7 +551,7 @@ function collectExtendedAssignmentSpans(
     if (valueGroup === 0) continue;
     const rawValue = found[valueGroup];
     if (rawValue === undefined) continue;
-    if (!isExtendedAssignmentValue(rawValue, redactMode, valueGroup !== 8)) continue;
+    if (!isExtendedAssignmentValue(rawValue, keyName, redactMode, valueGroup !== 8)) continue;
     const valueRange = found.indices?.[valueGroup];
     if (valueRange === undefined) continue;
     const start = found.index;
@@ -635,6 +728,13 @@ export interface SecretRedactionOptions {
    * preserved. Default false.
    */
   extendedAssignments?: boolean;
+  /**
+   * Object property names whose values are preserved verbatim during JSON
+   * redaction (for example structural finding `id`/`references` fields whose
+   * `tool:obs:secret-1` shape would otherwise look like a sensitive
+   * assignment). Default none.
+   */
+  preserveKeys?: readonly string[];
 }
 
 /** Structured secret scan output including truncation signals. */
@@ -807,9 +907,11 @@ export function redactSecretsInJsonValue<T>(value: T, options: SecretRedactionOp
     return value.map((entry) => redactSecretsInJsonValue(entry, options)) as T;
   }
   if (typeof value === 'object' && value !== null) {
+    const preserve = options.preserveKeys === undefined ? null : new Set(options.preserveKeys);
     const result: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      result[key] = redactSecretsInJsonValue(entry, options);
+      result[key] =
+        preserve !== null && preserve.has(key) ? entry : redactSecretsInJsonValue(entry, options);
     }
     return result as T;
   }

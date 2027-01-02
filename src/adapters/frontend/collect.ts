@@ -172,7 +172,10 @@ export function collectFrontendArtifacts(
       }
       return;
     }
-    const scan = scanSecretsInText(content, { maxMatches: remaining });
+    const scan = scanSecretsInText(content, {
+      maxMatches: remaining,
+      extendedAssignments: true,
+    });
     if (scan.mergedPrivateKeyHeaders > 0) {
       mergedPrivateKeyHeaders += scan.mergedPrivateKeyHeaders;
       secretScanTruncated = true;
@@ -243,7 +246,9 @@ export function collectFrontendArtifacts(
     if (parsed.error !== null) return;
     for (const entry of parsed.contents) {
       const label = boundText(
-        redactSecretsInText(mapRel + ' \u2192 ' + entry.sourceLabel),
+        redactSecretsInText(mapRel + ' \u2192 ' + entry.sourceLabel, {
+          extendedAssignments: true,
+        }),
         MAX_MAP_LABEL_LENGTH,
       );
       scanSecrets(label, entry.content);
@@ -474,9 +479,12 @@ export function collectFrontendArtifacts(
       } else {
         for (const entry of parsedPackage.entries) {
           const position = lineColumnAt(file.content, entry.offset);
-          const name = boundText(redactSecretsInText(entry.name), MAX_DEPENDENCY_NAME_LENGTH);
+          const name = boundText(
+            redactSecretsInText(entry.name, { extendedAssignments: true }),
+            MAX_DEPENDENCY_NAME_LENGTH,
+          );
           const versionRange = boundText(
-            redactSecretsInText(entry.versionRange),
+            redactSecretsInText(entry.versionRange, { extendedAssignments: true }),
             MAX_DEPENDENCY_RANGE_LENGTH,
           );
           const dependencyData = {
@@ -544,7 +552,10 @@ export function collectFrontendArtifacts(
         counts.sri += 1;
         const position = lineColumnAt(file.content, sriMatch.offset);
         const snippet = maskedSnippetAt(file.content, sriMatch.offset, MAX_SNIPPET_LENGTH);
-        const url = boundText(redactSecretsInText(sriMatch.url), MAX_SRI_URL_LENGTH);
+        const url = boundText(
+          redactSecretsInText(sriMatch.url, { extendedAssignments: true }),
+          MAX_SRI_URL_LENGTH,
+        );
         const sriData = {
           file: rel,
           line: position.line,
@@ -589,7 +600,10 @@ export function collectFrontendArtifacts(
       const cspPosition =
         csp.offset !== null ? lineColumnAt(file.content, csp.offset) : { line: 1, column: 1 };
       const cspContent = csp.hasMetaCsp
-        ? boundText(redactSecretsInText(csp.content ?? ''), MAX_CSP_CONTENT_LENGTH)
+        ? boundText(
+            redactSecretsInText(csp.content ?? '', { extendedAssignments: true }),
+            MAX_CSP_CONTENT_LENGTH,
+          )
         : null;
       const cspData = {
         file: rel,
@@ -720,11 +734,15 @@ export function collectFrontendArtifacts(
     );
   }
 
+  const redactionOptions = {
+    extendedAssignments: true,
+    preserveKeys: ['id', 'observationId', 'references'],
+  } as const;
   return {
-    observations: redactSecretsInJsonValue(observations),
-    facts: redactSecretsInJsonValue(facts),
+    observations: redactSecretsInJsonValue(observations, redactionOptions),
+    facts: redactSecretsInJsonValue(facts, redactionOptions),
     counts,
-    limitations: redactSecretsInJsonValue(limitations),
+    limitations: redactSecretsInJsonValue(limitations, redactionOptions),
     truncated: secretScanTruncated,
   };
 }

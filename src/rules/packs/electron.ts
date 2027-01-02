@@ -1321,10 +1321,10 @@ export const electronRulePack: RulePack = {
       verification: {
         status: 'unverified',
         method:
-          'Matched the scanned text against the curated generic credential-assignment pattern (skipping common placeholders and benign plain lowercase words or dotted identifier-like values) and recorded the masked value and key name.',
+          'Matched the scanned text against curated generic credential assignments or extended sensitive-key assignments (for example env-style API token keys), skipping common placeholders and benign identifier-like or same-key values (for example authentication, document.cookie, password), and recorded the masked value and key name.',
       },
       limitations: [
-        'Placeholder and benign-identifier filters skip obvious dummy values, plain lowercase words and dotted identifier-like values, but generic assignments still often match examples, test configuration or non-secret constants.',
+        'Placeholder and benign-identifier filters skip obvious dummy values, benign plain lowercase/enum words, dotted identifier-like values and values repeating the key name, but generic assignments still often match examples, test configuration or non-secret constants.',
         'Dynamic or concatenated credential values are not detected, and only a bounded excerpt around the assignment is inspected.',
       ],
     },

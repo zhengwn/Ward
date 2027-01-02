@@ -233,7 +233,7 @@ describe('frontend_audit vulnerable fixture', () => {
     expect(data['bytesRead']).toBeGreaterThan(0);
     expect(data['truncated']).toBe(false);
     expect(data['observations']).toEqual({
-      secrets: 9,
+      secrets: 12,
       sourceMaps: 2,
       envFiles: 1,
       debugConfigs: 4,
@@ -248,12 +248,12 @@ describe('frontend_audit vulnerable fixture', () => {
     expect(result.summary).toContain('Scanned 12 file(s) from web-frontend');
     expect(result.limitations).toEqual(frontendAuditTool.limitations);
 
-    // 9 secrets + 2 source maps + 1 env + 4 debug + 1 deps + 6 patterns + 3 sri + 2 csp
-    expect(result.findings.length).toBe(28);
+    // 12 secrets + 2 source maps + 1 env + 4 debug + 1 deps + 6 patterns + 3 sri + 2 csp
+    expect(result.findings.length).toBe(31);
     expect(result.findings.every((finding) => finding.findingType === 'observation')).toBe(true);
     const ids = result.findings.map((finding) => finding.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (let n = 1; n <= 9; n += 1) {
+    for (let n = 1; n <= 12; n += 1) {
       expect(ids).toContain('frontend_audit:obs:secret-' + n);
     }
     for (const expectedId of [
@@ -286,7 +286,7 @@ describe('frontend_audit vulnerable fixture', () => {
         }
       }
     }
-    expect(kindCounts.get('frontend.secret')).toBe(9);
+    expect(kindCounts.get('frontend.secret')).toBe(12);
     expect(kindCounts.get('frontend.source-map')).toBe(2);
     expect(kindCounts.get('frontend.env-file')).toBe(1);
     expect(kindCounts.get('frontend.debug-config')).toBe(4);
@@ -301,6 +301,9 @@ describe('frontend_audit vulnerable fixture', () => {
     expect(secretData.map((entry) => entry.patternId).sort()).toEqual(
       [
         'aws-access-key',
+        'generic-assignment',
+        'generic-assignment',
+        'generic-assignment',
         'generic-assignment',
         'generic-assignment',
         'github-token',
@@ -571,7 +574,7 @@ describe('frontend_audit vulnerable fixture', () => {
     const collection = collectFrontendArtifacts(files, 'frontend_audit');
     expect(collection.limitations).toEqual([]);
     expect(collection.counts).toEqual({
-      secrets: 9,
+      secrets: 12,
       sourceMaps: 2,
       envFiles: 1,
       debugConfigs: 4,
@@ -580,7 +583,7 @@ describe('frontend_audit vulnerable fixture', () => {
       sri: 3,
       csp: 2,
     });
-    expect(factsByKind(collection.facts, FACT_KINDS.FRONTEND_SECRET)).toHaveLength(9);
+    expect(factsByKind(collection.facts, FACT_KINDS.FRONTEND_SECRET)).toHaveLength(12);
     expect(factsByKind(collection.facts, FACT_KINDS.FRONTEND_SOURCE_MAP)).toHaveLength(2);
     expect(factsByKind(collection.facts, FACT_KINDS.FRONTEND_ENV_FILE)).toHaveLength(1);
     expect(factsByKind(collection.facts, FACT_KINDS.FRONTEND_DEBUG_CONFIG)).toHaveLength(4);
@@ -588,8 +591,8 @@ describe('frontend_audit vulnerable fixture', () => {
     expect(factsByKind(collection.facts, FACT_KINDS.FRONTEND_PATTERN)).toHaveLength(6);
     expect(factsByKind(collection.facts, FACT_KINDS.FRONTEND_SRI)).toHaveLength(3);
     expect(factsByKind(collection.facts, FACT_KINDS.FRONTEND_HTML_CSP)).toHaveLength(2);
-    expect(collection.facts).toHaveLength(34);
-    expect(collection.observations).toHaveLength(28);
+    expect(collection.facts).toHaveLength(37);
+    expect(collection.observations).toHaveLength(31);
 
     const observationIds = new Set(collection.observations.map((observation) => observation.id));
     for (const fact of collection.facts) {
@@ -599,7 +602,7 @@ describe('frontend_audit vulnerable fixture', () => {
     for (const observation of collection.observations) {
       countByKind.set(observation.kind ?? '', (countByKind.get(observation.kind ?? '') ?? 0) + 1);
     }
-    expect(countByKind.get('frontend.secret')).toBe(9);
+    expect(countByKind.get('frontend.secret')).toBe(12);
     expect(countByKind.get('frontend.source-map')).toBe(2);
     expect(countByKind.get('frontend.env-file')).toBe(1);
     expect(countByKind.get('frontend.debug-config')).toBe(4);
@@ -909,14 +912,14 @@ describe('frontend_secret_scan', () => {
     const result = await runSecretScan(root);
     validateToolRunResult(result);
     expectNoRawSecrets(result, ALL_RAW_SECRETS);
-    expect(result.findings.length).toBe(9);
+    expect(result.findings.length).toBe(12);
     expect(
       result.findings.every(
         (finding) => finding.findingType === 'observation' && finding.kind === 'frontend.secret',
       ),
     ).toBe(true);
     expect(result.findings.map((finding) => finding.id)).toEqual(
-      Array.from({ length: 9 }, (_, index) => 'frontend_secret_scan:obs:secret-' + (index + 1)),
+      Array.from({ length: 12 }, (_, index) => 'frontend_secret_scan:obs:secret-' + (index + 1)),
     );
     const data = dataOf(result);
     expect(data['targetKind']).toBe('web-frontend');
@@ -924,11 +927,11 @@ describe('frontend_secret_scan', () => {
     expect(data['filesSkipped']).toBe(0);
     expect(data['bytesRead']).toBeGreaterThan(0);
     expect(data['truncated']).toBe(false);
-    expect(data['secretsFound']).toBe(9);
+    expect(data['secretsFound']).toBe(12);
     expect(data['rulePacks']).toEqual([]);
     expect(data['rulesEvaluated']).toBe(0);
     expect(data['rulesMatched']).toBe(0);
-    expect(result.summary).toContain('9 potential secret(s) found');
+    expect(result.summary).toContain('12 potential secret(s) found');
     expect(result.limitations).toEqual(frontendSecretScanTool.limitations);
 
     const mapSecret = result.findings.find(
@@ -959,7 +962,7 @@ describe('frontend_secret_scan', () => {
     writeFixtureTree(root, {
       'dist/app.js': 'console.log(1);\n//# sourceMappingURL=app.js.map\n',
       'dist/app.js.map': mapContent,
-      '.env': 'API_KEY=some_value_not_a_secret\n',
+      '.env': 'NODE_ENV=production\n',
       'index.html': '<script src="https://cdn.example.invalid/lib.js"></script>\n',
       'package.json': JSON.stringify({ dependencies: { 'left-pad': '*' } }),
     });

@@ -137,5 +137,8 @@ export function resolveSourceMapPath(fileRelativePath: string, mappingUrl: strin
 
 /** Bound (<= 256) and secret-redact a mapping URL for output. */
 export function boundMappingUrl(mappingUrl: string): string {
-  return boundText(redactSecretsInText(mappingUrl.trim()), MAX_MAPPING_URL_LENGTH);
+  return boundText(
+    redactSecretsInText(mappingUrl.trim(), { extendedAssignments: true }),
+    MAX_MAPPING_URL_LENGTH,
+  );
 }
