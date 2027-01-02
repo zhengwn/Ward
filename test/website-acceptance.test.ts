@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -308,10 +310,11 @@ interface CliOutcome {
   stderr: string;
 }
 
-function runCli(args: string[]): Promise<CliOutcome> {
+function runCli(args: string[], extraEnv: Record<string, string> = {}): Promise<CliOutcome> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [distCli, ...args], {
       stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, ...extraEnv },
     });
     let stdout = '';
     let stderr = '';
@@ -894,6 +897,150 @@ describe('phase 2 option A acceptance: CLI end to end', () => {
     expect(payload.error.code).toBe('TARGET_REJECTED');
     expect(payload.error.hint).toBeTruthy();
     expect(server.requests).toHaveLength(0);
+  }, 15000);
+});
+
+describe('phase 6A website transport fixes', () => {
+  it('blocks an HTTPS-to-HTTP redirect downgrade and records it without following', async () => {
+    const plain = await httpFixture(simpleOkHandler);
+    const secure = await httpsFixture((req, res) => {
+      if (req.url === '/') {
+        res.statusCode = 302;
+        res.setHeader('Location', `${plain.origin}/downgrade`);
+        res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+        res.setHeader('Content-Type', 'application/json');
+        res.end();
+        return;
+      }
+      res.statusCode = 404;
+      res.setHeader('Content-Type', 'application/json');
+      res.end('{}');
+    });
+    const tempDir = mkdtempSync(join(tmpdir(), 'ward-tls-'));
+    const caPath = join(tempDir, 'cert.pem');
+    writeFileSync(caPath, TEST_TLS_CERT_PEM);
+    try {
+      const targetUrl = `${secure.origin}/`;
+      const outcome = await runCli(
+        [
+          'run',
+          'website_audit',
+          '--target',
+          targetUrl,
+          '--args',
+          JSON.stringify({ scope: ['127.0.0.1'], timeoutMs: 5000, rateLimitPerSecond: 10 }),
+          '--json',
+        ],
+        { NODE_EXTRA_CA_CERTS: caPath },
+      );
+      expect(outcome.status).toBe(0);
+      expect(outcome.stderr).toBe('');
+      expectSingleLineJson(outcome.stdout);
+      const result = deserializeResult(outcome.stdout);
+      expect(validateToolRunResult(result)).toEqual(result);
+      expectSchemaValid(JSON.parse(outcome.stdout) as unknown);
+
+      expect(plain.requests).toHaveLength(0);
+      expect(secure.requests[0]?.url).toBe('/');
+      const root = result.findings.find((finding) => finding.id === 'website_audit:obs:http-root');
+      expect(root?.data).toMatchObject({
+        status: 302,
+        finalUrl: targetUrl,
+        isHttps: true,
+        redirectChain: [],
+        blockedDowngrade: {
+          url: targetUrl,
+          status: 302,
+          location: `${plain.origin}/downgrade`,
+          targetUrl: `${plain.origin}/downgrade`,
+        },
+      });
+      expect(result.data?.['finalUrl']).toBe(targetUrl);
+      expect(result.data?.['truncated']).toBe(true);
+      expect(
+        result.limitations.some(
+          (limitation) =>
+            /blocked redirect/i.test(limitation) &&
+            /HTTPS-to-HTTP/i.test(limitation) &&
+            limitation.includes(`${plain.origin}/downgrade`),
+        ),
+      ).toBe(true);
+      expect(conclusionRuleIds(result)).not.toContain('web.transport.https-redirect-missing');
+      expect(conclusionRuleIds(result)).toEqual([]);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  }, 15000);
+
+  it('sends exposure probes to the final HTTPS origin after an HTTP-to-HTTPS redirect', async () => {
+    const secure = await httpsFixture((req, res) => {
+      res.statusCode = req.url === '/home' ? 200 : 404;
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      res.setHeader('Content-Type', 'application/json');
+      res.end('{}');
+    });
+    const entry = await httpFixture((req, res) => {
+      if (req.url === '/') {
+        res.statusCode = 302;
+        res.setHeader('Location', `${secure.origin}/home`);
+        res.end();
+        return;
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+    const tempDir = mkdtempSync(join(tmpdir(), 'ward-tls-'));
+    const caPath = join(tempDir, 'cert.pem');
+    writeFileSync(caPath, TEST_TLS_CERT_PEM);
+    try {
+      const targetUrl = `${entry.origin}/`;
+      const outcome = await runCli(
+        [
+          'run',
+          'website_audit',
+          '--target',
+          targetUrl,
+          '--args',
+          JSON.stringify({ scope: ['127.0.0.1'], timeoutMs: 5000, rateLimitPerSecond: 10 }),
+          '--json',
+        ],
+        { NODE_EXTRA_CA_CERTS: caPath },
+      );
+      expect(outcome.status).toBe(0);
+      expect(outcome.stderr).toBe('');
+      const result = deserializeResult(outcome.stdout);
+      expect(validateToolRunResult(result)).toEqual(result);
+
+      expect(entry.requests.map((request) => request.url)).toEqual(['/']);
+      expect(secure.requests.map((request) => request.url)).toEqual([
+        '/home',
+        '/.git/HEAD',
+        '/.env',
+        '/backup.zip',
+        '/server-status',
+        '/robots.txt',
+      ]);
+      const root = result.findings.find((finding) => finding.id === 'website_audit:obs:http-root');
+      expect(root?.data).toMatchObject({
+        finalUrl: `${secure.origin}/home`,
+        isHttps: true,
+        redirectChain: [{ url: targetUrl, status: 302, location: `${secure.origin}/home` }],
+        blockedDowngrade: null,
+      });
+      for (let index = 0; index < 5; index += 1) {
+        const probe = result.findings.find(
+          (finding) => finding.id === `website_audit:obs:probe-${index + 1}`,
+        );
+        const probeData = probe?.data as JsonObject | undefined;
+        expect(probeData?.['url']).toBe(
+          `${secure.origin}/${['.git/HEAD', '.env', 'backup.zip', 'server-status', 'robots.txt'][index]}`,
+        );
+      }
+      expect(result.data?.['requestsMade']).toBe(7);
+      expect(conclusionRuleIds(result)).not.toContain('web.transport.https-redirect-missing');
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   }, 15000);
 });
 

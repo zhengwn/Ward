@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { websiteAdapter } from '../src/adapters/website/index.js';
+import { resolveProbeOrigin } from '../src/adapters/website/http.js';
 import { hostInScope } from '../src/adapters/website/scope.js';
 import {
   MAX_DN_LENGTH,
@@ -287,6 +288,7 @@ describe('website_audit HTTP baseline', () => {
       status: 200,
       finalUrl: targetUrl,
       redirectChain: [],
+      blockedDowngrade: null,
       cors: rootData.cors,
     });
 
@@ -841,11 +843,74 @@ describe('scope enforcement and redirects', () => {
     expect(rootData.status).toBe(200);
     expect(rootData.finalUrl).toBe(finalUrl);
     expect(rootData.redirectChain).toEqual([{ url: targetUrl, status: 302, location: '/final' }]);
+    expect(rootData.blockedDowngrade).toBeNull();
     expect(rootData.headers['x-frame-options']).toBe('DENY');
     expect(result.data?.['finalUrl']).toBe(finalUrl);
     expect(result.data?.['requestsMade']).toBe(7);
     expect(result.data?.['truncated']).toBe(false);
     expect(server.requests.slice(0, 2).map((request) => request.url)).toEqual(['/', '/final']);
+  });
+
+  it('uses the final redirect origin for exposure probes when the host stays in scope', async () => {
+    const landing = await httpFixture(simpleOkHandler);
+    const entry = await httpFixture((req, res) => {
+      if (req.url === '/') {
+        res.statusCode = 302;
+        res.setHeader('Location', `${landing.origin}/landing`);
+        res.end();
+        return;
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+    const targetUrl = `${entry.origin}/`;
+    const result = await runAudit(targetUrl, {
+      scope: ['127.0.0.1'],
+      rules: 'none',
+      timeoutMs: 5000,
+      rateLimitPerSecond: 10,
+    });
+    const finalUrl = `${landing.origin}/landing`;
+    const rootData = findingById(result, 'website_audit:obs:http-root')
+      .data as unknown as HttpResponseFactData;
+    expect(rootData.finalUrl).toBe(finalUrl);
+    expect(rootData.redirectChain).toEqual([
+      { url: targetUrl, status: 302, location: `${landing.origin}/landing` },
+    ]);
+    expect(entry.requests.map((request) => request.url)).toEqual(['/']);
+    expect(landing.requests.map((request) => request.url)).toEqual([
+      '/landing',
+      '/.git/HEAD',
+      '/.env',
+      '/backup.zip',
+      '/server-status',
+      '/robots.txt',
+    ]);
+    for (let index = 0; index < 5; index += 1) {
+      const probe = findingById(result, `website_audit:obs:probe-${index + 1}`);
+      const probeData = probe.data as unknown as HttpProbeFactData;
+      expect(probeData.url.startsWith(`${landing.origin}/`)).toBe(true);
+      expect(probe.evidence[0]!.source).toBe(probeData.url);
+    }
+    expect(result.data?.['requestsMade']).toBe(7);
+    expect(result.data?.['probesAttempted']).toBe(5);
+  });
+
+  it('resolves probe origins to the final in-scope origin and falls back otherwise', () => {
+    expect(
+      resolveProbeOrigin(new URL('https://www.example.com:8443/path'), 'http://example.com', [
+        '*.example.com',
+      ]),
+    ).toEqual({ origin: 'https://www.example.com:8443', usedFinalOrigin: true });
+    expect(
+      resolveProbeOrigin(new URL('http://example.com/'), 'http://example.com', ['example.com']),
+    ).toEqual({ origin: 'http://example.com', usedFinalOrigin: true });
+    expect(
+      resolveProbeOrigin(new URL('http://other.test/'), 'http://example.com', ['example.com']),
+    ).toEqual({ origin: 'http://example.com', usedFinalOrigin: false });
+    expect(
+      resolveProbeOrigin(new URL('ftp://example.com/'), 'http://example.com', ['example.com']),
+    ).toEqual({ origin: 'http://example.com', usedFinalOrigin: false });
   });
 });
 
