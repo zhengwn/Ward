@@ -369,7 +369,16 @@ describe('phase 2 option A acceptance: default rules end to end', () => {
         expect(backing.kind).toBe('http.cookie');
         expect(conclusion.evidence[0]!.extra).toEqual({
           url: targetUrl,
-          cookie: { name: 'sessionid', secure: false, httpOnly: false, sameSite: null },
+          cookie: {
+            name: 'sessionid',
+            secure: false,
+            httpOnly: false,
+            sameSite: null,
+            domain: null,
+            path: '/',
+            expires: null,
+            maxAge: null,
+          },
         });
       } else if (backingId === 'website_audit:obs:probe-1') {
         expect(backing.kind).toBe('http.probe');
@@ -471,6 +480,12 @@ describe('phase 2 option A acceptance: default rules end to end', () => {
       expect(typeof certificate['validFrom']).toBe('string');
       expect(typeof certificate['validTo']).toBe('string');
       expect(certificate['fingerprintSha256']).toMatch(/^[0-9a-f]{64}$/);
+      expect(certificate['signatureAlgorithm']).toBe('sha256WithRSAEncryption');
+      expect(certificate['publicKeyType']).toBe('rsa');
+      expect(certificate['publicKeyBits']).toBe(2048);
+      expect(certificate['namedCurve']).toBeNull();
+      expect(certificate['selfSigned']).toBe(true);
+      expect(certificate['chainLength']).toBe(1);
       expect(conclusion.cwe).toEqual(['CWE-295']);
       expect(conclusion.severity).toBe('high');
     }
@@ -569,6 +584,10 @@ describe('phase 2 option A acceptance: weak vs hardened fixtures', () => {
       secure: true,
       httpOnly: true,
       sameSite: 'strict',
+      domain: null,
+      path: '/',
+      expires: null,
+      maxAge: null,
     });
     const root = result.findings.find((finding) => finding.id === 'website_audit:obs:http-root');
     expect(root?.data).toMatchObject({
