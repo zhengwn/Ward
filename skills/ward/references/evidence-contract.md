@@ -4,7 +4,7 @@ Ward 的机器输出统一为 `ToolRunResult`（`schemaVersion: 1`，Ward 0.1.0�
 
 **版本说明（Phase 2 + Phase 3 + Phase 4 + Phase 5 item #26 + Phase 5 item #27 + Phase 5 item #28）**：`schemaVersion` 仍为 `1`（尚未发布的契约）。Phase 2 以**加性（additive）**方式加入可选 finding 字段 `severity`、`remediation`、`rule`，两种 evidence kind `http`/`tls`，以及 target-kind `source`（`file`/`directory`/`url`）；所有 Phase 1 result 仍合法。**Phase 3 Option B 不修改 result contract**：没有新增 finding/result 字段、没有新增 evidence kind、没有提升 `schemaVersion`；它只新增本地前端/Electron 的 evidence 约定（相对路径、`app.asar:<entry>`、`<map> → <source>`；复用 `file`/`string`/`json`/`location`）、强制 secret 掩码策略，以及 `src/rules/facts.ts` 的 `FACT_KINDS.FRONTEND_*` / `ELECTRON_*` fact payload 类型；内置 rule packs 变为 `website`（25）+ `frontend`（17）+ `electron`（25）。**Phase 4 Option C 同样不修改 result contract**：无新增 finding/result 字段、无新增 evidence kind、`schemaVersion` 仍为 `1`；加性加入 `TargetKind.source: "path"`（本地 `server-config` target，可为普通文件或目录）、`FACT_KINDS.SERVER_CONFIG_*` 7 个 fact payload 类型，以及本地离线 `server-config` adapter（tool `server_config_audit`，rule pack `server-config` 53 条）；Phase 4 时内置 rule packs 共 4 个 / 120 条（`website` 25 + `frontend` 17 + `electron` 25 + `server-config` 53；item #27 后为 5 个 / 124 条），`FACT_KINDS` 当时共 28 种（5 + 8 + 8 + 7；item #27 后 29 种，增加 `generic.secret`）。**Phase 5 item #26 同样不修改 result contract 或规则层**：无新增 finding/result 字段、无新增 evidence kind、无新增 target kind/fact kind/rule pack，在现有 `generic-strings` / `generic-file` 上新增 `generic_secret_scan`（工具共 8 个、target kind 仍为 7 个），并加入 Phase 4.1 尾部标点语境加固；**Phase 5 item #27** 仍保持 `schemaVersion: 1`、无新增 evidence kind/finding/result 字段，只加性加入 `generic.secret` fact kind（`FACT_KINDS` 现共 29 种：5 + 8 + 8 + 7 + 1）、`generic-secrets` rule pack（4 条；内置 rule packs 共 5 个 / 124 条：`website` 25 + `frontend` 17 + `electron` 25 + `server-config` 53 + `generic-secrets` 4）以及 `generic_secret_scan` 的共享 `rules` 选择（默认评估内置 packs 并追加结论，`none` 仅 observations）；**Phase 5 item #28（server-config B-MVP）同样不修改 result contract 或规则层**：`schemaVersion` 仍为 `1`，无新增 evidence kind/fact kind/rule/finding/result 字段（53 条 server-config 规则、5 packs / 124 条、29 种 `FACT_KINDS` 不变）；只加深 Compose `env_file`/`extends` 根内解析与 provenance、Kubernetes `kind: List` 递归展开与严格 `.json` manifest 支持（详见 §4.2）。本页 §4.2 镜像 `docs/evidence-contract.md` §15 的 server-config evidence 约定，§4.3 镜像 §16 的 `generic_secret_scan` 约定，§4.4 镜像 §17 的 `generic-secrets` 规则约定。任何契约变更必须按 `AGENTS.md` 作为 shared-contract change 串行同步 types、`validateToolRunResult`、JSON Schema、`docs/evidence-contract.md`、本页、相关 skill 与测试；未来破坏性变更才提升 `schemaVersion`。`http`/`tls` 等新字段/新 kind 会被旧版严格校验器拒绝（`additionalProperties: false`），在仓库内 schema/validator 已同步更新。
 
-**Phase 6B-1（website 采集/契约基础，additive）**：`schemaVersion` 仍为 `1`，无新增 evidence kind/fact kind/规则（5 packs / 124 rules / 29 `FACT_KINDS`、website 25 条 v1.0.0 均不变），也没有新增工具或 target kind。`website_audit` 新增采集响应头 `cross-origin-opener-policy`、`cross-origin-embedder-policy`、`cross-origin-resource-policy` 与 `content-security-policy-report-only`；`HttpCookieFactData` 加性加入可选 `domain`/`path`/`expires`/`maxAge`（仅元数据，值仍不记录）；`TlsCertificateFactData` 加性加入可选 `signatureAlgorithm`/`publicKeyType`/`publicKeyBits`/`namedCurve`/`selfSigned`/`chainLength`（由 Node `X509Certificate` 解析叶证书 + 有界遍历 `issuerCertificate` 链，最多 6 层，不输出证书/私钥正文）；`server-config` TLS 解析改为复用共享纯 helper `src/adapters/shared/x509.ts`（行为不变）。旧 fact payload 省略这些可选字段仍合法，规则 guards 必须容忍缺失字段。
+**Phase 6B-1（website 采集/契约基础，additive）与 Phase 6B-2（website 值级规则，pack v1.1.0）**：`schemaVersion` 仍为 `1`，无新增 evidence kind/fact kind/tool/target kind。Phase 6B-1 时 5 packs / 124 rules / 29 `FACT_KINDS`、website 25 条 v1.0.0 不变：`website_audit` 新增采集响应头 `cross-origin-opener-policy`、`cross-origin-embedder-policy`、`cross-origin-resource-policy` 与 `content-security-policy-report-only`；`HttpCookieFactData` 加性加入可选 `domain`/`path`/`expires`/`maxAge`（仅元数据，值仍不记录；`domain`/`path` 用 `redactSecretsInText(..., { extendedAssignments: true })` 脱敏，未加引号的敏感赋值如 `Path=/token=...` 不会原样输出）；`TlsCertificateFactData` 加性加入可选 `signatureAlgorithm`/`publicKeyType`/`publicKeyBits`/`namedCurve`/`selfSigned`/`chainLength`（由 Node `X509Certificate` 解析叶证书 + 有界遍历 `issuerCertificate` 链，最多 6 层，不输出证书/私钥正文）；`server-config` TLS 解析改为复用共享纯 helper `src/adapters/shared/x509.ts`（行为不变）。Phase 6B-2 将 `website` pack 升级为 **v1.1.0 / 43 条规则**（新增 18 条值级规则：HSTS max-age/includeSubDomains 弱配置；CSP 结构化指令 unsafe sources/缺失基线/Report-Only 不当 enforcing；XFO 仅 DENY/SAMEORIGIN 与真实 `frame-ancestors` directive；弱 Referrer-Policy；Permissions-Policy 缺失/通配；低级别 COOP/COEP/CORP 宽松值；CORS `null` 与 `*`+credentials；Cookie `__Host-`/`__Secure-` 前缀与 SameSite=None 需 Secure；HTTPS 降级 `web.transport.https-downgrade`；TLS 弱签名 MD5/SHA-1、弱公钥 RSA<2048/EC<256、30 天内到期 `expiring-soon`（用注入 timestamp，不含已过期）与去重 self-signed）；当前内置规则总计 5 packs / 142 rules / 29 `FACT_KINDS`，工具仍 8 个、target kind 7 个。旧 fact payload 省略这些可选字段仍合法，规则 guards 对畸形/缺失字段返回 null。
 
 ## 1. `ToolRunResult`
 
@@ -64,7 +64,7 @@ RuleRef     { id, pack, version }
 ```
 
 - `Remediation.summary` 必填非空（说明改什么、为什么）；`steps` 与 `links` 存在时必须是非空数组、元素为非空字符串；不允许未知属性。
-- `RuleRef.id` / `pack` / `version` 均必填非空（如 `{ "id": "web.headers.missing-hsts", "pack": "website", "version": "1.0.0" }`、`{ "id": "frontend.sourcemap.exposed", "pack": "frontend", "version": "1.0.0" }`、`{ "id": "electron.web-preferences.node-integration", "pack": "electron", "version": "1.0.0" }`、`{ "id": "server-config.nginx.weak-ssl-protocols", "pack": "server-config", "version": "1.0.0" }`）。
+- `RuleRef.id` / `pack` / `version` 均必填非空（如 `{ "id": "web.headers.missing-hsts", "pack": "website", "version": "1.1.0" }`、`{ "id": "frontend.sourcemap.exposed", "pack": "frontend", "version": "1.0.0" }`、`{ "id": "electron.web-preferences.node-integration", "pack": "electron", "version": "1.0.0" }`、`{ "id": "server-config.nginx.weak-ssl-protocols", "pack": "server-config", "version": "1.0.0" }`）。
 - 当 `rule` 存在时：`findingType` 必须为 `"conclusion"`，且必须同时有 `confidence`、`references`、`cwe`（非空）、`severity`、`remediation`、`verification`；validator 报告 `rule conclusions require ...`，JSON Schema 用 `if/then` 镜像。
 - `severity` 仅取 `info`/`low`/`medium`/`high`/`critical`；rule pack 按规则设定，agent conclusion 按影响选择并与 `confidence`/`verification` 保持一致。
 
@@ -393,7 +393,7 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
       "rule": {
         "id": "web.headers.missing-hsts",
         "pack": "website",
-        "version": "1.0.0"
+        "version": "1.1.0"
       },
       "meta": {
         "target": {
@@ -686,17 +686,65 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
 
 说明：本地前端/Electron 示例只使用既有 evidence kinds；secret findings 始终是 observations，rule conclusions 引用它们并复制**掩码后** evidence；目录 target 无 `sizeBytes`/`sha256`。完整规则清单与解读见 workflows §F/§G 与下文 §8。
 
-## 8. 内置 rule packs 与规则索引（124 条）
+## 8. 内置 rule packs 与规则索引（142 条）
 
 | Pack              | Version | Title                                  | Rules | Fact kinds                                                                                                                                                                                         | Workflow |
 | ----------------- | ------- | -------------------------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| `website`         | `1.0.0` | Website security baseline              | 25    | `http.response`、`http.cookie`、`http.probe`、`tls.handshake`、`tls.protocol-probe`                                                                                                                | §E       |
+| `website`         | `1.1.0` | Website security baseline              | 43    | `http.response`、`http.cookie`、`http.probe`、`tls.handshake`、`tls.protocol-probe`                                                                                                                | §E       |
 | `frontend`        | `1.0.0` | Web frontend security baseline         | 17    | `frontend.source-map`、`frontend.env-file`、`frontend.debug-config`、`frontend.dependency`、`frontend.secret`、`frontend.pattern`、`frontend.sri`、`frontend.html-csp`                             | §F       |
 | `electron`        | `1.0.0` | Electron security baseline             | 25    | `electron.web-preferences`、`electron.html-csp`、`electron.context-bridge`、`electron.navigation`、`electron.open-external`、`electron.cert-validation`、`electron.auto-update`、`electron.secret` | §G       |
 | `server-config`   | `1.0.0` | Server configuration security baseline | 53    | `server-config.compose`、`server-config.dockerfile`、`server-config.kubernetes`、`server-config.nginx`、`server-config.sshd`、`server-config.systemd`、`server-config.tls`                         | §H       |
 | `generic-secrets` | `1.0.0` | Generic file secret scan baseline      | 4     | `generic.secret`                                                                                                                                                                                   | §I       |
 
-`rules` 选择语义：省略或 `"default"` 评估全部 5 个内置 packs（124 条；每个本地工具只提供自身的 fact kinds，因此其他 pack 的规则评估但不会匹配）；`"none"` 只返回 observations（`rulePacks: []`、`rulesEvaluated: 0`、`rulesMatched: 0`）；pack id（`"website"`/`"frontend"`/`"electron"`/`"server-config"`/`"generic-secrets"`）、rule id 或数组选择特定规则；未知选择 → `INVALID_ARGUMENT`，`hint` 列出可用 pack 名称与规则数量并指向 `details.availablePacks`/`details.availableRules`（完整 id 列表在 `details` 中，不重复塞进 `hint`）。`rule` findings 始终带 `rule { id, pack, version }`、`cwe`、`severity`、`confidence`、`verification`、`references`、`remediation`。
+`rules` 选择语义：省略或 `"default"` 评估全部 5 个内置 packs（142 条；每个本地工具只提供自身的 fact kinds，因此其他 pack 的规则评估但不会匹配）；`"none"` 只返回 observations（`rulePacks: []`、`rulesEvaluated: 0`、`rulesMatched: 0`）；pack id（`"website"`/`"frontend"`/`"electron"`/`"server-config"`/`"generic-secrets"`）、rule id 或数组选择特定规则；未知选择 → `INVALID_ARGUMENT`，`hint` 列出可用 pack 名称与规则数量并指向 `details.availablePacks`/`details.availableRules`（完整 id 列表在 `details` 中，不重复塞进 `hint`）。`rule` findings 始终带 `rule { id, pack, version }`、`cwe`、`severity`、`confidence`、`verification`、`references`、`remediation`。
+
+### `website` pack v1.1.0（43 条）
+
+| Rule id                                      | Severity | CWE             | Confidence | Verification | Kind                             |
+| -------------------------------------------- | -------- | --------------- | ---------- | ------------ | -------------------------------- |
+| `web.headers.missing-hsts`                   | medium   | CWE-319         | 0.95       | verified     | `web.header.missing`             |
+| `web.headers.hsts-weak`                      | medium   | CWE-319         | 0.9        | verified     | `web.header.weak`                |
+| `web.headers.missing-csp`                    | medium   | CWE-693         | 0.95       | verified     | `web.header.missing`             |
+| `web.headers.csp-unsafe-sources`             | medium   | CWE-693         | 0.85       | verified     | `web.header.weak`                |
+| `web.headers.csp-missing-baseline`           | low      | CWE-693         | 0.8        | verified     | `web.header.weak`                |
+| `web.headers.csp-report-only`                | low      | CWE-693         | 0.7        | verified     | `web.header.weak`                |
+| `web.headers.missing-nosniff`                | low      | CWE-693         | 0.95       | verified     | `web.header.missing`             |
+| `web.headers.missing-frame-protection`       | medium   | CWE-1021        | 0.95       | verified     | `web.header.missing`             |
+| `web.headers.missing-referrer-policy`        | low      | CWE-200         | 0.95       | verified     | `web.header.missing`             |
+| `web.headers.referrer-policy-weak`           | low      | CWE-200         | 0.85       | verified     | `web.header.weak`                |
+| `web.headers.missing-permissions-policy`     | low      | CWE-693         | 0.5        | verified     | `web.header.missing`             |
+| `web.headers.permissions-policy-wildcard`    | low      | CWE-693         | 0.7        | verified     | `web.header.weak`                |
+| `web.headers.cross-origin-policy-weak`       | low      | CWE-346         | 0.7        | verified     | `web.header.weak`                |
+| `web.headers.csp-unsafe-directives`          | medium   | CWE-693         | 0.9        | verified     | `web.header.weak`                |
+| `web.headers.version-disclosure`             | low      | CWE-200         | 0.9        | verified     | `web.info-disclosure`            |
+| `web.cors.wildcard-origin`                   | medium   | CWE-942         | 0.95       | verified     | `web.cors.misconfig`             |
+| `web.cors.allow-origin-null`                 | medium   | CWE-942         | 0.8        | verified     | `web.cors.misconfig`             |
+| `web.cors.wildcard-with-credentials`         | medium   | CWE-942         | 0.6        | verified     | `web.cors.misconfig`             |
+| `web.cors.reflected-origin-with-credentials` | high     | CWE-942/CWE-346 | 0.9        | verified     | `web.cors.misconfig`             |
+| `web.transport.https-redirect-missing`       | medium   | CWE-319         | 0.9        | verified     | `web.transport`                  |
+| `web.transport.https-downgrade`              | high     | CWE-319         | 0.95       | verified     | `web.transport`                  |
+| `web.exposure.directory-listing`             | medium   | CWE-548         | 0.9        | verified     | `web.exposure.directory-listing` |
+| `web.cookie.missing-secure`                  | medium   | CWE-614         | 0.95       | verified     | `web.cookie.attribute`           |
+| `web.cookie.missing-httponly`                | medium   | CWE-1004        | 0.95       | verified     | `web.cookie.attribute`           |
+| `web.cookie.samesite-missing`                | low      | CWE-1275        | 0.9        | verified     | `web.cookie.attribute`           |
+| `web.cookie.host-prefix-invalid`             | medium   | CWE-614         | 0.95       | verified     | `web.cookie.attribute`           |
+| `web.cookie.secure-prefix-invalid`           | medium   | CWE-614         | 0.95       | verified     | `web.cookie.attribute`           |
+| `web.cookie.samesite-none-without-secure`    | medium   | CWE-1275        | 0.95       | verified     | `web.cookie.attribute`           |
+| `web.exposure.git-head`                      | high     | CWE-538         | 0.95       | verified     | `web.exposure.sensitive-file`    |
+| `web.exposure.env-file`                      | high     | CWE-538         | 0.95       | verified     | `web.exposure.sensitive-file`    |
+| `web.exposure.backup-file`                   | medium   | CWE-530         | 0.9        | verified     | `web.exposure.sensitive-file`    |
+| `web.exposure.server-status`                 | medium   | CWE-489         | 0.9        | verified     | `web.exposure.debug-interface`   |
+| `tls.certificate.untrusted`                  | high     | CWE-295         | 0.95       | verified     | `tls.certificate`                |
+| `tls.certificate.self-signed`                | medium   | CWE-295         | 0.85       | verified     | `tls.certificate`                |
+| `tls.certificate.expired`                    | high     | CWE-295         | 0.95       | verified     | `tls.certificate`                |
+| `tls.certificate.expiring-soon`              | medium   | CWE-295         | 0.9        | verified     | `tls.certificate`                |
+| `tls.certificate.not-yet-valid`              | medium   | CWE-295         | 0.95       | verified     | `tls.certificate`                |
+| `tls.certificate.weak-signature-algorithm`   | high     | CWE-327/CWE-295 | 0.9        | verified     | `tls.certificate`                |
+| `tls.certificate.weak-public-key`            | high     | CWE-326/CWE-327 | 0.9        | verified     | `tls.certificate`                |
+| `tls.certificate.hostname-mismatch`          | high     | CWE-297         | 0.95       | verified     | `tls.certificate`                |
+| `tls.cipher.weak`                            | high     | CWE-327         | 0.9        | verified     | `tls.cipher`                     |
+| `tls.protocol.weak-negotiated`               | high     | CWE-327         | 0.95       | verified     | `tls.protocol`                   |
+| `tls.protocol.legacy-supported`              | high     | CWE-327         | 0.9        | verified     | `tls.protocol`                   |
 
 ### `frontend` pack v1.0.0（17 条）
 
@@ -817,7 +865,7 @@ Rule-scan 工具（如 `website_audit`）产出的 rule-backed conclusion 必须
 | `generic-secrets.token`              | high     | CWE-798 | 0.7        | unverified   | `generic-secrets.token`              |
 | `generic-secrets.generic-assignment` | medium   | CWE-798 | 0.5        | unverified   | `generic-secrets.generic-assignment` |
 
-`website` pack 的 25 条规则、匹配条件与解读见 workflows §E；`frontend` 见 §F；`electron` 见 §G；`server-config` 见 §H（规则排序 = format 顺序 nginx → sshd → systemd → dockerfile → compose → kubernetes → tls，再按表内顺序）。各规则均带非空 `remediation`（summary + steps + https links）与 `limitations`；`verification.method` 为可复现检查描述。
+`website` pack 的 43 条规则、匹配条件与解读见 workflows §E；`frontend` 见 §F；`electron` 见 §G；`server-config` 见 §H（规则排序 = format 顺序 nginx → sshd → systemd → dockerfile → compose → kubernetes → tls，再按表内顺序）。各规则均带非空 `remediation`（summary + steps + https links）与 `limitations`；`verification.method` 为可复现检查描述。
 
 ## 9. 如何校验
 
