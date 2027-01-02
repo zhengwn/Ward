@@ -1192,7 +1192,7 @@ describe('generic_secret_scan', () => {
     expect(parsed.data).toMatchObject({
       returned: 2,
       rulePacks: [
-        { id: 'website', version: '1.0.0' },
+        { id: 'website', version: '1.1.0' },
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },
@@ -1315,7 +1315,7 @@ describe('generic_secret_scan rule selection and generic-secrets conclusions (Ph
     expect(result.data).toMatchObject({
       returned: 4,
       rulePacks: [
-        { id: 'website', version: '1.0.0' },
+        { id: 'website', version: '1.1.0' },
         { id: 'frontend', version: '1.0.0' },
         { id: 'electron', version: '1.0.0' },
         { id: 'server-config', version: '1.0.0' },

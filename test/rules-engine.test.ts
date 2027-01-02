@@ -511,7 +511,7 @@ describe('evaluateRules', () => {
     expect(getBuiltinRulePacks()).toBe(builtinRulePacks);
     // Independent catalog baseline. Review these sizes when adding or removing rules.
     expect(builtinRulePacks.map((pack) => [pack.id, pack.rules.length])).toEqual([
-      ['website', 25],
+      ['website', 43],
       ['frontend', 17],
       ['electron', 25],
       ['server-config', 53],
@@ -528,19 +528,20 @@ describe('evaluateRules', () => {
       timestamp: FIXED_TIME,
     });
     expect(output.rulePacks).toEqual([
-      { id: 'website', version: '1.0.0' },
+      { id: 'website', version: '1.1.0' },
       { id: 'frontend', version: '1.0.0' },
       { id: 'electron', version: '1.0.0' },
       { id: 'server-config', version: '1.0.0' },
       { id: 'generic-secrets', version: '1.0.0' },
     ]);
     expect(output.rulesEvaluated).toBe(BUILTIN_RULE_COUNT);
-    expect(output.rulesMatched).toBe(5);
+    expect(output.rulesMatched).toBe(6);
     expect(output.conclusions.map((conclusion) => conclusion.id)).toEqual([
       'website_audit:rule:web.headers.missing-csp',
       'website_audit:rule:web.headers.missing-nosniff',
       'website_audit:rule:web.headers.missing-frame-protection',
       'website_audit:rule:web.headers.missing-referrer-policy',
+      'website_audit:rule:web.headers.missing-permissions-policy',
       'website_audit:rule:web.transport.https-redirect-missing',
     ]);
   });

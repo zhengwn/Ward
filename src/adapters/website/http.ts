@@ -348,7 +348,7 @@ interface ParsedSetCookie {
 function normalizeCookieDomain(raw: string): string | null {
   const trimmed = raw.trim().toLowerCase().replace(/^\./, '');
   if (trimmed.length === 0) return null;
-  const redacted = redactSecretsInText(trimmed);
+  const redacted = redactSecretsInText(trimmed, { extendedAssignments: true });
   const bounded = boundText(redacted, MAX_COOKIE_DOMAIN_LENGTH);
   return bounded.length > 0 ? bounded : null;
 }
@@ -356,7 +356,7 @@ function normalizeCookieDomain(raw: string): string | null {
 function normalizeCookiePath(raw: string): string | null {
   const trimmed = raw.trim();
   if (trimmed.length === 0) return null;
-  const redacted = redactSecretsInText(trimmed);
+  const redacted = redactSecretsInText(trimmed, { extendedAssignments: true });
   const bounded = boundText(redacted, MAX_COOKIE_PATH_LENGTH);
   return bounded.length > 0 ? bounded : null;
 }

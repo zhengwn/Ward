@@ -588,6 +588,42 @@ describe('website_audit HTTP baseline', () => {
     expect(serialized).not.toContain('not-a-date');
   });
 
+  it('redacts sensitive assignments in cookie Path and Domain metadata', async () => {
+    const server = await httpFixture((_req, res) => {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/html');
+      res.setHeader('Set-Cookie', [
+        'one=SECRET_COOKIE_A; Path=/token=SuperSecret12345; Domain=api_key=DomainSecret12345',
+        'two=SECRET_COOKIE_B; Path=/reset?token=QuerySecret12345',
+      ]);
+      res.end('<html>ok</html>');
+    });
+    const result = await runAudit(`${server.origin}/`, {
+      scope: ['127.0.0.1'],
+      rules: 'none',
+      maxRequests: 1,
+      timeoutMs: 5000,
+      rateLimitPerSecond: 10,
+    });
+    expect(validateToolRunResult(result)).toEqual(result);
+    const cookie1 = findingById(result, 'website_audit:obs:cookie-1')
+      .data as unknown as HttpCookieFactData;
+    expect(cookie1.path).toContain('token=');
+    expect(cookie1.path).not.toContain('SuperSecret12345');
+    expect(cookie1.domain).toContain('api_key=');
+    expect(cookie1.domain).not.toContain('DomainSecret12345');
+    const serialized = serializeResult(result);
+    for (const secret of [
+      'SuperSecret12345',
+      'DomainSecret12345',
+      'QuerySecret12345',
+      'SECRET_COOKIE_A',
+      'SECRET_COOKIE_B',
+    ]) {
+      expect(serialized).not.toContain(secret);
+    }
+  });
+
   it('bounds large response bodies to 16 KiB and reports body truncation', async () => {
     const server = await httpFixture((_req, res) => {
       res.statusCode = 200;

@@ -853,7 +853,9 @@ describe('phase 4 docs consistency', () => {
       'server-config',
       'generic-secrets',
     ]);
-    for (const pack of packs) expect(pack.version).toBe(SERVER_CONFIG_PACK_VERSION);
+    for (const pack of packs) {
+      expect(pack.version).toBe(pack.id === 'website' ? '1.1.0' : SERVER_CONFIG_PACK_VERSION);
+    }
     const factValues = Object.values(FACT_KINDS);
     expect(factValues).toHaveLength(29);
     expect(factValues.filter((kind) => kind.startsWith('server-config.'))).toHaveLength(7);
