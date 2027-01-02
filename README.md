@@ -44,7 +44,7 @@ Ward is source-available under the [MIT + No Capture License (MITNC-1.1)](LICENS
 - **Shipped (Phase 5 item #27):** the `generic-secrets` rule pack (version `1.0.0`, 4 rules: private-key, cloud-key, token, generic-assignment) over the new additive `generic.secret` fact kind (`GenericSecretFactData`), with `generic_secret_scan` `rules` selection (default evaluates built-in packs and appends generic-secrets conclusions; `"none"` observations only), new `output.data` fields `rulePacks`/`rulesEvaluated`/`rulesMatched`, heuristic `unverified` conclusions with CWE/severity/remediation, and false-positive control for short placeholder-like assignments; counts are now 5 packs / 124 rules / 29 `FACT_KINDS`, 8 tools across 7 target kinds, `schemaVersion: 1`; see [docs/evidence-contract.md](docs/evidence-contract.md) §17.
 - **Shipped (Phase 5 item #28):** server-config B-MVP parsing depth — Compose `env_file`/`extends` root-confined resolution (basic dotenv parser, limited merge semantics including all scalar/object/sequence additive shapes, `required:false` optional missing env_file skip, realpath confinement + O_NOFOLLOW/dev-ino checks with documented residual TOCTOU limitation, cycles/depth/reference caps, masked-only evidence and multi-line scalar snippet masking), Kubernetes `kind: List` recursive expansion and strict `.json` manifests; no contract/count changes (`schemaVersion: 1`, 53 server-config rules, 5 packs / 124 rules, 29 `FACT_KINDS`, 8 tools / 7 target kinds); see [docs/evidence-contract.md](docs/evidence-contract.md) §15.
 
-- **Not yet implemented:** deferred Go/native-binary/APK/.NET adapters (see [docs/design.md](docs/design.md) §6 and [docs/phase2-analysis.md](docs/phase2-analysis.md)), any GUI, and external-tool integrations (no Ghidra / jadx / ilspycmd support yet).
+- **Not yet implemented / deferred scope:** the `go-binary` adapter stays deferred (not part of Phase 6; re-evaluate in a later phase), and website/TLS baseline deepening (D-MVP) is tracked as Phase 6B and is planned but not implemented yet. Also deferred: native-binary/APK/.NET adapters (see [docs/design.md](docs/design.md) §6 and [docs/phase2-analysis.md](docs/phase2-analysis.md)), any GUI, and external-tool integrations (no Ghidra / jadx / ilspycmd support yet).
 - **No npm publish.** Build from source and run `node dist/...` directly.
 
 ## Requirements
@@ -333,8 +333,12 @@ src/
                    helpers (text.ts), arg readers (args.ts)
     server-config/ local offline server-config analyzers: index (descriptor/args/execute),
                    common (classification/redaction/secret heuristics), collect (observation
-                   ids/cap/counts), types, and seven format modules (nginx, sshd, systemd,
-                   dockerfile, compose, kubernetes, tls)
+                   ids/cap/counts), types, format entry/modules (nginx, sshd, systemd,
+                   dockerfile, compose, kubernetes, tls), references (root-confined loader),
+                   env-file (dotenv parser), and focused subdirectories:
+                   compose/ (yaml, model, session, checks, environment, evidence),
+                   kubernetes/ (resources, workloads, checks, evidence) and
+                   yaml/ (bounded YAML AST traversal and masked scalar snippets)
   rules/           pure rule layer: types, fact payloads (facts.ts: 29 fact kinds across website +
                    frontend + electron + server-config + generic-secrets), evaluateRules engine,
                    builtin packs (packs/: website, frontend, electron, server-config/ with nginx,
@@ -345,7 +349,10 @@ src/
   index.ts         public library surface (core + adapters + rules)
 schema/            public JSON Schema files (ward-result.schema.json = ToolRunResult contract)
 skills/ward/       agent skill: SKILL.md + references/ (evidence contract quick ref, workflows)
-docs/              design (three layers, roadmap), evidence contract (normative), phase2 analysis
+docs/              design (three layers, roadmap), evidence contract (normative), phase2 analysis,
+                   segmented-scan (segmented-read hashing measurements and limits)
+bench/             segmented-scan.mjs manual benchmark for segmented-read digest reuse (not run
+                   by the test suite; needs ~324 MiB of temporary space)
 test/              vitest specs (website/network tests use local 127.0.0.1 fixture servers; local
                    frontend/Electron/server-config/generic_secret_scan fixtures are generated at
                    test runtime in temp directories)
@@ -360,6 +367,7 @@ test/              vitest specs (website/network tests use local 127.0.0.1 fixtu
 - [docs/design.md](docs/design.md) — three-layer technical design, interfaces, adapter roadmap
 - [docs/evidence-contract.md](docs/evidence-contract.md) — normative result contract
 - [docs/phase2-analysis.md](docs/phase2-analysis.md) — Phase 2 analysis, rule-scan design and owner-approved Option A scope
+- [docs/segmented-scan.md](docs/segmented-scan.md) — segmented-read whole-file digest reuse: behavior, measurements and limits
 - [schema/ward-result.schema.json](schema/ward-result.schema.json) — public JSON Schema (2020-12)
 - [skills/ward/SKILL.md](skills/ward/SKILL.md) — agent methodology
 

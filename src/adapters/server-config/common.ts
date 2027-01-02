@@ -341,11 +341,6 @@ export function redactAndBoundText(text: string, maxLength = 200): string {
   return boundText(redactSecretsInText(text), maxLength);
 }
 
-/** Alias of redactAndBoundText() for note text. */
-export function noteText(text: string, maxLength = 200): string {
-  return redactAndBoundText(text, maxLength);
-}
-
 function normalizePositiveInteger(value: number | undefined, fallback: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback;
   const truncated = Math.trunc(value);

@@ -19,6 +19,7 @@ import type {
   HttpResponseFactData,
 } from '../../rules/facts.js';
 import type { RuleFact } from '../../rules/types.js';
+import { readIntegerArg, readRulesSelectionArg } from '../shared/args.js';
 import {
   PROBE_ORIGIN,
   RateLimiter,
@@ -27,9 +28,7 @@ import {
   hasUrlCredentials,
   normalizeWhitespace,
   parseHttpTargetUrl,
-  readIntegerArg,
   readNumberArg,
-  readRulesSelectionArg,
   readScopeArg,
   sanitizeLocationForOutput,
   sanitizeUrlForOutput,

@@ -44,13 +44,15 @@ src/
   adapters/    built-in target adapters (generic-strings, website, frontend, electron, server-config)
     generic-strings/ printable-string extraction and bounded generic_secret_scan secret scan (secret-scan.ts)
     shared/    internal helpers for local adapters: directory walker (directory.ts, optional isCandidateFile predicate), secret detection/masking (secrets.ts), text helpers (text.ts), argument readers (args.ts)
+    server-config/ local offline analyzers: entry/modules (nginx, sshd, systemd, dockerfile, compose, kubernetes, tls), common, collect, types, references.ts, env-file.ts, compose/ (yaml, model, session, checks, environment, evidence), kubernetes/ (resources, workloads, checks, evidence), yaml/ (ast, snippets)
   rules/       pure rule layer: rule/fact/rule-pack types, fact payloads (facts.ts: 29 fact kinds across website + frontend + electron + server-config + generic-secrets), evaluateRules engine, builtin packs (packs/: website, frontend, electron, server-config/ with nginx, sshd, systemd, dockerfile, compose, kubernetes, tls modules + shared guards, generic-secrets.ts)
   cli/         CLI entry (src/cli/main.ts -> dist/cli/main.js, bin "ward")
   mcp/         MCP stdio server (src/mcp/server.ts -> dist/mcp/server.js)
   index.ts     public library surface (re-exports core, adapters and rules)
 schema/        public JSON Schema files (ward-result.schema.json = ToolRunResult contract)
 skills/ward/   agent skill: SKILL.md + references/ (methodology, evidence contract, workflows)
-docs/          design (three layers), evidence contract, adapter roadmap, phase2 analysis
+docs/          design (three layers), evidence contract, adapter roadmap, phase2 analysis, segmented-scan (segmented-read digest reuse measurements and limits)
+bench/         segmented-scan.mjs manual benchmark (not part of the test suite; needs ~324 MiB temp space)
 test/          vitest specs (test/**/*.test.ts)
 ```
 

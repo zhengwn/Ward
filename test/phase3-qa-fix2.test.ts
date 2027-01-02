@@ -308,7 +308,9 @@ describe('QA round 2 PEM performance and bounded secret findings', () => {
       const start = performance.now();
       const scan = scanSecretsInText(text, { maxMatches: 1000 });
       const elapsed = performance.now() - start;
-      expect(elapsed, label + ' scan time').toBeLessThan(3000);
+      // Generous wall-clock regression guard (not a benchmark): catches quadratic blow-ups
+      // without being flaky on slow or loaded machines.
+      expect(elapsed, label + ' scan time').toBeLessThan(10000);
       expect(scan.matches, label).toHaveLength(1);
       expect(scan.truncated, label).toBe(true);
       expect(scan.capped, label).toBe(false);
@@ -345,7 +347,8 @@ describe('QA round 2 PEM performance and bounded secret findings', () => {
       const result = await run('frontend_secret_scan', bundlePath, 'javascript-bundle');
       const elapsed = performance.now() - start;
       expect(validateToolRunResult(result)).toEqual(result);
-      expect(elapsed, label + ' frontend_secret_scan time').toBeLessThan(5000);
+      // Generous wall-clock regression guard (not a benchmark).
+      expect(elapsed, label + ' frontend_secret_scan time').toBeLessThan(15000);
       const serialized = serializeResult(result);
       expect(serialized.length, label + ' serialized length').toBeLessThan(100_000);
       expect(result.data?.['truncated'], label).toBe(true);

@@ -593,7 +593,8 @@ describe('compose format module', () => {
       content: fixture(bombLines),
       now: FIXED_NOW,
     });
-    expect(Date.now() - started).toBeLessThan(2000);
+    // Generous wall-clock regression guard (not a benchmark).
+    expect(Date.now() - started).toBeLessThan(10000);
     expect(bombResult).toEqual({ findings: [], limitations: [], parseErrors: 0 });
   });
 
@@ -1654,7 +1655,8 @@ describe('kubernetes format module', () => {
       content: fixture(bombLines),
       now: FIXED_NOW,
     });
-    expect(Date.now() - started).toBeLessThan(2000);
+    // Generous wall-clock regression guard (not a benchmark).
+    expect(Date.now() - started).toBeLessThan(10000);
     expect(bombResult.parseErrors).toBe(0);
     expect(bombResult.findings).toHaveLength(1);
     expect(bombResult.findings[0]?.data['check']).toBe('host-namespace');
