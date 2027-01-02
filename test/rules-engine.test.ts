@@ -294,8 +294,10 @@ describe('evaluateRules', () => {
     const wardError = caught as WardError;
     expect(wardError.code).toBe('INVALID_ARGUMENT');
     expect(wardError.message).toBe('Unknown rule pack or rule "web.nope"');
-    expect(wardError.hint).toContain('Available rule packs: website.');
-    expect(wardError.hint).toContain('Available rules: web.headers.missing-hsts.');
+    expect(wardError.hint).toContain('Available rule packs: website (1 rule).');
+    expect(wardError.hint).toContain('details.availableRules');
+    expect(wardError.hint).not.toContain('web.headers.missing-hsts');
+    expect(wardError.hint.length).toBeLessThan(400);
     expect(wardError.details).toEqual({
       selection: ['website', 'web.nope'],
       availablePacks: ['website'],

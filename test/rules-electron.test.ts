@@ -306,20 +306,8 @@ function webPreferencesFact(
   return { ...HARDENED_WEB_PREFERENCES, ...overrides };
 }
 
-function webPreferencesData(
-  overrides: Partial<ElectronWebPreferencesFactData>,
-  option: string,
-  value: boolean,
-): JsonObject {
-  const fact = webPreferencesFact(overrides);
-  return {
-    file: fact.file,
-    line: fact.line,
-    column: fact.column,
-    option,
-    value,
-    preload: fact.preload,
-  };
+function webPreferencesData(overrides: Partial<ElectronWebPreferencesFactData>): JsonObject {
+  return JSON.parse(JSON.stringify(webPreferencesFact(overrides))) as JsonObject;
 }
 
 const STRICT_CSP: HtmlCspMetaFactData = {
@@ -436,41 +424,37 @@ const RULE_CASES: RuleCase[] = [
   {
     ruleId: 'electron.web-preferences.node-integration',
     fact: webPreferencesFact({ nodeIntegration: true }),
-    expectedData: webPreferencesData({ nodeIntegration: true }, 'nodeIntegration', true),
+    expectedData: webPreferencesData({ nodeIntegration: true }),
     nonMatching: HARDENED_WEB_PREFERENCES,
   },
   {
     ruleId: 'electron.web-preferences.context-isolation-disabled',
     fact: webPreferencesFact({ contextIsolation: false }),
-    expectedData: webPreferencesData({ contextIsolation: false }, 'contextIsolation', false),
+    expectedData: webPreferencesData({ contextIsolation: false }),
     nonMatching: HARDENED_WEB_PREFERENCES,
   },
   {
     ruleId: 'electron.web-preferences.sandbox-disabled',
     fact: webPreferencesFact({ sandbox: false }),
-    expectedData: webPreferencesData({ sandbox: false }, 'sandbox', false),
+    expectedData: webPreferencesData({ sandbox: false }),
     nonMatching: HARDENED_WEB_PREFERENCES,
   },
   {
     ruleId: 'electron.web-preferences.web-security-disabled',
     fact: webPreferencesFact({ webSecurity: false }),
-    expectedData: webPreferencesData({ webSecurity: false }, 'webSecurity', false),
+    expectedData: webPreferencesData({ webSecurity: false }),
     nonMatching: HARDENED_WEB_PREFERENCES,
   },
   {
     ruleId: 'electron.web-preferences.allow-running-insecure-content',
     fact: webPreferencesFact({ allowRunningInsecureContent: true }),
-    expectedData: webPreferencesData(
-      { allowRunningInsecureContent: true },
-      'allowRunningInsecureContent',
-      true,
-    ),
+    expectedData: webPreferencesData({ allowRunningInsecureContent: true }),
     nonMatching: HARDENED_WEB_PREFERENCES,
   },
   {
     ruleId: 'electron.web-preferences.remote-module',
     fact: webPreferencesFact({ enableRemoteModule: true }),
-    expectedData: webPreferencesData({ enableRemoteModule: true }, 'enableRemoteModule', true),
+    expectedData: webPreferencesData({ enableRemoteModule: true }),
     nonMatching: HARDENED_WEB_PREFERENCES,
   },
   {
@@ -552,7 +536,6 @@ const RULE_CASES: RuleCase[] = [
     fact: { ...SECURE_NAVIGATION, hasWillNavigate: false },
     expectedData: {
       mainFiles: ['src/main.js'],
-      mainFileCount: 1,
       hasWillNavigate: false,
       hasWindowOpenHandler: true,
       hasPermissionRequestHandler: true,
@@ -565,7 +548,6 @@ const RULE_CASES: RuleCase[] = [
     fact: { ...SECURE_NAVIGATION, hasWindowOpenHandler: false },
     expectedData: {
       mainFiles: ['src/main.js'],
-      mainFileCount: 1,
       hasWillNavigate: true,
       hasWindowOpenHandler: false,
       hasPermissionRequestHandler: true,
@@ -578,7 +560,6 @@ const RULE_CASES: RuleCase[] = [
     fact: { ...SECURE_NAVIGATION, hasPermissionRequestHandler: false },
     expectedData: {
       mainFiles: ['src/main.js'],
-      mainFileCount: 1,
       hasWillNavigate: true,
       hasWindowOpenHandler: true,
       hasPermissionRequestHandler: false,
@@ -591,7 +572,6 @@ const RULE_CASES: RuleCase[] = [
     fact: { ...SECURE_NAVIGATION, loadsHttpUrl: true },
     expectedData: {
       mainFiles: ['src/main.js'],
-      mainFileCount: 1,
       hasWillNavigate: true,
       hasWindowOpenHandler: true,
       hasPermissionRequestHandler: true,
@@ -983,6 +963,7 @@ describe('electronRulePack per-rule matching', () => {
       expect(conclusion.verification).toEqual(rule.verification);
       expect(conclusion.remediation).toEqual(rule.remediation);
       expect(conclusion.data).toEqual(ruleCase.expectedData);
+      expect(conclusion.data).toEqual(JSON.parse(JSON.stringify(ruleCase.fact)) as JsonObject);
     });
   }
 

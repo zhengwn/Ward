@@ -1426,6 +1426,72 @@ describe('website rule pack', () => {
     });
   });
 
+  describe('rule-specific conclusion data projection contract', () => {
+    const PROJECTION_FIELDS: Record<string, string[]> = {
+      'web.headers.missing-hsts': ['url', 'finalUrl', 'header'],
+      'web.headers.missing-csp': ['url', 'finalUrl', 'header'],
+      'web.headers.missing-nosniff': ['url', 'finalUrl', 'header', 'value'],
+      'web.headers.missing-frame-protection': [
+        'url',
+        'finalUrl',
+        'xFrameOptions',
+        'cspFrameAncestors',
+      ],
+      'web.headers.missing-referrer-policy': ['url', 'finalUrl', 'header'],
+      'web.headers.csp-unsafe-directives': ['url', 'finalUrl', 'header', 'directives'],
+      'web.headers.version-disclosure': ['url', 'finalUrl', 'server', 'xPoweredBy'],
+      'web.cors.wildcard-origin': ['url', 'finalUrl', 'header', 'allowOrigin', 'probeOrigin'],
+      'web.cors.reflected-origin-with-credentials': [
+        'url',
+        'finalUrl',
+        'header',
+        'allowOrigin',
+        'probeOrigin',
+        'allowCredentials',
+      ],
+      'web.transport.https-redirect-missing': ['url', 'finalUrl', 'isHttps', 'redirectChainLength'],
+      'web.exposure.directory-listing': ['url', 'finalUrl', 'directoryListing'],
+      'web.cookie.missing-secure': ['url', 'name', 'attribute'],
+      'web.cookie.missing-httponly': ['url', 'name', 'attribute'],
+      'web.cookie.samesite-missing': ['url', 'name', 'attribute', 'sameSite'],
+      'web.exposure.git-head': ['url', 'path', 'status', 'indicator'],
+      'web.exposure.env-file': ['url', 'path', 'status', 'indicator'],
+      'web.exposure.backup-file': ['url', 'path', 'status', 'indicator'],
+      'web.exposure.server-status': ['url', 'path', 'status', 'indicator'],
+      'tls.certificate.untrusted': ['host', 'port', 'authorized', 'authorizationError'],
+      'tls.certificate.expired': ['host', 'port', 'subject', 'issuer', 'validTo', 'evaluatedAt'],
+      'tls.certificate.not-yet-valid': [
+        'host',
+        'port',
+        'subject',
+        'issuer',
+        'validFrom',
+        'evaluatedAt',
+      ],
+      'tls.certificate.hostname-mismatch': [
+        'host',
+        'port',
+        'hostnameValid',
+        'hostnameError',
+        'san',
+      ],
+      'tls.cipher.weak': ['host', 'port', 'protocol', 'cipher'],
+      'tls.protocol.weak-negotiated': ['host', 'port', 'protocol'],
+      'tls.protocol.legacy-supported': ['host', 'port', 'protocol', 'supported'],
+    };
+
+    it('pins the projection field whitelist for every website rule', () => {
+      const actual = Object.fromEntries(
+        RULE_CASES.map((testCase) => [testCase.ruleId, Object.keys(testCase.expectedData).sort()]),
+      );
+      const expected = Object.fromEntries(
+        Object.entries(PROJECTION_FIELDS).map(([ruleId, fields]) => [ruleId, [...fields].sort()]),
+      );
+      expect(actual).toEqual(expected);
+      expect(Object.keys(PROJECTION_FIELDS).sort()).toEqual([...EXPECTED_RULE_IDS].sort());
+    });
+  });
+
   describe('selection behaviour with the built-in pack', () => {
     const responseObservation = httpObservation(
       'website_audit:obs:http-response',
@@ -1579,8 +1645,9 @@ describe('website rule pack', () => {
         const unknown = selection instanceof Array ? 'web.nope' : selection;
         expect(wardError.code).toBe('INVALID_ARGUMENT');
         expect(wardError.message).toBe(`Unknown rule pack or rule "${unknown}"`);
-        expect(wardError.hint).toContain('Available rule packs: website.');
-        expect(wardError.hint).toContain('web.headers.missing-hsts');
+        expect(wardError.hint).toContain('Available rule packs: website (25 rules).');
+        expect(wardError.hint).toContain('details.availableRules');
+        expect(wardError.hint).not.toContain('web.headers.missing-hsts');
         expect(wardError.details?.['availablePacks']).toEqual(['website']);
         expect(wardError.details?.['availableRules']).toEqual([...EXPECTED_RULE_IDS]);
       }

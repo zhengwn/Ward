@@ -24,6 +24,20 @@ export function stringOrNull(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
+/**
+ * Read an optional string-or-null field while preserving absence (undefined)
+ * separately from an explicit null so conclusion data mirrors fact presence.
+ */
+export function optionalString(
+  raw: Record<string, unknown>,
+  key: string,
+): { ok: true; value: string | null | undefined } | { ok: false } {
+  if (!(key in raw)) return { ok: true, value: undefined };
+  const value = raw[key];
+  if (value === null || typeof value === 'string') return { ok: true, value };
+  return { ok: false };
+}
+
 export function numberOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }

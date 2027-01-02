@@ -266,7 +266,6 @@ const RULE_CASES: RuleCase[] = [
       category: 'private-key',
       label: 'Private key block',
       maskedValue: '-----BEGIN RSA PRIVATE KEY----- <redacted>',
-      keyName: null,
     },
     nonMatch: { kind: FACT_KINDS.FRONTEND_SECRET, data: secretFact() },
   },
@@ -292,7 +291,6 @@ const RULE_CASES: RuleCase[] = [
       category: 'cloud-key',
       label: 'AWS access key id',
       maskedValue: 'AKIA…Q7',
-      keyName: null,
     },
     nonMatch: {
       kind: FACT_KINDS.FRONTEND_SECRET,
@@ -334,7 +332,6 @@ const RULE_CASES: RuleCase[] = [
       category: 'token',
       label: 'GitHub token',
       maskedValue: 'ghp_…9f',
-      keyName: null,
     },
     nonMatch: { kind: FACT_KINDS.FRONTEND_SECRET, data: secretFact() },
   },
@@ -404,6 +401,7 @@ const RULE_CASES: RuleCase[] = [
       mapIsPresent: true,
       mapHasSourcesContent: false,
       mapSourcesCount: 3,
+      mapParseError: null,
     },
     nonMatch: {
       kind: FACT_KINDS.FRONTEND_SOURCE_MAP,
@@ -439,6 +437,7 @@ const RULE_CASES: RuleCase[] = [
       mapIsPresent: true,
       mapHasSourcesContent: true,
       mapSourcesCount: 3,
+      mapParseError: null,
     },
     nonMatch: {
       kind: FACT_KINDS.FRONTEND_SOURCE_MAP,
@@ -751,6 +750,9 @@ const RULE_CASES: RuleCase[] = [
       line: 6,
       column: 3,
       hasMetaCsp: false,
+      content: null,
+      hasUnsafeInline: false,
+      hasWildcard: false,
     },
     nonMatch: { kind: FACT_KINDS.FRONTEND_HTML_CSP, data: cspFact() },
   },
@@ -935,6 +937,7 @@ describe('frontend rule pack', () => {
         expect(conclusion.evidence[0]!.kind).toBe(testCase.evidenceKind);
         expect(conclusion.limitations).toEqual(rule.limitations);
         expect(conclusion.data).toEqual(testCase.expectedData);
+        expect(conclusion.data).toEqual(toJson(testCase.fact));
       });
 
       it(`${testCase.ruleId}: non-matching or hardened fact returns no conclusion`, () => {
@@ -997,6 +1000,7 @@ describe('frontend rule pack', () => {
               mapIsPresent: true,
               mapHasSourcesContent: true,
               mapSourcesCount: 3,
+              mapParseError: null,
             };
           }
           return combinedCases.find((testCase) => testCase.ruleId === ruleId)?.expectedData;
@@ -1156,7 +1160,6 @@ describe('frontend rule pack', () => {
         category: 'cloud-key',
         label: 'AWS access key id',
         maskedValue: 'AKIA…Q7',
-        keyName: null,
       });
       expect(second?.data).toEqual({
         file: 'src/google.js',
@@ -1166,7 +1169,6 @@ describe('frontend rule pack', () => {
         category: 'cloud-key',
         label: 'Google API key',
         maskedValue: 'AIza…K9',
-        keyName: null,
       });
     });
   });
@@ -1224,7 +1226,6 @@ describe('frontend rule pack', () => {
         'category',
         'column',
         'file',
-        'keyName',
         'label',
         'line',
         'maskedValue',
@@ -1369,6 +1370,7 @@ describe('frontend rule pack', () => {
         mapIsPresent: true,
         mapHasSourcesContent: false,
         mapSourcesCount: 1,
+        mapParseError: null,
       });
     });
 

@@ -67,18 +67,17 @@ function parseSecret(fact: { data: JsonObject }): SecretView {
 
 /** Deterministic, masked-only secret context shared by the four frontend secret rules. */
 function secretMatch(data: SecretView): RuleMatch {
-  return {
-    data: {
-      file: data.file,
-      line: data.line,
-      column: data.column,
-      patternId: data.patternId,
-      category: data.category,
-      label: data.label,
-      maskedValue: data.maskedValue,
-      keyName: data.keyName,
-    },
+  const result: JsonObject = {
+    file: data.file,
+    line: data.line,
+    column: data.column,
+    patternId: data.patternId,
+    category: data.category,
+    label: data.label,
+    maskedValue: data.maskedValue,
   };
+  if (data.keyName !== null) result['keyName'] = data.keyName;
+  return { data: result };
 }
 
 interface SourceMapView {
@@ -448,9 +447,10 @@ export const frontendRulePack: RulePack = {
             column: data.column,
             mappingUrl: data.mappingUrl,
             mapFile: data.mapFile,
-            mapIsPresent: true,
+            mapIsPresent: data.mapIsPresent,
             mapHasSourcesContent: data.mapHasSourcesContent,
             mapSourcesCount: data.mapSourcesCount,
+            mapParseError: data.mapParseError,
           },
         };
       },
@@ -501,9 +501,10 @@ export const frontendRulePack: RulePack = {
             column: data.column,
             mappingUrl: data.mappingUrl,
             mapFile: data.mapFile,
-            mapIsPresent: true,
-            mapHasSourcesContent: true,
+            mapIsPresent: data.mapIsPresent,
+            mapHasSourcesContent: data.mapHasSourcesContent,
             mapSourcesCount: data.mapSourcesCount,
+            mapParseError: data.mapParseError,
           },
         };
       },
@@ -961,7 +962,10 @@ export const frontendRulePack: RulePack = {
             file: data.file,
             line: data.line,
             column: data.column,
-            hasMetaCsp: false,
+            hasMetaCsp: data.hasMetaCsp,
+            content: data.content,
+            hasUnsafeInline: data.hasUnsafeInline,
+            hasWildcard: data.hasWildcard,
           },
         };
       },

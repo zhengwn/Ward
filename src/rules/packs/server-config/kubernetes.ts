@@ -2,7 +2,7 @@ import type { JsonObject } from '../../../core/types.js';
 import { FACT_KINDS } from '../../facts.js';
 import type { ServerKubernetesFactData } from '../../facts.js';
 import type { Rule, RuleMatch } from '../../types.js';
-import { fieldBag, isRecord, numberOrNull, stringOrNull } from './shared.js';
+import { fieldBag, isRecord, numberOrNull, optionalString, stringOrNull } from './shared.js';
 
 /**
  * Runtime guards and normalized payload views for server-config.kubernetes
@@ -19,8 +19,8 @@ interface KubernetesView {
   name: string | null;
   check: string;
   value: string | null;
-  keyName: string | null;
-  maskedValue: string | null;
+  keyName: string | null | undefined;
+  maskedValue: string | null | undefined;
 }
 
 function parseKubernetesFact(fact: { kind: string; data: JsonObject }): KubernetesView | null {
@@ -47,18 +47,10 @@ function parseKubernetesFact(fact: { kind: string; data: JsonObject }): Kubernet
   if (nameRaw !== null && typeof nameRaw !== 'string') return null;
   const valueRaw = raw['value'];
   if (valueRaw !== null && typeof valueRaw !== 'string') return null;
-  const keyNameRaw = raw['keyName'];
-  if (keyNameRaw !== undefined && keyNameRaw !== null && typeof keyNameRaw !== 'string') {
-    return null;
-  }
-  const maskedValueRaw = raw['maskedValue'];
-  if (
-    maskedValueRaw !== undefined &&
-    maskedValueRaw !== null &&
-    typeof maskedValueRaw !== 'string'
-  ) {
-    return null;
-  }
+  const keyName = optionalString(raw as Record<string, unknown>, 'keyName');
+  if (!keyName.ok) return null;
+  const maskedValue = optionalString(raw as Record<string, unknown>, 'maskedValue');
+  if (!maskedValue.ok) return null;
   return {
     file,
     line,
@@ -68,26 +60,25 @@ function parseKubernetesFact(fact: { kind: string; data: JsonObject }): Kubernet
     name: nameRaw,
     check,
     value: valueRaw,
-    keyName: keyNameRaw ?? null,
-    maskedValue: maskedValueRaw ?? null,
+    keyName: keyName.value,
+    maskedValue: maskedValue.value,
   };
 }
 
 function kubernetesMatch(data: KubernetesView): RuleMatch {
-  return {
-    data: {
-      file: data.file,
-      line: data.line,
-      column: data.column,
-      documentIndex: data.documentIndex,
-      kind: data.kind,
-      name: data.name,
-      check: data.check,
-      value: data.value,
-      keyName: data.keyName,
-      maskedValue: data.maskedValue,
-    },
+  const result: JsonObject = {
+    file: data.file,
+    line: data.line,
+    column: data.column,
+    documentIndex: data.documentIndex,
+    kind: data.kind,
+    name: data.name,
+    check: data.check,
+    value: data.value,
   };
+  if (data.keyName !== undefined) result['keyName'] = data.keyName;
+  if (data.maskedValue !== undefined) result['maskedValue'] = data.maskedValue;
+  return { data: result };
 }
 
 function evaluateKubernetesCheck(

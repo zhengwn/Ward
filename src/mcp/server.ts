@@ -154,15 +154,48 @@ function buildMcpInputSchema(entry: ToolCatalogEntry, kind: KindArgument): JsonO
   return schema;
 }
 
+const MCP_PURPOSE_LIMIT = 420;
+const MCP_RETURNS_LIMIT = 220;
+const MCP_LIMITATION_LIMIT = 180;
+const MCP_SHOWN_LIMITATIONS = 2;
+const MCP_TRUNCATION_SUFFIX = '...';
+
+function compactMcpText(text: string, maxChars: number): string {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxChars) return normalized;
+  const budget = Math.max(1, maxChars - MCP_TRUNCATION_SUFFIX.length);
+  let slice = normalized.slice(0, budget);
+  const sentenceEnd = slice.lastIndexOf('. ');
+  if (sentenceEnd >= Math.floor(budget / 2)) {
+    slice = slice.slice(0, sentenceEnd + 1);
+  } else {
+    const lastSpace = slice.lastIndexOf(' ');
+    if (lastSpace > 0) slice = slice.slice(0, lastSpace);
+  }
+  return slice.trimEnd().replace(/\.+$/, '') + MCP_TRUNCATION_SUFFIX;
+}
+
+/**
+ * MCP tools/list descriptions stay compact so tool discovery fits in an agent
+ * context budget. The full descriptor text remains available through the CLI
+ * catalog (`ward tools`) and `skills/ward/`; the schema is unchanged.
+ */
 function buildMcpDescription(entry: ToolCatalogEntry, kind: KindArgument): string {
   const { tool } = entry;
-  const limitationLines = tool.limitations.map((limitation) => `- ${limitation}`);
+  const purpose = compactMcpText(tool.description, MCP_PURPOSE_LIMIT);
+  const returns = compactMcpText(tool.returns, MCP_RETURNS_LIMIT);
+  const shown = tool.limitations.slice(0, MCP_SHOWN_LIMITATIONS);
+  const remaining = tool.limitations.length - shown.length;
+  const limitationLines = [
+    `Limitations (showing ${String(shown.length)} of ${String(tool.limitations.length)}; full list and returns via CLI "ward tools" or skills/ward/SKILL.md):`,
+    ...shown.map((limitation) => `- ${compactMcpText(limitation, MCP_LIMITATION_LIMIT)}`),
+    ...(remaining > 0 ? [`- (+${String(remaining)} more documented limitation(s))`] : []),
+  ];
   return [
-    tool.description,
+    purpose,
     '',
-    `Returns: ${tool.returns}`,
+    `Returns: ${returns}`,
     '',
-    'Limitations:',
     ...limitationLines,
     '',
     `Target arguments: "target" (required). ${TARGET_ARG_DESCRIPTION} ${kind.description}`,

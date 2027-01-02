@@ -148,9 +148,14 @@ describe('ward MCP stdio server', () => {
     if (mcpTool === undefined)
       throw new Error('generic_strings_extract missing from MCP tool list');
 
-    expect(mcpTool.description).toContain(descriptor.description);
-    expect(mcpTool.description).toContain(`Returns: ${descriptor.returns}`);
-    expect(mcpTool.description).toContain('Limitations:');
+    expect(mcpTool.description.length).toBeLessThan(2500);
+    expect(mcpTool.description).toContain(descriptor.description.slice(0, 60));
+    expect(mcpTool.description).not.toContain(descriptor.returns);
+    expect(mcpTool.description).toContain('Returns: ');
+    expect(mcpTool.description).toContain(
+      `Limitations (showing 2 of ${descriptor.limitations.length};`,
+    );
+    expect(mcpTool.description).toContain('skills/ward/SKILL.md');
     expect(mcpTool.description).toContain('Target arguments:');
 
     const schema = mcpTool.inputSchema;
@@ -181,6 +186,16 @@ describe('ward MCP stdio server', () => {
     expect(mcpTool.annotations?.destructiveHint).toBe(false);
     expect(mcpTool.annotations?.idempotentHint).toBe(true);
     expect(mcpTool.annotations?.openWorldHint).toBe(false);
+
+    const totalDescriptionChars = listed.tools.reduce(
+      (total, tool) => total + (tool.description?.length ?? 0),
+      0,
+    );
+    expect(totalDescriptionChars).toBeLessThan(16000);
+    for (const tool of listed.tools) {
+      expect(tool.description?.length ?? 0, tool.name).toBeLessThan(2500);
+      expect(tool.description ?? '', tool.name).toContain('skills/ward/SKILL.md');
+    }
 
     for (const networkToolName of ['website_audit', 'website_tls_audit']) {
       const networkTool = listed.tools.find((tool) => tool.name === networkToolName);
@@ -489,7 +504,13 @@ describe('ward MCP stdio server', () => {
     const unknownPayload = parseErrorPayload(unknownRules);
     expect(unknownPayload.error.code).toBe('INVALID_ARGUMENT');
     expect(unknownPayload.error.hint).toContain('generic-secrets');
+    expect(unknownPayload.error.hint.length).toBeLessThan(400);
+    expect(unknownPayload.error.hint).not.toContain('generic-secrets.private-key');
+    expect(unknownPayload.error.hint).toContain('details.availableRules');
     expect(unknownPayload.error.details?.['availablePacks']).toContain('generic-secrets');
+    expect(unknownPayload.error.details?.['availableRules']).toContain(
+      'generic-secrets.private-key',
+    );
   });
 
   it('returns TOOL_NOT_FOUND for unknown tool names without breaking the connection', async () => {
@@ -565,10 +586,10 @@ describe('ward MCP stdio server', () => {
     const description = mcpTool.description ?? '';
 
     expect(description).toContain('Returns:');
-    expect(description).toContain('Limitations:\n');
-    for (const limitation of entry.tool.limitations) {
-      expect(description).toContain(`- ${limitation}`);
-    }
+    expect(description).toContain(`Limitations (showing 2 of ${entry.tool.limitations.length};`);
+    expect(description).toContain('- ' + entry.tool.limitations[0]!);
+    expect(description).not.toContain(entry.tool.returns);
+    expect(description).toContain('skills/ward/SKILL.md');
     expect(description).toContain('"target"');
     expect(description).toContain('"kind"');
     const properties = (mcpTool.inputSchema.properties ?? {}) as Record<

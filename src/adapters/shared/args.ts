@@ -16,7 +16,7 @@ export function readRulesSelectionArg(args: JsonObject): string | string[] | und
   throw new WardError({
     code: 'INVALID_ARGUMENT',
     message: 'Tool argument "rules" must be a string or an array of strings',
-    hint: 'Omit rules or pass "default", "none", a rule pack id, a rule id, or an array of pack/rule ids.',
+    hint: 'Omit rules or pass "default", "none", a rule pack id, a rule id, or an array of pack/rule ids; unknown selectors fail with INVALID_ARGUMENT and list available ids in details.availablePacks/details.availableRules.',
     details: { field: 'rules' },
   });
 }

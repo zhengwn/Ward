@@ -1623,7 +1623,8 @@ describe('single-file targets', () => {
     );
     expect(unknownRules.message).toContain('does-not-exist');
     expect(unknownRules.hint).toContain('Available rule packs:');
-    expect(unknownRules.hint).toContain('Available rules:');
+    expect(unknownRules.hint).toContain('details.availableRules');
+    expect(unknownRules.hint).not.toContain('server-config.nginx.weak-ssl-protocols');
     expect(Array.isArray(unknownRules.details?.['availablePacks'])).toBe(true);
     expect(Array.isArray(unknownRules.details?.['availableRules'])).toBe(true);
 
