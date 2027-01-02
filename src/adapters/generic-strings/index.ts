@@ -153,36 +153,50 @@ interface LocalMaskSpan {
   escaped: boolean;
 }
 
+// Keys may be bare, normally quoted, or quoted behind any number of
+// backslashes (single/double/triple JSON-in-string escaping). The opening and
+// closing quote must carry the same backslash run (backreference).
 const LOCAL_ASSIGNMENT_KEY_REGEX =
-  /(?<![A-Za-z0-9_.])(?:\\"([A-Za-z_][A-Za-z0-9_.-]*)\\"|\\'([A-Za-z_][A-Za-z0-9_.-]*)\\'|"([A-Za-z_][A-Za-z0-9_.-]*)"|'([A-Za-z_][A-Za-z0-9_.-]*)'|([A-Za-z_][A-Za-z0-9_.-]*))([ \t]*[:=][ \t]*)/g;
+  /(?<![A-Za-z0-9_.\\])(?:(\\*)"([A-Za-z_][A-Za-z0-9_.-]*)\1"|(\\*)'([A-Za-z_][A-Za-z0-9_.-]*)'\3|([A-Za-z_][A-Za-z0-9_.-]*))([ \t]*[:=][ \t]*)/g;
 const UNQUOTED_VALUE_STOP = /[\s"'`,;&|<>]/;
 
 function isUnquotedValueChar(char: string): boolean {
   return char.length > 0 && !UNQUOTED_VALUE_STOP.test(char);
 }
 
-function escapedQuoteOpening(raw: string, start: number): string {
-  if (raw.startsWith('\\"', start)) return '\\"';
-  if (raw.startsWith("\\'", start)) return "\\'";
-  return '';
+function countPrecedingBackslashes(raw: string, index: number, lowerBound: number): number {
+  let count = 0;
+  let back = index - 1;
+  while (back >= lowerBound && raw.charAt(back) === '\\') {
+    count += 1;
+    back -= 1;
+  }
+  return count;
 }
 
+/**
+ * Parse an assignment value starting at `start`. Quoted values may be wrapped
+ * behind N backslashes (any escaping layer); the closing delimiter is a quote
+ * preceded by exactly the same N backslashes, so quotes embedded inside the
+ * value (escaped with more backslashes) never terminate it early.
+ */
 function parseAssignmentValue(raw: string, start: number): ParsedAssignmentValue | null {
   if (start >= raw.length) return null;
-  const escapedOpen = escapedQuoteOpening(raw, start);
-  if (escapedOpen !== '') {
-    const quoteChar = escapedOpen.charAt(1);
-    let index = start + 2;
+  let backslashes = 0;
+  while (start + backslashes < raw.length && raw.charAt(start + backslashes) === '\\') {
+    backslashes += 1;
+  }
+  const quoteIndex = start + backslashes;
+  const quoteChar = raw.charAt(quoteIndex);
+  if (quoteChar === '"' || quoteChar === "'" || quoteChar === '`') {
+    const opener = raw.slice(start, quoteIndex + 1);
+    const searchFrom = quoteIndex + 1;
     let close = -1;
-    while (index < raw.length - 1) {
-      if (raw.charAt(index) === '\\' && raw.charAt(index + 1) === quoteChar) {
-        let precedingBackslashes = 0;
-        let back = index - 1;
-        while (back >= start + 2 && raw.charAt(back) === '\\') {
-          precedingBackslashes += 1;
-          back -= 1;
-        }
-        if (precedingBackslashes % 2 === 0) {
+    let index = searchFrom;
+    while (index < raw.length) {
+      if (raw.charAt(index) === quoteChar) {
+        const preceding = countPrecedingBackslashes(raw, index, searchFrom);
+        if (preceding === backslashes) {
           close = index;
           break;
         }
@@ -190,50 +204,27 @@ function parseAssignmentValue(raw: string, start: number): ParsedAssignmentValue
       index += 1;
     }
     if (close < 0) {
-      // Unterminated escaped-quote value (e.g. `password = \"secret`): mask
-      // the rest of the run so the raw value cannot leak after a missing quote.
+      if (backslashes === 0) return null;
+      // Unterminated escaped-quote value (e.g. `password = \"secret` or a
+      // multi-backslash equivalent): mask the rest so the raw value cannot leak.
       return {
         kind: 'escaped',
         valueStart: start,
         valueEnd: raw.length,
-        rawValue: raw.slice(start + 2),
-        quoteOpen: escapedOpen,
+        rawValue: raw.slice(searchFrom),
+        quoteOpen: opener,
         quoteClose: '',
       };
     }
+    const closingStart = close - backslashes;
+    const quoteClose = raw.slice(closingStart, close + 1);
     return {
-      kind: 'escaped',
-      valueStart: start,
-      valueEnd: close + 2,
-      rawValue: raw.slice(start + 2, close),
-      quoteOpen: escapedOpen,
-      quoteClose: escapedOpen,
-    };
-  }
-  const first = raw.charAt(start);
-  if (first === '"' || first === "'" || first === '`') {
-    let index = start + 1;
-    let close = -1;
-    while (index < raw.length) {
-      const char = raw.charAt(index);
-      if (char === '\\') {
-        index += 2;
-        continue;
-      }
-      if (char === first) {
-        close = index;
-        break;
-      }
-      index += 1;
-    }
-    if (close < 0) return null;
-    return {
-      kind: 'quoted',
+      kind: backslashes === 0 ? 'quoted' : 'escaped',
       valueStart: start,
       valueEnd: close + 1,
-      rawValue: raw.slice(start + 1, close),
-      quoteOpen: first,
-      quoteClose: first,
+      rawValue: raw.slice(searchFrom, closingStart),
+      quoteOpen: opener,
+      quoteClose,
     };
   }
   let end = start;
@@ -278,7 +269,8 @@ function collectLocalMaskSpans(raw: string, keyCache: Map<string, boolean>): Loc
   const keyRegex = new RegExp(LOCAL_ASSIGNMENT_KEY_REGEX.source, 'g');
   let found: RegExpExecArray | null;
   while ((found = keyRegex.exec(raw)) !== null) {
-    const key = found[1] ?? found[2] ?? found[3] ?? found[4] ?? found[5];
+    const keyQuotedBackslashes = found[1] ?? found[3];
+    const key = found[2] ?? found[4] ?? found[5];
     if (key === undefined) continue;
     const candidateStart = found.index;
     const valueStart = found.index + found[0].length;
@@ -299,11 +291,11 @@ function collectLocalMaskSpans(raw: string, keyCache: Map<string, boolean>): Loc
       (span) => candidateStart < span.end && parsed.valueEnd > span.start,
     );
     if (overlaps) continue;
-    const escapedKey = raw.charAt(candidateStart) === '\\';
+    const escapedKey = keyQuotedBackslashes !== undefined && keyQuotedBackslashes.length > 0;
     if (parsed.kind === 'escaped' || escapedKey) {
       // Normalize the assignment probe so the shared redactor evaluates the
-      // actual key/value (escaped-key forms are not parsed by its regex).
-      const normalizedProbe = `${key} = "${parsed.rawValue}"`;
+      // actual key/value (escaped-key/value forms are not parsed by its regex).
+      const normalizedProbe = `${key} = ${JSON.stringify(parsed.rawValue)}`;
       const maskable =
         redactSecretsInText(normalizedProbe, { extendedAssignments: true }) !== normalizedProbe;
       const replacement = maskable

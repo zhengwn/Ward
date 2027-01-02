@@ -702,6 +702,90 @@ describe('generic-strings adapter', () => {
     }
   });
 
+  it('masks arbitrary backslash-escaped JSON assignments and embedded escaped quotes', async () => {
+    const doubleEscaped = String.raw`{\\"password\\":\\"DoubleEscapedSecret12345\\"}`;
+    const tripleEscaped = String.raw`{\\\"password\\\":\\\"TripleEscapedSecret12345\\\"}`;
+    const embeddedQuote = String.raw`{\"password\":\"Super\\\"QuotedSecret12345\"}`;
+    const doubleEmbeddedQuote = String.raw`{\\"password\\":\\"Super\\\\\\\"DoubleQuotedSecret12345\\"}`;
+    const unterminatedDouble = String.raw`{\\"password\\":\\"UnterminatedDoubleSecret12345`;
+    const doubleStringify = JSON.stringify(
+      JSON.stringify({ password: 'RuntimeDoubleStringifySecret12345' }),
+    );
+    const tripleStringify = JSON.stringify(
+      JSON.stringify(JSON.stringify({ password: 'RuntimeTripleStringifySecret12345' })),
+    );
+    const rawStrings = [
+      doubleEscaped,
+      tripleEscaped,
+      embeddedQuote,
+      doubleEmbeddedQuote,
+      unterminatedDouble,
+      doubleStringify,
+      tripleStringify,
+    ];
+    const secrets = [
+      'DoubleEscapedSecret12345',
+      'TripleEscapedSecret12345',
+      'QuotedSecret12345',
+      'DoubleQuotedSecret12345',
+      'UnterminatedDoubleSecret12345',
+      'RuntimeDoubleStringifySecret12345',
+      'RuntimeTripleStringifySecret12345',
+    ];
+    const content = Buffer.from(rawStrings.join('\u0000'), 'latin1');
+    const targetPath = writeTarget('layered-escaped-json.bin', content);
+    const result = await runExtract(targetPath, { minLength: 1 });
+
+    expect(result.findings).toHaveLength(rawStrings.length);
+    expect((result.findings[0]!.data as { value: string }).value).toBe(
+      '{\\\\"password\\\\":\\\\"Doub\u202645\\\\"}',
+    );
+    expect((result.findings[2]!.data as { value: string }).value).toBe(
+      '{\\"password\\":\\"Supe\u202645\\"}',
+    );
+    for (let index = 0; index < rawStrings.length; index += 1) {
+      const raw = rawStrings[index]!;
+      const finding = result.findings[index]!;
+      const offset = content.indexOf(Buffer.from(raw, 'latin1'));
+      expect(finding.data, `case ${String(index)}`).toMatchObject({
+        offset,
+        length: raw.length,
+        redacted: true,
+        secretPatternIds: ['generic-assignment'],
+      });
+      expect(finding.evidence[0]?.snippet).not.toContain(secrets[index]!);
+      expect(finding.title).not.toContain(secrets[index]!);
+    }
+    const serialized = serializeResult(result);
+    const allOutput = serialized + JSON.stringify(result);
+    for (const secret of secrets) expect(allOutput).not.toContain(secret);
+
+    // Property-style sweep across arbitrary delimiter backslash depths and
+    // embedded quotes (escaped with N + 2 backslashes) must never leak.
+    const generated: string[] = [];
+    for (let depth = 1; depth <= 5; depth += 1) {
+      const slashes = '\\'.repeat(depth);
+      const embeddedSlashes = '\\'.repeat(depth + 2);
+      const plainSecret = `LayeredDepth${String(depth)}Secret12345`;
+      const quoteSecret = `LayeredQuoteDepth${String(depth)}Secret12345`;
+      generated.push(
+        `{${slashes}"password${slashes}":${slashes}"${plainSecret}"${slashes}}`,
+        `{${slashes}"password${slashes}":${slashes}"Super${embeddedSlashes}"${quoteSecret}"${slashes}}`,
+      );
+    }
+    const generatedPath = writeTarget('layered-property.bin', generated.join('\u0000'));
+    const generatedResult = await runExtract(generatedPath, { minLength: 1 });
+    expect(generatedResult.findings).toHaveLength(generated.length);
+    for (const finding of generatedResult.findings) {
+      expect(finding.data).toMatchObject({
+        redacted: true,
+        secretPatternIds: ['generic-assignment'],
+      });
+      expect(JSON.stringify(finding)).not.toMatch(/Layered(?:Quote)?Depth\d+Secret12345/);
+    }
+    expect(serializeResult(generatedResult)).not.toMatch(/Layered(?:Quote)?Depth\d+Secret12345/);
+  });
+
   it('conservatively masks benign-looking sensitive-key assignments in extract output', async () => {
     const benign = 'auth: "authentication"';
     const targetPath = writeTarget('benign-assignment.bin', Buffer.from(benign));
