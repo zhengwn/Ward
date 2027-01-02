@@ -100,10 +100,6 @@ function splitTabFields(data: Buffer, start: number, end: number): ByteSpan[] {
   return fields;
 }
 
-function preview(value: string, maxLength = 40): string {
-  return value.length <= maxLength ? value : `${value.slice(0, maxLength)}...`;
-}
-
 const KNOWN_VERB_PREFIXES = ['path', 'mod', 'dep', 'build', '=>'];
 
 function hasNonPrintableByte(buffer: Buffer): boolean {
@@ -462,11 +458,14 @@ export function parseModInfo(
               break;
             }
             default: {
+              // Never echo the raw verb (or line content) into parseErrors:
+              // malformed/untrusted binaries can place arbitrary secret-like
+              // bytes in the verb slot. Report only its UTF-8 byte length.
               pushError(
                 'unknown-record',
                 lineStart,
                 lineLength,
-                `Unknown modinfo record verb "${preview(verb)}" was skipped.`,
+                `Unknown modinfo record verb was skipped (${verbEnd - lineStart} byte(s)).`,
               );
               break;
             }

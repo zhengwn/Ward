@@ -33,6 +33,15 @@ const MAX_FAT_SLICES = 64;
 /** Maximum bytes accepted for an ELF section-name string table read. */
 const MAX_ELF_NAME_TABLE_BYTES = 4 * 1024 * 1024;
 
+/** Maximum accepted ELF e_shentsize; real ELF32/ELF64 entries are 40/64 bytes. */
+const MAX_ELF_SECTION_ENTRY_SIZE = 1024;
+
+/** Maximum bytes read for a whole ELF section header table (4096 * 64 = 256 KiB real max). */
+const MAX_ELF_SECTION_TABLE_BYTES = 1024 * 1024;
+
+/** Maximum bytes read for a single Mach-O segment load command (header + bounded section table). */
+const MAX_MACHO_SEGMENT_COMMAND_BYTES = 1024 * 1024;
+
 /** Chunk size used by the bounded buildinfo magic scanner. */
 const SCAN_CHUNK_BYTES = 64 * 1024;
 
@@ -321,6 +330,12 @@ async function locateInElf(
       `ELF section header entry size ${sectionEntrySize} is smaller than ${expectedEntrySize}.`,
     );
   }
+  if (sectionEntrySize > MAX_ELF_SECTION_ENTRY_SIZE) {
+    throw malformed(
+      'section-header-entry-too-large',
+      `ELF section header entry size ${sectionEntrySize} exceeds the maximum supported ${MAX_ELF_SECTION_ENTRY_SIZE}.`,
+    );
+  }
   let sectionCount = sectionCountRaw;
   if (sectionCount === 0) {
     requireSpan(
@@ -358,6 +373,12 @@ async function locateInElf(
   const tableSize = safeMultiply(sectionCount, sectionEntrySize);
   if (tableSize === null) {
     throw malformed('integer-overflow', 'ELF section header table size overflows.');
+  }
+  if (tableSize > MAX_ELF_SECTION_TABLE_BYTES) {
+    throw malformed(
+      'section-table-too-large',
+      `ELF section header table size ${tableSize} exceeds the maximum supported ${MAX_ELF_SECTION_TABLE_BYTES} bytes.`,
+    );
   }
   requireSpan(
     sectionOffset,
@@ -579,21 +600,47 @@ async function locateInMachOSlice(
           `Mach-O segment command ${commandIndex} is shorter than its header.`,
         );
       }
-      const segment = await readChecked(source, cursor, commandSize);
-      const sectionCount = readU32(segment, is64 ? 64 : 48, magic.endianness);
+      if (commandSize > MAX_MACHO_SEGMENT_COMMAND_BYTES) {
+        throw malformed(
+          'segment-command-too-large',
+          `Mach-O segment command ${commandIndex} declares ${commandSize} bytes, exceeding the maximum supported ${MAX_MACHO_SEGMENT_COMMAND_BYTES}.`,
+        );
+      }
+      // Read only the fixed segment header first; a malformed commandSize may
+      // cover nearly the whole slice, so the section table size is derived
+      // from the bounded section count and read separately.
+      const segmentHeader = await readChecked(source, cursor, segmentHeaderSize);
+      const sectionCount = readU32(segmentHeader, is64 ? 64 : 48, magic.endianness);
       if (totalSections + sectionCount > MAX_SECTIONS) {
         throw malformed(
           'too-many-sections',
           `Mach-O section count exceeds the maximum supported ${MAX_SECTIONS}.`,
         );
       }
-      const expectedSize = segmentHeaderSize + sectionCount * sectionEntrySize;
+      const sectionTableBytes = safeMultiply(sectionCount, sectionEntrySize);
+      if (sectionTableBytes === null) {
+        throw malformed('integer-overflow', 'Mach-O segment section table size overflows.');
+      }
+      const expectedSize = safeAdd(segmentHeaderSize, sectionTableBytes);
+      if (expectedSize === null) {
+        throw malformed('integer-overflow', 'Mach-O segment command size overflows.');
+      }
       if (expectedSize > commandSize) {
         throw malformed(
           'section-table-overflow',
           `Mach-O segment command ${commandIndex} section table exceeds its command size.`,
         );
       }
+      if (expectedSize > MAX_MACHO_SEGMENT_COMMAND_BYTES) {
+        throw malformed(
+          'segment-command-too-large',
+          `Mach-O segment command ${commandIndex} requires ${expectedSize} bytes, exceeding the maximum supported ${MAX_MACHO_SEGMENT_COMMAND_BYTES}.`,
+        );
+      }
+      const segment =
+        expectedSize === segmentHeaderSize
+          ? segmentHeader
+          : await readChecked(source, cursor, expectedSize);
       totalSections += sectionCount;
       for (let sectionIndex = 0; sectionIndex < sectionCount; sectionIndex += 1) {
         const base = segmentHeaderSize + sectionIndex * sectionEntrySize;
@@ -910,40 +957,47 @@ async function locateInPe(
     const rawSize = sectionTable.readUInt32LE(base + 16);
     const rawOffset = sectionTable.readUInt32LE(base + 20);
     if (rawSize > 0) {
+      // Section names are arbitrary 8-byte fields from an untrusted file;
+      // never echo them in error messages or details. Refer to the section by
+      // its table index instead.
       requireSpan(
         rawOffset,
         rawSize,
         source.size,
         'section-out-of-bounds',
-        `PE section "${name}" is out of bounds`,
+        `PE section #${index} (raw offset ${rawOffset}, size ${rawSize}) is out of bounds`,
         {
-          section: name,
+          sectionIndex: index,
         },
       );
     }
     sections.push({ name, virtualSize, virtualAddress, rawSize, rawOffset });
   }
-  for (const section of sections) {
+  for (let index = 0; index < sections.length; index += 1) {
+    const section = sections[index];
+    if (section === undefined) continue;
     if (!PE_BUILDINFO_SECTION_NAMES.has(section.name)) continue;
+    // section.name is one of the fixed safe names in PE_BUILDINFO_SECTION_NAMES.
+    const safeName = section.name;
     if (section.rawSize === 0) {
-      throw malformed('empty-section', `PE section "${section.name}" is empty.`, {
-        section: section.name,
+      throw malformed('empty-section', `PE section "${safeName}" is empty.`, {
+        section: safeName,
       });
     }
     const mapped = peRvaToFileOffset(sections, sizeOfHeaders, source.size, section.virtualAddress);
     if (mapped === null) {
       throw malformed(
         'rva-mapping-failed',
-        `Cannot map PE section "${section.name}" RVA to a file offset.`,
+        `Cannot map PE section "${safeName}" RVA to a file offset.`,
         {
-          section: section.name,
+          section: safeName,
         },
       );
     }
     return {
       bits,
       location: {
-        section: section.name,
+        section: safeName,
         sectionSource: 'named-section',
         sectionOffset: mapped,
         sectionSize: section.rawSize,
@@ -954,7 +1008,9 @@ async function locateInPe(
   let remaining = options.maxFallbackScanBytes;
   let scannedBytes = 0;
   let truncatedScan = false;
-  for (const section of sections) {
+  for (let index = 0; index < sections.length; index += 1) {
+    const section = sections[index];
+    if (section === undefined) continue;
     if (section.rawSize === 0) continue;
     const limit = Math.min(section.rawSize, remaining);
     if (limit <= 0) {
@@ -970,8 +1026,8 @@ async function locateInPe(
       if (mapped !== scan.offset) {
         throw malformed(
           'rva-mapping-mismatch',
-          `PE RVA mapping for a buildinfo candidate in section "${section.name}" did not round-trip.`,
-          { section: section.name, offset: scan.offset },
+          `PE RVA mapping for a buildinfo candidate in section #${index} did not round-trip.`,
+          { sectionIndex: index, offset: scan.offset },
         );
       }
       return {

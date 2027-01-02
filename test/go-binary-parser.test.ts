@@ -1488,3 +1488,149 @@ describe('go-binary parser: temporary fixture files', () => {
     );
   });
 });
+
+describe('go-binary parser: PR 7-2 hardening regressions', () => {
+  it('does not echo unknown modinfo verb content in parseErrors messages', () => {
+    const data = Buffer.from('path\tfoo\nTOPSECRETSECRET1234567890\tbar\n', 'utf8');
+    const result = parseModInfo(
+      data,
+      { modinfoFileOffset: 100, sectionFileOffset: 0, truncated: false },
+      resolveGoBinaryOptions(),
+    );
+    expect(result.parseErrors).toHaveLength(1);
+    const record = result.parseErrors[0]!;
+    expect(record.code).toBe('unknown-record');
+    expect(record.offset).toBe(109);
+    expect(record.length).toBe('TOPSECRETSECRET1234567890\tbar'.length);
+    expect(record.message).not.toContain('TOPSECRETSECRET1234567890');
+    expect(JSON.stringify(result)).not.toContain('TOPSECRETSECRET1234567890');
+  });
+
+  it('does not echo raw PE section names in container errors', async () => {
+    const fixture = buildPeFixture({
+      sectionName: 'TOPSECRET',
+      sectionRawOffsetOverride: 0x7fffffff,
+    });
+    const error = await parseGoBinaryBuffer(fixture.buffer).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GoBinaryParseError);
+    const parseError = error as GoBinaryParseError;
+    expect(parseError.code).toBe('malformed-container');
+    expect(parseError.details).toMatchObject({ detail: 'section-out-of-bounds' });
+    const serialized = JSON.stringify({
+      message: parseError.message,
+      hint: parseError.hint,
+      details: parseError.details,
+    });
+    expect(serialized).not.toContain('TOPSECRET');
+    expect(serialized).not.toContain('.text');
+  });
+
+  it('rejects oversized ELF section header entry/table values without reading them', async () => {
+    const hugeEntry = Buffer.from(buildElfFixture().buffer);
+    hugeEntry.writeUInt16LE(0xffff, 58); // e_shentsize
+    hugeEntry.writeUInt16LE(4096, 60); // e_shnum (within MAX_SECTIONS)
+    let totalRead = 0;
+    let largestRead = 0;
+    const entryError = await parseGoBinarySource({
+      size: hugeEntry.length,
+      async read(offset, length) {
+        totalRead += length;
+        largestRead = Math.max(largestRead, length);
+        return hugeEntry.subarray(offset, offset + length);
+      },
+    }).catch((caught: unknown) => caught);
+    expect(entryError).toBeInstanceOf(GoBinaryParseError);
+    expect((entryError as GoBinaryParseError).details).toMatchObject({
+      detail: 'section-header-entry-too-large',
+    });
+    expect(totalRead).toBeLessThan(1024);
+    expect(largestRead).toBeLessThan(1024);
+
+    const hugeTable = Buffer.from(buildElfFixture().buffer);
+    hugeTable.writeUInt16LE(1024, 58); // allowed entry size, but 4096*1024 > 1 MiB cap
+    hugeTable.writeUInt16LE(4096, 60);
+    totalRead = 0;
+    largestRead = 0;
+    const tableError = await parseGoBinarySource({
+      size: hugeTable.length,
+      async read(offset, length) {
+        totalRead += length;
+        largestRead = Math.max(largestRead, length);
+        return hugeTable.subarray(offset, offset + length);
+      },
+    }).catch((caught: unknown) => caught);
+    expect(tableError).toBeInstanceOf(GoBinaryParseError);
+    expect((tableError as GoBinaryParseError).details).toMatchObject({
+      detail: 'section-table-too-large',
+    });
+    expect(totalRead).toBeLessThan(1024);
+    expect(largestRead).toBeLessThan(1024);
+  });
+
+  it('bounds Mach-O segment command reads for a large padded commandSize', async () => {
+    const fixture = buildMachOFixture({ bits: 64 });
+    const paddedSize = 0x80000;
+    const buffer = Buffer.alloc(32 + paddedSize);
+    fixture.buffer.copy(buffer, 0);
+    buffer.writeUInt32LE(paddedSize, 20); // sizeofcmds
+    buffer.writeUInt32LE(paddedSize, 32 + 4); // LC_SEGMENT_64 commandSize
+    let totalRead = 0;
+    let largestRead = 0;
+    const result = await parseGoBinarySource({
+      size: buffer.length,
+      async read(offset, length) {
+        totalRead += length;
+        largestRead = Math.max(largestRead, length);
+        return buffer.subarray(offset, offset + length);
+      },
+    });
+    expect(result.section).toBe('__go_buildinfo');
+    expect(result.fileOffset).toBe(fixture.buildInfoOffset);
+    expect(totalRead).toBeLessThan(16 * 1024);
+    expect(largestRead).toBeLessThan(4096);
+  });
+
+  it('rejects oversized Mach-O LC_SEGMENT commandSize before reading it', async () => {
+    const fixture = buildMachOFixture({ bits: 64 });
+    const paddedSize = 0x200000;
+    const buffer = Buffer.alloc(32 + paddedSize);
+    fixture.buffer.copy(buffer, 0);
+    buffer.writeUInt32LE(paddedSize, 20); // sizeofcmds
+    buffer.writeUInt32LE(paddedSize, 32 + 4); // LC_SEGMENT_64 commandSize
+    let totalRead = 0;
+    const error = await parseGoBinarySource({
+      size: buffer.length,
+      async read(offset, length) {
+        totalRead += length;
+        return buffer.subarray(offset, offset + length);
+      },
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GoBinaryParseError);
+    expect((error as GoBinaryParseError).details).toMatchObject({
+      detail: 'segment-command-too-large',
+    });
+    expect(totalRead).toBeLessThan(1024);
+  });
+
+  it('rejects huge Mach-O section counts without reading the section table', async () => {
+    const fixture = buildMachOFixture({ bits: 64 });
+    const buffer = Buffer.from(fixture.buffer);
+    buffer.writeUInt32LE(100000, 32 + 64); // segment nsects
+    let totalRead = 0;
+    const largestReadStart = { value: 0 };
+    const error = await parseGoBinarySource({
+      size: buffer.length,
+      async read(offset, length) {
+        totalRead += length;
+        largestReadStart.value = Math.max(largestReadStart.value, length);
+        return buffer.subarray(offset, offset + length);
+      },
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GoBinaryParseError);
+    expect((error as GoBinaryParseError).details).toMatchObject({
+      detail: 'too-many-sections',
+    });
+    expect(totalRead).toBeLessThan(1024);
+    expect(largestReadStart.value).toBeLessThan(1024);
+  });
+});
