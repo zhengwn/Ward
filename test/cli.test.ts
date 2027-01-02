@@ -514,6 +514,54 @@ describe('ward CLI', () => {
     expect(result.findings[0]?.limitations.length).toBeGreaterThan(0);
   });
 
+  it('masks raw secrets in generic_strings_extract JSON and human output', () => {
+    const rawSecret = 'sk_live_' + 'CliSyntheticSecretKey123456';
+    const secretPath = path.join(workDir, 'secret-sample.bin');
+    writeFileSync(
+      secretPath,
+      Buffer.from(`plain\u0000${rawSecret}\u0000API_TOKEN=HumanCliSecret12345`, 'latin1'),
+    );
+
+    const json = runCli('run', 'generic_strings_extract', '--target', secretPath, '--json');
+    expect(json.status).toBe(0);
+    expect(json.stderr).toBe('');
+    expect(json.stdout).not.toContain(rawSecret);
+    expect(json.stdout).not.toContain('CliSyntheticSecretKey123456');
+    expect(json.stdout).not.toContain('HumanCliSecret12345');
+    expect(json.stdout).toContain('sk_l\u202656');
+    const result = deserializeResult(json.stdout);
+    expect(result.findings[0]?.data).toEqual({
+      value: 'plain',
+      offset: 0,
+      length: 5,
+      encoding: 'ascii',
+    });
+    expect(result.findings[1]?.data).toEqual({
+      value: 'sk_l\u202656',
+      offset: 6,
+      length: rawSecret.length,
+      encoding: 'ascii',
+      redacted: true,
+      secretPatternIds: ['stripe-live-key'],
+    });
+    expect(result.findings[1]?.evidence[0]?.snippet).toBe('sk_l\u202656');
+    expect(result.findings[1]?.title).toContain('sk_l\u202656');
+    expect(result.findings[2]?.data).toMatchObject({
+      value: 'API_TOKEN=Huma\u202645',
+      redacted: true,
+      secretPatternIds: ['generic-assignment'],
+    });
+
+    const human = runCli('run', 'generic_strings_extract', '--target', secretPath);
+    expect(human.status).toBe(0);
+    expect(human.stderr).toBe('');
+    expect(human.stdout).not.toContain(rawSecret);
+    expect(human.stdout).not.toContain('CliSyntheticSecretKey123456');
+    expect(human.stdout).not.toContain('HumanCliSecret12345');
+    expect(human.stdout).toContain('sk_l\u202656');
+    expect(human.stdout).toContain('API_TOKEN=Huma\u202645');
+  });
+
   it('rejects invalid --args values with INVALID_ARGUMENT and exit 2', () => {
     const cases = ['{"minLength":0}', 'not json', '[1]'];
     for (const value of cases) {

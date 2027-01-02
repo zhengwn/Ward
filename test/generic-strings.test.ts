@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { genericStringsAdapter } from '../src/adapters/generic-strings/index.js';
 import { WardError } from '../src/core/errors.js';
-import { deserializeResult, serializeResult } from '../src/core/evidence.js';
+import { deserializeResult, serializeResult, validateToolRunResult } from '../src/core/evidence.js';
 import { runTool } from '../src/core/runner.js';
 import type { JsonObject, RunOptions, ToolRunResult } from '../src/core/types.js';
 
@@ -383,8 +383,8 @@ describe('generic-strings adapter', () => {
     expect((first.data as { value: string }).value).toHaveLength(65536);
     expect(first.data).toMatchObject({ offset: 0, length: 65536, encoding: 'ascii' });
     expect(first.title).toBe(`String "${'A'.repeat(60)}..." at offset 0x0`);
-    expect(first.evidence[0]?.snippet).toBe(`${'A'.repeat(200)}...`);
-    expect(first.evidence[0]?.snippet?.length).toBe(203);
+    expect(first.evidence[0]?.snippet).toBe(`${'A'.repeat(197)}...`);
+    expect(first.evidence[0]?.snippet?.length).toBe(200);
     expect(first.evidence[0]?.note).toContain('Snippet truncated');
 
     const second = result.findings[1]!;
@@ -492,6 +492,315 @@ describe('generic-strings adapter', () => {
     expect(followUp.findings).toHaveLength(1);
     expect(followUp.findings[0]!.data).toMatchObject({ value: 'UTWO_BBBB', offset: 1020 });
     expect((followUp.findings[0]!.data as { offset: number }).offset).toBeGreaterThan(1000);
+  });
+
+  it('masks secret strings while preserving raw offsets, lengths and non-secret strings', async () => {
+    const stripeSecret = 'sk_live_' + 'SyntheticTestKey1234567890';
+    const githubToken = 'ghp_' + '1234567890abcdefghijABCDEFGHIJ';
+    const tokenAssignment = 'API_TOKEN=SuperSecretToken12345';
+    const jsonAssignment = '{"api_key": "SuperSecretValue67890"}';
+    const urlCredential =
+      'https://user:SuperSecretPass123@example.com/path?token=SuperSecretQuery123';
+    const plain = 'hello world';
+    const rawStrings = [
+      plain,
+      stripeSecret,
+      githubToken,
+      tokenAssignment,
+      jsonAssignment,
+      urlCredential,
+    ];
+    const content = Buffer.from(rawStrings.join('\0'), 'latin1');
+    const targetPath = writeTarget('secrets.bin', content);
+    const result = await runExtract(targetPath);
+    expect(validateToolRunResult(result)).toEqual(result);
+
+    expect(result.findings).toHaveLength(rawStrings.length);
+    const first = result.findings[0]!;
+    expect(first.data).toEqual({
+      value: plain,
+      offset: 0,
+      length: plain.length,
+      encoding: 'ascii',
+    });
+
+    const expectations: Array<{
+      raw: string;
+      masked: string;
+      patternIds: string[];
+      hiddenBodies: string[];
+    }> = [
+      {
+        raw: stripeSecret,
+        masked: 'sk_l\u202690',
+        patternIds: ['stripe-live-key'],
+        hiddenBodies: [stripeSecret],
+      },
+      {
+        raw: githubToken,
+        masked: 'ghp_\u2026IJ',
+        patternIds: ['github-token'],
+        hiddenBodies: [githubToken],
+      },
+      {
+        raw: tokenAssignment,
+        masked: 'API_TOKEN=Supe\u202645',
+        patternIds: ['generic-assignment'],
+        hiddenBodies: [tokenAssignment, 'SuperSecretToken12345'],
+      },
+      {
+        raw: jsonAssignment,
+        masked: '{"api_key": "Supe\u202690"}',
+        patternIds: ['generic-assignment'],
+        hiddenBodies: [jsonAssignment, 'SuperSecretValue67890'],
+      },
+      {
+        raw: urlCredential,
+        masked: 'https://example.com/path?token=<redacted>',
+        patternIds: [],
+        hiddenBodies: [urlCredential, 'SuperSecretPass123', 'SuperSecretQuery123'],
+      },
+    ];
+
+    expectations.forEach((expectation, index) => {
+      const finding = result.findings[index + 1]!;
+      const offset = content.indexOf(Buffer.from(expectation.raw, 'latin1'));
+      expect(finding.data).toEqual({
+        value: expectation.masked,
+        offset,
+        length: expectation.raw.length,
+        encoding: 'ascii',
+        redacted: true,
+        secretPatternIds: expectation.patternIds,
+      });
+      expect(finding.title).toBe(
+        `String "${expectation.masked}" at offset 0x${offset.toString(16)}`,
+      );
+      expect(finding.evidence[0]).toMatchObject({
+        kind: 'string',
+        source: targetPath,
+        offset,
+        length: expectation.raw.length,
+        snippet: expectation.masked,
+      });
+    });
+
+    const serialized = serializeResult(result);
+    const allOutput = serialized + JSON.stringify(result);
+    for (const expectation of expectations) {
+      for (const body of expectation.hiddenBodies) {
+        expect(allOutput).not.toContain(body);
+      }
+      expect(allOutput).toContain(JSON.stringify(expectation.masked).slice(1, -1));
+    }
+    expect(serialized).toContain('"redacted":true');
+    expect(serialized).toContain('"secretPatternIds":["stripe-live-key"]');
+    expect(deserializeResult(serialized)).toEqual(result);
+  });
+
+  it('masks nested and escaped-quote sensitive assignments', async () => {
+    const nestedAssignment = 'Environment=API_TOKEN=NestedAssignmentSecret12345';
+    const escapedAssignment = String.raw`export const secret = \"EscapedJsonSecret12345\";`;
+    const quotedNested = 'data: "API_TOKEN=QuotedNestedSecret12345"';
+    const content = Buffer.from(
+      [nestedAssignment, escapedAssignment, quotedNested, 'plain-string'].join('\u0000'),
+      'latin1',
+    );
+    const targetPath = writeTarget('nested-secrets.bin', content);
+    const result = await runExtract(targetPath);
+
+    expect(result.findings.map((finding) => finding.data)).toEqual([
+      {
+        value: 'Environment=API_TOKEN=Nest\u202645',
+        offset: 0,
+        length: nestedAssignment.length,
+        encoding: 'ascii',
+        redacted: true,
+        secretPatternIds: ['generic-assignment'],
+      },
+      {
+        value: 'export const secret = \\"Esca\u202645\\";',
+        offset: nestedAssignment.length + 1,
+        length: escapedAssignment.length,
+        encoding: 'ascii',
+        redacted: true,
+        secretPatternIds: ['generic-assignment'],
+      },
+      {
+        value: 'data: "API_TOKEN=Quot\u202645"',
+        offset: nestedAssignment.length + escapedAssignment.length + 2,
+        length: quotedNested.length,
+        encoding: 'ascii',
+        redacted: true,
+        secretPatternIds: ['generic-assignment'],
+      },
+      {
+        value: 'plain-string',
+        offset: nestedAssignment.length + escapedAssignment.length + quotedNested.length + 3,
+        length: 'plain-string'.length,
+        encoding: 'ascii',
+      },
+    ]);
+    const serialized = serializeResult(result);
+    for (const raw of [
+      'NestedAssignmentSecret12345',
+      'EscapedJsonSecret12345',
+      'QuotedNestedSecret12345',
+    ]) {
+      expect(serialized).not.toContain(raw);
+    }
+  });
+
+  it('masks secrets across chunk boundaries, UTF-16LE encodings and segmented reads', async () => {
+    const stripeSecret = 'sk_live_' + 'ChunkBoundaryKey1234567890';
+    const githubToken = 'ghp_' + 'ChunkBoundaryToken1234567890AB';
+    const prefix = `${'A'.repeat(65519)} `;
+    const content = Buffer.concat([
+      Buffer.from(prefix + stripeSecret, 'latin1'),
+      Buffer.from([0x00]),
+      Buffer.from(githubToken, 'latin1'),
+      Buffer.from([0x00]),
+      Buffer.from('tail-plain', 'latin1'),
+    ]);
+    const targetPath = writeTarget('boundary-secret.bin', content);
+    const result = await runExtract(targetPath, { minLength: 4 });
+
+    expect(result.findings).toHaveLength(3);
+    const first = result.findings[0]!;
+    expect(first.data).toMatchObject({
+      value: `${prefix}sk_l\u202690`,
+      offset: 0,
+      length: prefix.length + stripeSecret.length,
+      encoding: 'ascii',
+      redacted: true,
+      secretPatternIds: ['stripe-live-key'],
+    });
+    expect(first.evidence[0]?.snippet).toBe(`${'A'.repeat(197)}...`);
+    expect(first.evidence[0]?.snippet?.length).toBe(200);
+    const second = result.findings[1]!;
+    expect(second.data).toEqual({
+      value: 'ghp_\u2026AB',
+      offset: prefix.length + stripeSecret.length + 1,
+      length: githubToken.length,
+      encoding: 'ascii',
+      redacted: true,
+      secretPatternIds: ['github-token'],
+    });
+    expect(result.findings[2]!.data).toEqual({
+      value: 'tail-plain',
+      offset: prefix.length + stripeSecret.length + 1 + githubToken.length + 1,
+      length: 'tail-plain'.length,
+      encoding: 'ascii',
+    });
+    const serialized = serializeResult(result);
+    expect(serialized).not.toContain(stripeSecret);
+    expect(serialized).not.toContain(githubToken);
+    expect(serialized).not.toContain('ChunkBoundaryKey1234567890');
+    expect(serialized).not.toContain('ChunkBoundaryToken1234567890AB');
+
+    // Segmented reads starting at the token offset mask the same value.
+    const tokenOffset = prefix.length + stripeSecret.length + 1;
+    const segment = await runExtract(targetPath, {
+      offset: tokenOffset,
+      limit: githubToken.length,
+    });
+    expect(segment.findings).toHaveLength(1);
+    expect(segment.findings[0]!.data).toEqual({
+      value: 'ghp_\u2026AB',
+      offset: tokenOffset,
+      length: githubToken.length,
+      encoding: 'ascii',
+      redacted: true,
+      secretPatternIds: ['github-token'],
+    });
+
+    const utf16Secret = 'sk_live_' + 'WideCharSecret1234567890';
+    const utf16Path = writeTarget(
+      'wide-secret.bin',
+      Buffer.concat([
+        Buffer.from('plain-wide\0', 'utf16le'),
+        Buffer.from(utf16Secret, 'utf16le'),
+        Buffer.from([0x00, 0x00]),
+      ]),
+    );
+    const wide = await runExtract(utf16Path, { encoding: 'utf16le' });
+    expect(wide.findings.map((finding) => finding.data)).toEqual([
+      { value: 'plain-wide', offset: 0, length: 20, encoding: 'utf16le' },
+      {
+        value: 'sk_l\u202690',
+        offset: 22,
+        length: utf16Secret.length * 2,
+        encoding: 'utf16le',
+        redacted: true,
+        secretPatternIds: ['stripe-live-key'],
+      },
+    ]);
+    expect(serializeResult(wide)).not.toContain(utf16Secret);
+  });
+
+  it('masks private-key block lines even when BEGIN/END runs are filtered out by pattern', async () => {
+    const header = '-----BEGIN RSA PRIVATE KEY-----';
+    const bodyOne = 'MIIEowIBAAKCAQEA1234567890abcdefghijklmnopqrstuvwxyzABCDEF';
+    const bodyTwo = 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=';
+    const footer = '-----END RSA PRIVATE KEY-----';
+    const targetPath = writeTarget(
+      'key.pem',
+      Buffer.from([header, bodyOne, bodyTwo, footer].join('\n')),
+    );
+
+    const full = await runExtract(targetPath, { minLength: 4 });
+    expect(full.findings).toHaveLength(4);
+    expect(full.findings.map((finding) => (finding.data as { value: string }).value)).toEqual([
+      `${header} <redacted>`,
+      '<redacted>',
+      '<redacted>',
+      '<redacted>',
+    ]);
+    for (const finding of full.findings) {
+      expect(finding.data).toMatchObject({
+        redacted: true,
+        secretPatternIds: ['private-key'],
+      });
+    }
+    const serialized = serializeResult(full);
+    for (const secretPart of [bodyOne, bodyTwo]) expect(serialized).not.toContain(secretPart);
+
+    const filtered = await runExtract(targetPath, {
+      minLength: 4,
+      pattern: '^[A-Za-z0-9+/=]{20,}$',
+    });
+    expect(filtered.findings).toHaveLength(2);
+    expect(filtered.findings.map((finding) => finding.data)).toEqual([
+      expect.objectContaining({
+        value: '<redacted>',
+        redacted: true,
+        secretPatternIds: ['private-key'],
+      }),
+      expect.objectContaining({
+        value: '<redacted>',
+        redacted: true,
+        secretPatternIds: ['private-key'],
+      }),
+    ]);
+    expect(serializeResult(filtered)).not.toContain(bodyOne);
+    expect(serializeResult(filtered)).not.toContain(bodyTwo);
+  });
+
+  it('redacts secret-like target path labels in evidence source', async () => {
+    const rawName = 'sk_' + 'live_PathSecret1234567890123456.bin';
+    const targetPath = writeTarget(rawName, Buffer.from('plain string'));
+    const result = await runExtract(targetPath);
+    expect(result.findings[0]?.data).toEqual({
+      value: 'plain string',
+      offset: 0,
+      length: 12,
+      encoding: 'ascii',
+    });
+    expect(result.findings[0]?.evidence[0]?.source).toContain('sk_l\u202656.bin');
+    const serialized = serializeResult(result);
+    expect(serialized).not.toContain(rawName);
+    expect(serialized).not.toContain('PathSecret1234567890123456');
+    expect(result.meta.target.path).not.toContain(rawName);
   });
 
   it('reports TARGET_NOT_FOUND for a missing target', async () => {

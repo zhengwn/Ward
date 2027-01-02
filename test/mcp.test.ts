@@ -437,6 +437,42 @@ describe('ward MCP stdio server', () => {
     expect(listed.tools.length).toBeGreaterThan(0);
   });
 
+  it('masks secrets in generic_strings_extract MCP output without leaking raw values', async () => {
+    const rawSecret = 'sk_live_' + 'McpSyntheticSecretKey123456';
+    const secretFile = path.join(workDir, 'mcp-secret.bin');
+    await writeFile(secretFile, Buffer.from(`hello\u0000${rawSecret}\u0000plain`, 'latin1'));
+
+    const result = await client.callTool({ name: TOOL, arguments: { target: secretFile } });
+    expect(result.isError).not.toBe(true);
+    const text = textContent(result);
+    const parsed = deserializeResult(text);
+    expect(serializeResult(parsed)).toBe(text);
+    expect(result.structuredContent).toEqual(parsed);
+    const structured = JSON.stringify(result.structuredContent);
+    for (const output of [text, structured]) {
+      expect(output).not.toContain(rawSecret);
+      expect(output).not.toContain('McpSyntheticSecretKey123456');
+      expect(output).toContain('sk_l\u202656');
+    }
+    expect(parsed.findings.map((finding) => finding.data)).toEqual([
+      { value: 'hello', offset: 0, length: 5, encoding: 'ascii' },
+      {
+        value: 'sk_l\u202656',
+        offset: 6,
+        length: rawSecret.length,
+        encoding: 'ascii',
+        redacted: true,
+        secretPatternIds: ['stripe-live-key'],
+      },
+      {
+        value: 'plain',
+        offset: 6 + rawSecret.length + 1,
+        length: 5,
+        encoding: 'ascii',
+      },
+    ]);
+  });
+
   it('scans secrets through generic_secret_scan with masked canonical shared output', async () => {
     const awsKey = 'AKIAZ7Q2W8N4R6T1Y3UP';
     const genericValue = 'FAKEVALUE_1234567890';
