@@ -396,6 +396,8 @@ export const frontendRulePack: RulePack = {
       evaluate(fact) {
         const data = parseSecret(fact);
         if (data.category !== 'generic') return null;
+        // Short values masked as <redacted> stay observations only.
+        if (data.maskedValue === '<redacted>') return null;
         return secretMatch(data);
       },
       remediation: {
@@ -416,12 +418,13 @@ export const frontendRulePack: RulePack = {
       verification: {
         status: 'unverified',
         method:
-          'Matched quoted assignments to secret-like keys with values of 12 or more characters, skipping common placeholders and benign plain lowercase words or dotted identifier-like values (for example authentication or document.cookie), in scanned frontend text; only the masked value is recorded.',
+          'Matched curated generic assignments (quoted values of 12 or more characters) or extended sensitive-key assignments (quoted or unquoted env-style token/password keys) in scanned frontend text, skipping common placeholders and benign identifier-like or same-key values (for example authentication, document.cookie, password); only the masked value is recorded.',
       },
       limitations: [
         'Heuristic pattern with a high false-positive rate: public configuration keys, analytics ids and test strings assigned to secret-like names are flagged too.',
-        'Only quoted literal assignments are matched; values built by concatenation, loaded from configuration or minified beyond recognition are not detected.',
-        'Plain lowercase words and dotted identifier-like values (e.g. authentication, document.cookie, window.location.href) are treated as benign and skipped; the value is masked and never validated against any service, and obvious placeholders (changeme, your_, example, redacted) are skipped by the detector.',
+        'Values built by concatenation, loaded from configuration or minified beyond recognition are not detected; extended assignment values skip benign identifier-like/enum words and values that repeat the key name.',
+        'Plain lowercase generic values, dotted identifier-like values and lowercase hyphenated words are treated as benign and skipped; the value is masked and never validated against any service, and obvious placeholders (changeme, your_, example, redacted) are skipped by the detector.',
+        'Short values masked as <redacted> remain observations only and are not elevated to conclusions by this rule; inspect the backing observation manually.',
       ],
     },
     {

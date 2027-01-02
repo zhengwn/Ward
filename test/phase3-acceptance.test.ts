@@ -664,7 +664,7 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
       filesSkipped: 0,
       truncated: false,
       observations: {
-        secrets: 9,
+        secrets: 12,
         sourceMaps: 2,
         envFiles: 1,
         debugConfigs: 4,
@@ -681,11 +681,11 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
         { id: 'generic-secrets', version: '1.0.0' },
       ],
       rulesEvaluated: BUILTIN_RULE_COUNT,
-      rulesMatched: 32,
+      rulesMatched: 35,
     });
     expect(Number(result.data?.['bytesRead'])).toBeGreaterThan(0);
     expect(result.summary).toContain('Scanned 12 file(s)');
-    expect(result.summary).toContain('32 conclusion(s)');
+    expect(result.summary).toContain('35 conclusion(s)');
     expectNoRawSecrets(result, ALL_RAW_SECRETS);
     assertObservationIdConventions(result, 'frontend_audit');
     assertObservationOrder(result);
@@ -693,10 +693,10 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
 
     const observationFindings = observations(result);
     const conclusionFindings = conclusions(result);
-    expect(observationFindings).toHaveLength(28);
-    expect(conclusionFindings).toHaveLength(32);
+    expect(observationFindings).toHaveLength(31);
+    expect(conclusionFindings).toHaveLength(35);
     const checked = assertRuleConclusions(result, 'frontend_audit', 'frontend');
-    expect(checked.findings).toHaveLength(32);
+    expect(checked.findings).toHaveLength(35);
     expect(checked.uniqueRuleIds.sort()).toEqual([...EXPECTED_FRONTEND_RULE_IDS].sort());
 
     const env = observationById(result, 'frontend_audit:obs:env-1');
@@ -811,7 +811,7 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
       filesScanned: 12,
       filesSkipped: 0,
       truncated: false,
-      secretsFound: 9,
+      secretsFound: 12,
       rulePacks: [
         { id: 'website', version: '1.0.0' },
         { id: 'frontend', version: '1.0.0' },
@@ -820,17 +820,17 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
         { id: 'generic-secrets', version: '1.0.0' },
       ],
       rulesEvaluated: BUILTIN_RULE_COUNT,
-      rulesMatched: 9,
+      rulesMatched: 12,
     });
     expectNoRawSecrets(result, ALL_RAW_SECRETS);
     assertObservationIdConventions(result, 'frontend_secret_scan');
     assertObservationOrder(result);
     assertBoundedEvidence(result);
-    expect(observations(result)).toHaveLength(9);
+    expect(observations(result)).toHaveLength(12);
     expect(observations(result).every((finding) => finding.kind === 'frontend.secret')).toBe(true);
-    expect(conclusions(result)).toHaveLength(9);
+    expect(conclusions(result)).toHaveLength(12);
     const checked = assertRuleConclusions(result, 'frontend_secret_scan', 'frontend');
-    expect(checked.findings).toHaveLength(9);
+    expect(checked.findings).toHaveLength(12);
     expect(new Set(checked.uniqueRuleIds)).toEqual(
       new Set([
         'frontend.secret.private-key',
@@ -841,8 +841,8 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
     );
     expect(result.findings.some((finding) => finding.kind === 'frontend.env-file')).toBe(false);
     expect(result.findings.some((finding) => finding.kind === 'frontend.source-map')).toBe(false);
-    expect(result.summary).toContain('9 potential secret(s) found');
-    expect(result.summary).toContain('9 conclusion(s)');
+    expect(result.summary).toContain('12 potential secret(s) found');
+    expect(result.summary).toContain('12 conclusion(s)');
   });
 
   it('supports javascript-bundle single-file targets for both frontend tools', async () => {
@@ -993,7 +993,7 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
         finding.data?.['file'] === 'package.json' && finding.data?.['keyName'] === 'api_key',
     );
     expect(packageSecret?.data?.['maskedValue']).toBe(maskSecret(RAW_SECRETS.malformedPackage));
-    expect(audit.data?.['observations']).toMatchObject({ secrets: 10 });
+    expect(audit.data?.['observations']).toMatchObject({ secrets: 13 });
     const envObservation = observationById(audit, 'frontend_audit:obs:env-1');
     expect(JSON.stringify(envObservation.data)).not.toContain(RAW_SECRETS.envPassword);
     expect(envObservation.data?.['keyNames']).toContain('DB_PASSWORD');
@@ -1003,7 +1003,7 @@ describe('phase 3 acceptance: frontend vulnerable fixtures', () => {
     const scan = await runPhase3('frontend_secret_scan', root, 'web-frontend');
     expectValidResult(scan);
     expectNoRawSecrets(scan, rawSecrets);
-    expect(scan.data?.['secretsFound']).toBe(10);
+    expect(scan.data?.['secretsFound']).toBe(13);
     expect(serializeResult(scan)).toContain(maskSecret(RAW_SECRETS.malformedPackage));
     expect(serializeResult(scan)).toContain('-----BEGIN RSA PRIVATE KEY----- <redacted>');
 
@@ -1459,7 +1459,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
           { id: 'generic-secrets', version: '1.0.0' },
         ],
         evaluated: BUILTIN_RULE_COUNT,
-        matched: 32,
+        matched: 35,
         selectedRules: EXPECTED_FRONTEND_RULE_IDS,
       },
       {
@@ -1472,7 +1472,7 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
           { id: 'generic-secrets', version: '1.0.0' },
         ],
         evaluated: BUILTIN_RULE_COUNT,
-        matched: 32,
+        matched: 35,
         selectedRules: EXPECTED_FRONTEND_RULE_IDS,
       },
       {
@@ -1486,14 +1486,14 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
         args: { rules: 'frontend' },
         packs: [{ id: 'frontend', version: '1.0.0' }],
         evaluated: 17,
-        matched: 32,
+        matched: 35,
         selectedRules: EXPECTED_FRONTEND_RULE_IDS,
       },
       {
         args: { rules: ['frontend'] },
         packs: [{ id: 'frontend', version: '1.0.0' }],
         evaluated: 17,
-        matched: 32,
+        matched: 35,
         selectedRules: EXPECTED_FRONTEND_RULE_IDS,
       },
       {
@@ -1554,12 +1554,12 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
     });
     expectValidResult(scanNone);
     expect(scanNone.data).toMatchObject({
-      secretsFound: 9,
+      secretsFound: 12,
       rulePacks: [],
       rulesEvaluated: 0,
       rulesMatched: 0,
     });
-    expect(observations(scanNone)).toHaveLength(9);
+    expect(observations(scanNone)).toHaveLength(12);
     expect(conclusions(scanNone)).toHaveLength(0);
     for (const finding of scanNone.findings) expect(finding.findingType).toBe('observation');
 
@@ -1568,12 +1568,12 @@ describe('phase 3 acceptance: rules selection with default builtin packs', () =>
     });
     expectValidResult(scanFrontend);
     expect(scanFrontend.data).toMatchObject({
-      secretsFound: 9,
+      secretsFound: 12,
       rulePacks: [{ id: 'frontend', version: '1.0.0' }],
       rulesEvaluated: 17,
-      rulesMatched: 9,
+      rulesMatched: 12,
     });
-    expect(conclusions(scanFrontend)).toHaveLength(9);
+    expect(conclusions(scanFrontend)).toHaveLength(12);
     assertRuleConclusions(scanFrontend, 'frontend_secret_scan', 'frontend');
   });
 
@@ -2522,7 +2522,7 @@ describe('phase 3 acceptance: CLI end to end', () => {
     expect(result.meta.target.kind).toBe('web-frontend');
     expect(result.meta.target.adapter).toBe('frontend');
     expect(result.data?.['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
-    expect(result.data?.['rulesMatched']).toBe(32);
+    expect(result.data?.['rulesMatched']).toBe(35);
     expect(result.data?.['rulePacks']).toEqual([
       { id: 'website', version: '1.0.0' },
       { id: 'frontend', version: '1.0.0' },
@@ -2530,7 +2530,7 @@ describe('phase 3 acceptance: CLI end to end', () => {
       { id: 'server-config', version: '1.0.0' },
       { id: 'generic-secrets', version: '1.0.0' },
     ]);
-    expect(conclusions(result)).toHaveLength(32);
+    expect(conclusions(result)).toHaveLength(35);
     assertRuleConclusions(result, 'frontend_audit', 'frontend');
     expectNoRawSecrets(result, ALL_RAW_SECRETS);
   }, 15000);
@@ -2550,10 +2550,10 @@ describe('phase 3 acceptance: CLI end to end', () => {
     expect(scan.stderr).toBe('');
     const scanResult = cliResultFromJson(scan.stdout);
     expect(scanResult.meta.tool).toBe('frontend_secret_scan');
-    expect(scanResult.data?.['secretsFound']).toBe(9);
-    expect(scanResult.data?.['rulesMatched']).toBe(9);
-    expect(observations(scanResult)).toHaveLength(9);
-    expect(conclusions(scanResult)).toHaveLength(9);
+    expect(scanResult.data?.['secretsFound']).toBe(12);
+    expect(scanResult.data?.['rulesMatched']).toBe(12);
+    expect(observations(scanResult)).toHaveLength(12);
+    expect(conclusions(scanResult)).toHaveLength(12);
     expectNoRawSecrets(scanResult, ALL_RAW_SECRETS);
 
     const bundleDir = createTempDir();
@@ -2976,7 +2976,7 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
     expect(parsedAudit.meta.tool).toBe('frontend_audit');
     expect(parsedAudit.meta.target.kind).toBe('web-frontend');
     expect(parsedAudit.data?.['rulesEvaluated']).toBe(BUILTIN_RULE_COUNT);
-    expect(parsedAudit.data?.['rulesMatched']).toBe(32);
+    expect(parsedAudit.data?.['rulesMatched']).toBe(35);
     expect(parsedAudit.data?.['rulePacks']).toEqual([
       { id: 'website', version: '1.0.0' },
       { id: 'frontend', version: '1.0.0' },
@@ -2984,9 +2984,9 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
       { id: 'server-config', version: '1.0.0' },
       { id: 'generic-secrets', version: '1.0.0' },
     ]);
-    expect(conclusions(parsedAudit)).toHaveLength(32);
+    expect(conclusions(parsedAudit)).toHaveLength(35);
     const checked = assertRuleConclusions(parsedAudit, 'frontend_audit', 'frontend');
-    expect(checked.findings).toHaveLength(32);
+    expect(checked.findings).toHaveLength(35);
     expectNoRawSecrets(parsedAudit, ALL_RAW_SECRETS);
 
     const scan = await client.callTool({
@@ -2995,10 +2995,10 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
     });
     const parsedScan = expectMcpSuccess(scan);
     expect(parsedScan.meta.tool).toBe('frontend_secret_scan');
-    expect(parsedScan.data?.['secretsFound']).toBe(9);
-    expect(parsedScan.data?.['rulesMatched']).toBe(9);
-    expect(observations(parsedScan)).toHaveLength(9);
-    expect(conclusions(parsedScan)).toHaveLength(9);
+    expect(parsedScan.data?.['secretsFound']).toBe(12);
+    expect(parsedScan.data?.['rulesMatched']).toBe(12);
+    expect(observations(parsedScan)).toHaveLength(12);
+    expect(conclusions(parsedScan)).toHaveLength(12);
     expectNoRawSecrets(parsedScan, ALL_RAW_SECRETS);
 
     const none = await client.callTool({
@@ -3018,8 +3018,8 @@ describe('phase 3 acceptance: MCP stdio end to end', () => {
     const parsedSelected = expectMcpSuccess(selected);
     expect(parsedSelected.data?.['rulePacks']).toEqual([{ id: 'frontend', version: '1.0.0' }]);
     expect(parsedSelected.data?.['rulesEvaluated']).toBe(17);
-    expect(parsedSelected.data?.['rulesMatched']).toBe(32);
-    expect(conclusions(parsedSelected)).toHaveLength(32);
+    expect(parsedSelected.data?.['rulesMatched']).toBe(35);
+    expect(conclusions(parsedSelected)).toHaveLength(35);
   }, 15000);
 
   it('tools/call electron_audit returns valid structured results for electron-app and asar-archive', async () => {

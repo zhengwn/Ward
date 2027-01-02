@@ -1334,6 +1334,18 @@ describe('electronRulePack defensive handling of malformed fact data', () => {
 describe('electronRulePack secret safety', () => {
   const RAW_SENTINEL = 'RAW_SUPER_SECRET_VALUE_123456789';
 
+  it('does not elevate short values masked as <redacted> to generic-assignment conclusions', () => {
+    const observation = observationFor(FACT_KINDS.ELECTRON_SECRET, 'obs:secret-short');
+    const fact = ruleFact(FACT_KINDS.ELECTRON_SECRET, 'obs:secret-short', {
+      ...GENERIC_SECRET,
+      maskedValue: '<redacted>',
+      keyName: 'password',
+    });
+    const output = run([fact], [observation]);
+    expect(output.conclusions).toEqual([]);
+    expect(output.rulesMatched).toBe(0);
+  });
+
   it('only carries masked values even when a fact payload has extra raw fields', () => {
     const observation = observationFor(FACT_KINDS.ELECTRON_SECRET, 'obs:secret-generic');
     const factData = {

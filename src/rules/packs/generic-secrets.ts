@@ -218,7 +218,7 @@ export const genericSecretsRulePack: RulePack = {
       id: 'generic-secrets.generic-assignment',
       title: 'Sensitive-key assignment with a literal secret found in file',
       description:
-        'A sensitive key such as api_key, token, secret, password or client_secret was assigned a non-placeholder literal value in the scanned file. Although heuristic, such assignments often indicate embedded credentials that should be reviewed and rotated.',
+        'A sensitive key such as api_key, token, secret, password or client_secret was assigned a non-placeholder literal value in the scanned file (benign identifier-like or same-key values such as a plain authentication/password word are filtered out). Although heuristic, such assignments often indicate embedded credentials that should be reviewed and rotated.',
       kind: 'generic-secrets.generic-assignment',
       severity: 'medium',
       cwe: ['CWE-798'],
@@ -257,7 +257,7 @@ export const genericSecretsRulePack: RulePack = {
       limitations: [
         'Heuristic pattern with a moderate false-positive rate: configuration keys, example values and non-secret constants assigned to sensitive names can match.',
         'Short values masked as <redacted> are intentionally not elevated to conclusions by this rule; inspect the backing observation manually.',
-        'Placeholders, environment references (${...}, $(...), $VAR), numeric/boolean unquoted values and already-masked values are filtered by the detector, but test fixtures and documentation examples can still be reported.',
+        'Placeholders, environment references (${...}, $(...), $VAR), numeric/boolean unquoted values, already-masked values and long benign identifier-like or same-key values (for example authentication, document.cookie, password) are filtered by the detector, but test fixtures and documentation examples can still be reported.',
         'The value is masked and never validated against any service.',
       ],
     },

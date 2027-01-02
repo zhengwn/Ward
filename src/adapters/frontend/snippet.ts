@@ -18,7 +18,9 @@ function clampIndex(text: string, index: number): number {
  * characters by default).
  */
 export function sanitizeErrorText(message: string, maxLength = 200): string {
-  const singleLine = redactSecretsInText(message).replace(/\s+/g, ' ').trim();
+  const singleLine = redactSecretsInText(message, { extendedAssignments: true })
+    .replace(/\s+/g, ' ')
+    .trim();
   return boundText(singleLine, maxLength);
 }
 
@@ -38,7 +40,7 @@ export function maskedSnippetAt(
   let lineEnd = clamped;
   while (lineEnd < text.length && text.charCodeAt(lineEnd) !== 10) lineEnd += 1;
   const rawLine = text.slice(lineStart, lineEnd).replace(/\r$/, '').trim();
-  const redacted = redactSecretsInText(rawLine);
+  const redacted = redactSecretsInText(rawLine, { extendedAssignments: true });
   if (redacted.length <= maxLength) return redacted;
   if (maxLength <= 6) return redacted.slice(0, maxLength);
   const relative = Math.max(0, Math.min(clamped - lineStart, redacted.length));

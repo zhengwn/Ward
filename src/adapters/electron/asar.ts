@@ -81,7 +81,7 @@ function errorMessage(error: unknown): string {
 
 /** Bound and secret-redact an entry name/path before including it in errors. */
 function safeLabel(value: string, maxLength: number): string {
-  return boundText(redactSecretsInText(value), maxLength);
+  return boundText(redactSecretsInText(value, { extendedAssignments: true }), maxLength);
 }
 
 async function readExact(handle: FileHandle, buffer: Buffer, position: number): Promise<number> {
@@ -356,7 +356,7 @@ async function parseAsarHandle(handle: FileHandle, archiveSize: number): Promise
       );
     }
     throw new AsarFormatError(
-      `ASAR header is not valid JSON: ${redactSecretsInText(boundText(errorMessage(error), 160))}`,
+      `ASAR header is not valid JSON: ${redactSecretsInText(boundText(errorMessage(error), 160), { extendedAssignments: true })}`,
       'invalid-json',
     );
   }

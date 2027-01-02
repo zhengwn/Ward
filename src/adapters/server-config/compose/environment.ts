@@ -1,4 +1,4 @@
-import { maskSecret } from '../../shared/secrets.js';
+import { findSecretsInText, maskSecret } from '../../shared/secrets.js';
 import { lineTextAt } from '../../shared/text.js';
 import { isPlaceholderValue, isSensitiveKey, redactAndBoundText } from '../common.js';
 import type { EnvVariable } from '../env-file.js';
@@ -102,6 +102,32 @@ export interface EnvironmentContext {
   addLimitation(text: string): void;
 }
 
+interface EnvSecretMatch {
+  keyName: string;
+  maskedValue: string;
+}
+
+/**
+ * Detect a plaintext secret in a Compose environment/env_file entry. Sensitive
+ * key names keep their existing key-based masking; any other key is checked
+ * against the shared curated value patterns (Stripe/GitHub/AWS/Google keys,
+ * Slack tokens, JWTs and private-key headers) so values such as
+ * `STRIPE_KEY=sk_live_...` are reported like Dockerfile/systemd assignments.
+ */
+function detectEnvSecret(key: string, rawValue: string): EnvSecretMatch | null {
+  if (rawValue.trim().length === 0) return null;
+  if (isPlaceholderValue(rawValue)) return null;
+  if (isSensitiveKey(key)) {
+    return { keyName: redactAndBoundText(key, 200), maskedValue: maskSecret(rawValue) };
+  }
+  const match = findSecretsInText(rawValue)[0];
+  if (match === undefined) return null;
+  return {
+    keyName: redactAndBoundText(match.keyName ?? match.patternId, 200),
+    maskedValue: match.maskedValue,
+  };
+}
+
 function analyzeEnvFile(
   file: ResolvedEnvFile,
   serviceName: string,
@@ -110,14 +136,13 @@ function analyzeEnvFile(
 ): void {
   const { source: envSource, variables } = file;
   for (const variable of variables) {
-    if (!isSensitiveKey(variable.key)) continue;
-    if (variable.rawValue.trim().length === 0) continue;
-    if (isPlaceholderValue(variable.rawValue)) continue;
+    const secret = detectEnvSecret(variable.key, variable.rawValue);
+    if (secret === null) continue;
     const dedupeKey = envSource.relativePath + '\u0000' + variable.key;
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
-    const maskedValue = maskSecret(variable.rawValue);
-    const keyName = redactAndBoundText(variable.key, 200);
+    const maskedValue = secret.maskedValue;
+    const keyName = secret.keyName;
     const lineText = lineTextAt(envSource.content, variable.line);
     const snippet =
       variable.rawValue.length > 0 && lineText.includes(variable.rawValue)
@@ -153,11 +178,11 @@ export function analyzeEnvironment(
   emit: EmitFinding,
 ): void {
   for (const envEntry of model.envEntries) {
-    if (!isSensitiveKey(envEntry.key)) continue;
-    if (envEntry.rawValue === null || envEntry.rawValue.trim().length === 0) continue;
-    if (isPlaceholderValue(envEntry.rawValue)) continue;
-    const maskedValue = maskSecret(envEntry.rawValue);
-    const keyName = redactAndBoundText(envEntry.key, 200);
+    if (envEntry.rawValue === null) continue;
+    const secret = detectEnvSecret(envEntry.key, envEntry.rawValue);
+    if (secret === null) continue;
+    const maskedValue = secret.maskedValue;
+    const keyName = secret.keyName;
     const position = envEntry.keyOrigin.position;
     const snippet = safeSecretSnippet(
       envEntry.keyOrigin.source.content,

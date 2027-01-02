@@ -286,7 +286,7 @@ export const composeRules: Rule[] = [
     id: 'server-config.compose.plaintext-secret',
     title: 'Secret value is hardcoded in the Compose file',
     description:
-      'A Compose service environment entry assigns a literal value to a secret-like key (password, token, API key or private key). Compose files are commonly committed to source control, so the credential must be treated as exposed.',
+      'A Compose service environment entry (or resolved env_file assignment) assigns a literal value to a secret-like key (password, token, API key or private key) or contains a curated secret value pattern (cloud provider key, API token, JWT or private-key block). Compose files are commonly committed to source control, so the credential must be treated as exposed.',
     kind: 'server-config.compose.plaintext-secret',
     severity: 'high',
     cwe: ['CWE-798'],
@@ -315,12 +315,12 @@ export const composeRules: Rule[] = [
     verification: {
       status: 'unverified',
       method:
-        'Matched sensitive environment keys with non-placeholder literal values in the Compose YAML; only the key name and masked value are recorded and the secret is never validated.',
+        'Matched sensitive environment keys with non-placeholder literal values and curated secret value patterns in Compose service environment or resolved env_file assignments; only the key or pattern name and masked value are recorded and the secret is never validated.',
     },
     limitations: [
-      'Heuristic detection: test values, examples and public configuration values assigned to secret-like keys can be reported, and the value is masked and never validated.',
-      'Static YAML inspection only: values supplied through environment substitution, `env_file` or external secret stores are not resolved or reported.',
-      'Secrets passed as command arguments or built at runtime may not match the detector.',
+      'Heuristic detection: test values, examples and public configuration values assigned to secret-like keys or matching a curated value pattern can be reported, and the value is masked and never validated.',
+      'Static local inspection only: values supplied through environment substitution or external secret stores are not resolved or reported; env_file and extends are resolved only inside the target root.',
+      'Secrets passed as command arguments or built at runtime, or encoded/split values, may not match the detector.',
     ],
   },
   {

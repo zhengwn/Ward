@@ -114,7 +114,7 @@ function lineSnippet(content: string, index: number, maxLength = 200): string {
   let end = clamped;
   while (end < content.length && content.charCodeAt(end) !== 10) end += 1;
   const rawLine = content.slice(start, end).replace(/\r$/, '').trim();
-  return boundText(redactSecretsInText(rawLine), maxLength);
+  return boundText(redactSecretsInText(rawLine, { extendedAssignments: true }), maxLength);
 }
 
 interface LocatedEvidence {
@@ -198,7 +198,12 @@ function collectWebPreferences(sources: ScannedSource[], bucket: Bucket): number
       }
       const preloadMatch = PRELOAD_REGEX.exec(body);
       const preload =
-        preloadMatch === null ? null : boundText(redactSecretsInText(preloadMatch[2] ?? ''), 256);
+        preloadMatch === null
+          ? null
+          : boundText(
+              redactSecretsInText(preloadMatch[2] ?? '', { extendedAssignments: true }),
+              256,
+            );
       count += 1;
       const id = 'electron_audit:obs:web-preferences-' + String(count);
       const located = locationEvidence(
@@ -326,10 +331,15 @@ function collectCsp(sources: ScannedSource[], bucket: Bucket): number {
     }
     const rawContent = csp.attributes.get('content') ?? null;
     const boundedContent =
-      rawContent === null ? null : boundText(redactSecretsInText(rawContent), 512);
+      rawContent === null
+        ? null
+        : boundText(redactSecretsInText(rawContent, { extendedAssignments: true }), 512);
     const hasUnsafeInline = rawContent !== null && /\bunsafe-inline\b/i.test(rawContent);
     const hasWildcard = rawContent !== null && cspHasWildcard(rawContent);
-    const snippet = boundText(redactSecretsInText(csp.text.replace(/\s+/g, ' ').trim()), 200);
+    const snippet = boundText(
+      redactSecretsInText(csp.text.replace(/\s+/g, ' ').trim(), { extendedAssignments: true }),
+      200,
+    );
     const located = locationEvidence(
       source,
       csp.index,
@@ -452,7 +462,10 @@ function collectContextBridge(sources: ScannedSource[], bucket: Bucket): number 
     const bridgeRegex = new RegExp(CONTEXT_BRIDGE_REGEX.source, CONTEXT_BRIDGE_REGEX.flags);
     let match: RegExpExecArray | null;
     while ((match = bridgeRegex.exec(source.content)) !== null) {
-      const apiName = boundText(redactSecretsInText(match[2] ?? ''), 120);
+      const apiName = boundText(
+        redactSecretsInText(match[2] ?? '', { extendedAssignments: true }),
+        120,
+      );
       const openParen = source.content.indexOf('(', match.index);
       const callText = extractBoundedCall(source.content, openParen, 600);
       const secondArgument = secondArgumentText(callText);
@@ -582,7 +595,10 @@ function collectOpenExternal(sources: ScannedSource[], bucket: Bucket): number {
       const literalValue = literalStringValue(rawArgument);
       const isLiteral = literalValue !== null;
       const literalUrlScheme = literalValue === null ? null : urlSchemeOf(literalValue);
-      const argument = boundText(redactSecretsInText(rawArgument), 200);
+      const argument = boundText(
+        redactSecretsInText(rawArgument, { extendedAssignments: true }),
+        200,
+      );
       count += 1;
       const id = 'electron_audit:obs:open-external-' + String(count);
       const located = locationEvidence(
@@ -792,7 +808,7 @@ function collectAutoUpdate(sources: ScannedSource[], bucket: Bucket): number {
   for (const source of sources) {
     const candidate = firstFeedUrlCandidate(source.content);
     if (candidate === null) continue;
-    feedUrl = boundText(redactSecretsInText(candidate), 256);
+    feedUrl = boundText(redactSecretsInText(candidate, { extendedAssignments: true }), 256);
     const lower = candidate.toLowerCase();
     feedScheme = lower.startsWith('https://')
       ? 'https'
@@ -869,7 +885,10 @@ function collectSecrets(sources: ScannedSource[], bucket: Bucket): SecretCollect
       noteCap();
       continue;
     }
-    const scan = scanSecretsInText(source.content, { maxMatches: remaining });
+    const scan = scanSecretsInText(source.content, {
+      maxMatches: remaining,
+      extendedAssignments: true,
+    });
     if (scan.mergedPrivateKeyHeaders > 0) {
       mergedPrivateKeyHeaders += scan.mergedPrivateKeyHeaders;
       truncated = true;
@@ -940,7 +959,9 @@ function readRedactedString(
   maxLength: number,
 ): string | null {
   const value = recordObject[key];
-  return typeof value === 'string' ? boundText(redactSecretsInText(value), maxLength) : null;
+  return typeof value === 'string'
+    ? boundText(redactSecretsInText(value, { extendedAssignments: true }), maxLength)
+    : null;
 }
 
 function dependencySpecifier(recordObject: Record<string, unknown>, name: string): string | null {
@@ -953,7 +974,9 @@ function dependencySpecifier(recordObject: Record<string, unknown>, name: string
     const deps = recordObject[scope];
     if (!isPlainObject(deps)) continue;
     const value = deps[name];
-    if (typeof value === 'string') return boundText(redactSecretsInText(value), 120);
+    if (typeof value === 'string') {
+      return boundText(redactSecretsInText(value, { extendedAssignments: true }), 120);
+    }
   }
   return null;
 }
@@ -961,13 +984,19 @@ function dependencySpecifier(recordObject: Record<string, unknown>, name: string
 function collectPackageObservation(sources: ScannedSource[]): PackageObservationResult {
   const source = sources.find((candidate) => candidate.entryPath === 'package.json');
   if (source === undefined) return { observation: null, parseError: null };
-  const snippet = boundText(redactSecretsInText(source.content), 200);
+  const snippet = boundText(
+    redactSecretsInText(source.content, { extendedAssignments: true }),
+    200,
+  );
   let parseError: string | null = null;
   let parsed: unknown = null;
   try {
     parsed = JSON.parse(source.content);
   } catch (error) {
-    parseError = boundText(redactSecretsInText(errorMessage(error)), 200);
+    parseError = boundText(
+      redactSecretsInText(errorMessage(error), { extendedAssignments: true }),
+      200,
+    );
   }
   if (parseError === null && !isPlainObject(parsed)) {
     parsed = null;
@@ -1055,12 +1084,18 @@ export function analyzeSources(sources: ScannedSource[]): ElectronAnalysis {
     ...autoUpdateBucket.facts,
     ...secretBucket.facts,
   ];
-  return redactSecretsInJsonValue({
-    observations,
-    facts,
-    counts,
-    packageParseError: packaged.parseError,
-    truncated: secretCollection.truncated,
-    limitations: secretCollection.limitations,
-  });
+  return redactSecretsInJsonValue(
+    {
+      observations,
+      facts,
+      counts,
+      packageParseError: packaged.parseError,
+      truncated: secretCollection.truncated,
+      limitations: secretCollection.limitations,
+    },
+    {
+      extendedAssignments: true,
+      preserveKeys: ['id', 'observationId', 'references'],
+    },
+  );
 }
