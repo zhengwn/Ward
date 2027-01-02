@@ -21,6 +21,8 @@ const TOOL_NAME = 'generic_strings_extract';
 const SECRET_SCAN_TOOL_NAME = 'generic_secret_scan';
 const TARGET_KIND = 'generic-file';
 const CHUNK_SIZE = 64 * 1024;
+const PEM_LOOKBACK_BYTES = 64 * 1024;
+const PEM_MARKER_LOOKAHEAD_CHARS = 256;
 const TITLE_VALUE_LIMIT = 60;
 const SNIPPET_LIMIT = 200;
 const DEFAULT_MIN_LENGTH = 4;
@@ -34,13 +36,13 @@ const extractTool: ToolDescriptor = {
   description:
     'Extract printable ASCII runs (0x20-0x7E) or UTF-16LE ASCII runs (printable char followed by 0x00) from any regular file with byte-offset evidence. Use it to triage unknown files and locate embedded flags, URLs, file paths, error messages, format markers or credential-like strings. Each matching string becomes one observation finding; extracted strings are secret-aware masked before output so raw secrets never appear in results. For classified secret scanning with masked offset/line evidence use generic_secret_scan.',
   returns:
-    'findings[].data = { value: string (secret-aware masked; matched secrets are replaced with the shared mask forms such as first 4 characters + … + last 2 characters or <redacted>), offset: number (absolute byte offset), length: number (raw run length in bytes, unchanged by masking), encoding: "ascii" | "utf16le", redacted?: true (present when the string was masked), secretPatternIds?: string[] (distinct shared pattern ids that matched, bounded; empty when only URL credentials were redacted) }; findings[].evidence[0] = { kind: "string", source (secret-redacted label), offset, length, snippet (secret-aware masked, bounded to <= 200 chars), note }. output.data = { scannedBytes (bytes scanned inside the requested range offset..offset+limit, NOT an absolute file position), returned, truncated, encoding, minLength }; output.summary = count of returned strings. Non-secret strings are returned unchanged. There is no argument or environment switch to return raw secrets: offset and length still locate the original bytes for independent inspection. When output.data.truncated is true, the truncation limitation reports the absolute byte offset after which more matches may exist: continue with offset = that absolute byte offset + 1, or narrow with pattern/maxResults.',
+    'findings[].data = { value: string (secret-aware masked; matched secrets are replaced with the shared mask forms such as first 4 characters + … + last 2 characters or <redacted>), offset: number (absolute byte offset), length: number (raw run length in bytes, unchanged by masking), encoding: "ascii" | "utf16le", redacted?: true (present when the string was masked), secretPatternIds?: string[] (distinct shared pattern ids that matched, bounded; empty when only URL credentials or redaction-only benign sensitive-key assignments were masked) }; findings[].evidence[0] = { kind: "string", source (secret-redacted label), offset, length, snippet (secret-aware masked, bounded to <= 200 chars), note }. output.data = { scannedBytes (bytes scanned inside the requested range offset..offset+limit, NOT an absolute file position), returned, truncated, encoding, minLength }; output.summary = count of returned strings. Strings with no secret or sensitive-key match under the redaction policy are returned unchanged. There is no argument or environment switch to return raw secrets: offset and length still locate the original bytes for independent inspection. When output.data.truncated is true, the truncation limitation reports the absolute byte offset after which more matches may exist: continue with offset = that absolute byte offset + 1, or narrow with pattern/maxResults.',
   readOnly: true,
   limitations: [
     'Reads raw bytes only; strings produced by compression, encryption or custom encodings are not decoded.',
     'Only ASCII printable runs (0x20-0x7E) and UTF-16LE ASCII runs are recognized; UTF-8 multibyte text and other encodings are not decoded into Unicode.',
     'No semantic, cross-reference or disassembly analysis is performed; findings are raw string matches only.',
-    'Extracted strings are secret-aware masked before output with the shared detectors and redactors (curated secret patterns, sensitive-key assignments including extendedAssignments, URL userinfo/query credentials and private-key blocks): raw secret values never appear in findings, evidence, titles, snippets or errors, and no CLI/MCP argument or environment variable returns raw secrets. data.redacted is true for masked strings with data.secretPatternIds listing the distinct matched shared pattern ids (bounded; empty when only URL credentials were redacted); offset and length still refer to the original raw bytes. Masked values collapse to first 4 characters + … (U+2026) + last 2 characters (length >= 10) or <redacted>, private-key blocks to their BEGIN header + <redacted>, snippets are masked then bounded to <= 200 characters, and source/title/error labels are redacted. Private-key body/END lines are masked while a BEGIN header is in the scanned range; a scan starting inside a PEM body without seeing its BEGIN header, or secrets split across non-printable separators or hidden in non-ASCII encodings, are not detected, and detection is deterministic static pattern matching with possible false positives/negatives (no secret is ever validated or used).',
+    'Extracted strings are secret-aware masked before output with the shared detectors and redactors (curated secret patterns, sensitive-key assignments including extendedAssignments, URL userinfo/query credentials and private-key blocks), plus an adapter-local supplementary pass for escaped-quote/escaped-key and nested JSON assignment forms and unterminated escaped values: raw secret values never appear in findings, evidence, titles, snippets or errors, and no CLI/MCP argument or environment variable returns raw secrets. Redaction is conservative (matching shared redaction mode): every non-placeholder value under a sensitive key is masked, including benign long identifier-like/same-key literals that detection-level noise filtering skips for generic_secret_scan, so data.redacted is true for masked strings with data.secretPatternIds listing the distinct matched shared pattern ids (bounded; empty when only URL credentials or redaction-only benign assignments were masked); offset and length still refer to the original raw bytes. Masked values collapse to first 4 characters + … (U+2026) + last 2 characters (length >= 10) or <redacted>, private-key blocks to their BEGIN header + <redacted>, snippets are masked then bounded to <= 200 characters, and source/title/error labels are redacted. Private-key body/END lines are masked while a BEGIN header is within the scanned range or a bounded 64 KiB lookback before a positive offset (including UTF-16LE); a BEGIN header farther than the lookback, secrets split across non-printable separators, or secrets hidden in non-ASCII encodings are not detected, and detection is deterministic static pattern matching with possible false positives/negatives (no secret is ever validated or used).',
   ],
   inputSchema: {
     type: 'object',
@@ -151,21 +153,29 @@ interface LocalMaskSpan {
   escaped: boolean;
 }
 
-const LOCAL_ASSIGNMENT_KEY_SOURCE =
-  '(?<![A-Za-z0-9_.])(?:"([A-Za-z_][A-Za-z0-9_.-]*)"|\'([A-Za-z_][A-Za-z0-9_.-]*)\'|([A-Za-z_][A-Za-z0-9_.-]*))([ \\t]*[:=][ \\t]*)';
+const LOCAL_ASSIGNMENT_KEY_REGEX =
+  /(?<![A-Za-z0-9_.])(?:\\"([A-Za-z_][A-Za-z0-9_.-]*)\\"|\\'([A-Za-z_][A-Za-z0-9_.-]*)\\'|"([A-Za-z_][A-Za-z0-9_.-]*)"|'([A-Za-z_][A-Za-z0-9_.-]*)'|([A-Za-z_][A-Za-z0-9_.-]*))([ \t]*[:=][ \t]*)/g;
 const UNQUOTED_VALUE_STOP = /[\s"'`,;&|<>]/;
 
 function isUnquotedValueChar(char: string): boolean {
   return char.length > 0 && !UNQUOTED_VALUE_STOP.test(char);
 }
 
+function escapedQuoteOpening(raw: string, start: number): string {
+  if (raw.startsWith('\\"', start)) return '\\"';
+  if (raw.startsWith("\\'", start)) return "\\'";
+  return '';
+}
+
 function parseAssignmentValue(raw: string, start: number): ParsedAssignmentValue | null {
   if (start >= raw.length) return null;
-  if (raw.startsWith('\\"', start)) {
+  const escapedOpen = escapedQuoteOpening(raw, start);
+  if (escapedOpen !== '') {
+    const quoteChar = escapedOpen.charAt(1);
     let index = start + 2;
     let close = -1;
     while (index < raw.length - 1) {
-      if (raw.charAt(index) === '\\' && raw.charAt(index + 1) === '"') {
+      if (raw.charAt(index) === '\\' && raw.charAt(index + 1) === quoteChar) {
         let precedingBackslashes = 0;
         let back = index - 1;
         while (back >= start + 2 && raw.charAt(back) === '\\') {
@@ -179,14 +189,25 @@ function parseAssignmentValue(raw: string, start: number): ParsedAssignmentValue
       }
       index += 1;
     }
-    if (close < 0) return null;
+    if (close < 0) {
+      // Unterminated escaped-quote value (e.g. `password = \"secret`): mask
+      // the rest of the run so the raw value cannot leak after a missing quote.
+      return {
+        kind: 'escaped',
+        valueStart: start,
+        valueEnd: raw.length,
+        rawValue: raw.slice(start + 2),
+        quoteOpen: escapedOpen,
+        quoteClose: '',
+      };
+    }
     return {
       kind: 'escaped',
       valueStart: start,
       valueEnd: close + 2,
       rawValue: raw.slice(start + 2, close),
-      quoteOpen: '\\"',
-      quoteClose: '\\"',
+      quoteOpen: escapedOpen,
+      quoteClose: escapedOpen,
     };
   }
   const first = raw.charAt(start);
@@ -254,10 +275,10 @@ function isSensitiveAssignmentKey(key: string, cache: Map<string, boolean>): boo
 function collectLocalMaskSpans(raw: string, keyCache: Map<string, boolean>): LocalMaskSpan[] {
   const spans: LocalMaskSpan[] = [];
   const activeRanges: Array<{ start: number; end: number }> = [];
-  const keyRegex = new RegExp(LOCAL_ASSIGNMENT_KEY_SOURCE, 'g');
+  const keyRegex = new RegExp(LOCAL_ASSIGNMENT_KEY_REGEX.source, 'g');
   let found: RegExpExecArray | null;
   while ((found = keyRegex.exec(raw)) !== null) {
-    const key = found[1] ?? found[2] ?? found[3];
+    const key = found[1] ?? found[2] ?? found[3] ?? found[4] ?? found[5];
     if (key === undefined) continue;
     const candidateStart = found.index;
     const valueStart = found.index + found[0].length;
@@ -278,8 +299,11 @@ function collectLocalMaskSpans(raw: string, keyCache: Map<string, boolean>): Loc
       (span) => candidateStart < span.end && parsed.valueEnd > span.start,
     );
     if (overlaps) continue;
-    if (parsed.kind === 'escaped') {
-      const normalizedProbe = `${raw.slice(candidateStart, parsed.valueStart)}"${parsed.rawValue}"`;
+    const escapedKey = raw.charAt(candidateStart) === '\\';
+    if (parsed.kind === 'escaped' || escapedKey) {
+      // Normalize the assignment probe so the shared redactor evaluates the
+      // actual key/value (escaped-key forms are not parsed by its regex).
+      const normalizedProbe = `${key} = "${parsed.rawValue}"`;
       const maskable =
         redactSecretsInText(normalizedProbe, { extendedAssignments: true }) !== normalizedProbe;
       const replacement = maskable
@@ -393,6 +417,52 @@ function sanitizeExtractValue<T>(value: T): T {
     return result as T;
   }
   return value;
+}
+
+async function readRange(handle: FileHandle, start: number, end: number): Promise<Buffer> {
+  const length = Math.max(0, end - start);
+  if (length === 0) return Buffer.alloc(0);
+  const buffer = Buffer.allocUnsafe(length);
+  let filled = 0;
+  while (filled < length) {
+    const { bytesRead } = await handle.read(buffer, filled, length - filled, start + filled);
+    if (bytesRead <= 0) break;
+    filled += bytesRead;
+  }
+  return buffer.subarray(0, filled);
+}
+
+/**
+ * Determine whether a positive-offset scan starts inside a private-key block
+ * by reading a bounded prefix before rangeStart. The lookback also reads a
+ * small lookahead so a marker straddling rangeStart is attributed before the
+ * main scan (whose first run would otherwise miss the complete header).
+ */
+async function computeInitialPrivateKeyState(
+  handle: FileHandle,
+  fileSize: number,
+  rangeStart: number,
+  encoding: Encoding,
+  state: PrivateKeyState,
+): Promise<void> {
+  if (rangeStart <= 0) return;
+  let lookbackStart = Math.max(0, rangeStart - PEM_LOOKBACK_BYTES);
+  if (encoding === 'utf16le' && lookbackStart % 2 !== 0) lookbackStart -= 1;
+  const lookaheadBytes =
+    encoding === 'utf16le' ? PEM_MARKER_LOOKAHEAD_CHARS * 2 : PEM_MARKER_LOOKAHEAD_CHARS;
+  const readEnd = Math.min(fileSize, rangeStart + lookaheadBytes);
+  const buffer = await readRange(handle, lookbackStart, readEnd);
+  const text = encoding === 'utf16le' ? buffer.toString('utf16le') : buffer.toString('latin1');
+  const prefixChars =
+    encoding === 'utf16le'
+      ? Math.floor((rangeStart - lookbackStart) / 2)
+      : rangeStart - lookbackStart;
+  const regex = new RegExp(PRIVATE_KEY_MARKER_REGEX.source, 'g');
+  let found: RegExpExecArray | null;
+  while ((found = regex.exec(text)) !== null) {
+    if (found.index >= prefixChars) break;
+    state.inside = found[0].startsWith('-----BEGIN ');
+  }
 }
 
 function readIntegerArg(args: JsonObject, key: string, fallback: number): number {
@@ -698,6 +768,7 @@ async function executeExtract(context: ToolContext): Promise<ToolOutput> {
     rangeStart = Math.min(offset, fileSize);
     const rangeEnd = limit !== undefined ? Math.min(fileSize, rangeStart + limit) : fileSize;
     const privateKeyState: PrivateKeyState = { inside: false };
+    await computeInitialPrivateKeyState(handle, fileSize, rangeStart, encoding, privateKeyState);
     outcome =
       encoding === 'utf16le'
         ? await scanUtf16le(

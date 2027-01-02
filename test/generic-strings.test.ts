@@ -651,6 +651,74 @@ describe('generic-strings adapter', () => {
     }
   });
 
+  it('masks escaped-key JSON assignments and unterminated escaped-quote values', async () => {
+    const escapedKeyJson = String.raw`{\"password\":\"SuperSecret12345\"}`;
+    const nestedJson = String.raw`data: "{\"password\":\"NestedJsonSecret12345\"}"`;
+    const unterminated = String.raw`password = \"UnterminatedSecret12345`;
+    const unterminatedJson = String.raw`{\"api_key\":\"MissingCloseSecret12345`;
+    const rawStrings = [escapedKeyJson, nestedJson, unterminated, unterminatedJson, 'plain'];
+    const content = Buffer.from(rawStrings.join('\u0000'), 'latin1');
+    const targetPath = writeTarget('escaped-json-secrets.bin', content);
+    const result = await runExtract(targetPath, { minLength: 1 });
+
+    const expectedValues = [
+      '{\\"password\\":\\"Supe\u202645\\"}',
+      'data: "{\\"password\\":\\"Nest\u202645\\"}"',
+      'password = \\"Unte\u202645',
+      '{\\"api_key\\":\\"Miss\u202645',
+      'plain',
+    ];
+    expect(result.findings.map((finding) => (finding.data as { value: string }).value)).toEqual(
+      expectedValues,
+    );
+    for (let index = 0; index < expectedValues.length; index += 1) {
+      const raw = rawStrings[index]!;
+      const finding = result.findings[index]!;
+      const offset = content.indexOf(Buffer.from(raw, 'latin1'));
+      if (index === expectedValues.length - 1) {
+        expect(finding.data).toEqual({
+          value: 'plain',
+          offset,
+          length: 5,
+          encoding: 'ascii',
+        });
+      } else {
+        expect(finding.data).toMatchObject({
+          offset,
+          length: raw.length,
+          redacted: true,
+          secretPatternIds: ['generic-assignment'],
+        });
+      }
+    }
+    const serialized = serializeResult(result);
+    for (const raw of [
+      'SuperSecret12345',
+      'NestedJsonSecret12345',
+      'UnterminatedSecret12345',
+      'MissingCloseSecret12345',
+    ]) {
+      expect(serialized).not.toContain(raw);
+    }
+  });
+
+  it('conservatively masks benign-looking sensitive-key assignments in extract output', async () => {
+    const benign = 'auth: "authentication"';
+    const targetPath = writeTarget('benign-assignment.bin', Buffer.from(benign));
+    const result = await runExtract(targetPath);
+    expect(result.findings[0]?.data).toEqual({
+      value: 'auth: "auth\u2026on"',
+      offset: 0,
+      length: benign.length,
+      encoding: 'ascii',
+      redacted: true,
+      secretPatternIds: [],
+    });
+    const serialized = serializeResult(result);
+    expect(serialized).toContain('auth: \\"auth\u2026on\\"');
+    expect(serialized).not.toContain('auth: "authentication"');
+  });
+
   it('masks secrets across chunk boundaries, UTF-16LE encodings and segmented reads', async () => {
     const stripeSecret = 'sk_live_' + 'ChunkBoundaryKey1234567890';
     const githubToken = 'ghp_' + 'ChunkBoundaryToken1234567890AB';
@@ -784,6 +852,114 @@ describe('generic-strings adapter', () => {
     ]);
     expect(serializeResult(filtered)).not.toContain(bodyOne);
     expect(serializeResult(filtered)).not.toContain(bodyTwo);
+  });
+
+  it('masks private-key bodies from every positive-offset PEM segment', async () => {
+    const header = '-----BEGIN RSA PRIVATE KEY-----';
+    const bodyOne = 'MIIEowIBAAKCAQEA1234567890abcdefghijklmnopqrstuvwxyzABCDEF';
+    const bodyTwo = 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=';
+    const footer = '-----END RSA PRIVATE KEY-----';
+    const plain = 'plain-tail-after';
+    const content = Buffer.from([header, bodyOne, bodyTwo, footer, plain].join('\n'), 'latin1');
+    const targetPath = writeTarget('segmented-key.pem', content);
+    const bodyStart = header.length + 1;
+    const bodyTwoStart = bodyStart + bodyOne.length + 1;
+    const footerStart = bodyTwoStart + bodyTwo.length + 1;
+    const plainStart = footerStart + footer.length + 1;
+
+    const full = await runExtract(targetPath);
+    expect(full.findings.map((finding) => (finding.data as { value: string }).value)).toEqual([
+      `${header} <redacted>`,
+      '<redacted>',
+      '<redacted>',
+      '<redacted>',
+      plain,
+    ]);
+    const fullSerialized = serializeResult(full);
+    for (const secretPart of [bodyOne, bodyTwo, footer]) {
+      expect(fullSerialized).not.toContain(secretPart);
+    }
+
+    for (const [offset, expectedCount, expectFooterMasked] of [
+      [bodyStart, 4, true],
+      [bodyTwoStart, 3, true],
+      [bodyStart + 5, 4, true],
+      [footerStart, 2, true],
+      [plainStart, 1, false],
+    ] as Array<[number, number, boolean]>) {
+      const segment = await runExtract(targetPath, { offset, minLength: 1 });
+      expect(segment.findings, `offset ${String(offset)}`).toHaveLength(expectedCount);
+      const values = segment.findings.map((finding) => (finding.data as { value: string }).value);
+      const serialized = serializeResult(segment);
+      expect(serialized).not.toContain(bodyOne);
+      expect(serialized).not.toContain(bodyTwo);
+      if (expectFooterMasked) {
+        expect(serialized).not.toContain(footer);
+        expect(values.at(-1)).toBe(plain);
+        expect(values.slice(0, -1).every((value) => value === '<redacted>')).toBe(true);
+        for (const finding of segment.findings.slice(0, -1)) {
+          expect(finding.data).toMatchObject({
+            redacted: true,
+            secretPatternIds: ['private-key'],
+          });
+          expect(finding.evidence[0]?.snippet).toBe('<redacted>');
+        }
+      } else {
+        expect(values).toEqual([plain]);
+        expect(segment.findings[0]?.data).toEqual({
+          value: plain,
+          offset: plainStart,
+          length: plain.length,
+          encoding: 'ascii',
+        });
+      }
+    }
+
+    // Following the maxResults continuation hint from the header lands inside
+    // the body and must still mask the body, footer and keep the plain tail.
+    const first = await runExtract(targetPath, { maxResults: 1, minLength: 1 });
+    expect(first.findings[0]?.data).toMatchObject({
+      value: `${header} <redacted>`,
+      redacted: true,
+      secretPatternIds: ['private-key'],
+    });
+    const continued = await runExtract(targetPath, {
+      offset: truncationOffset(first) + 1,
+      minLength: 1,
+    });
+    const continuedValues = continued.findings.map(
+      (finding) => (finding.data as { value: string }).value,
+    );
+    expect(continuedValues).toEqual(['<redacted>', '<redacted>', '<redacted>', plain]);
+    expect(serializeResult(continued)).not.toContain(bodyOne);
+    expect(serializeResult(continued)).not.toContain(bodyTwo);
+    expect(serializeResult(continued)).not.toContain(footer);
+
+    // UTF-16LE PEM segments use the bounded byte lookback too.
+    const wideContent = Buffer.from(
+      [header, bodyOne, bodyTwo, footer, plain].join('\n'),
+      'utf16le',
+    );
+    const widePath = writeTarget('segmented-key-wide.pem', wideContent);
+    const wideBodyStart = (header.length + 1) * 2;
+    const wide = await runExtract(widePath, {
+      offset: wideBodyStart,
+      encoding: 'utf16le',
+      minLength: 1,
+    });
+    expect(wide.findings.map((finding) => (finding.data as { value: string }).value)).toEqual([
+      '<redacted>',
+      '<redacted>',
+      '<redacted>',
+      plain,
+    ]);
+    expect(wide.findings[0]?.data).toMatchObject({
+      offset: wideBodyStart,
+      redacted: true,
+      secretPatternIds: ['private-key'],
+    });
+    expect(serializeResult(wide)).not.toContain(bodyOne);
+    expect(serializeResult(wide)).not.toContain(bodyTwo);
   });
 
   it('redacts secret-like target path labels in evidence source', async () => {

@@ -24,7 +24,7 @@
    ```
    对应 MCP `tools/call`：`{ "name": "generic_strings_extract", "arguments": { "target": "/abs/path/sample.bin", "minLength": 4, "maxResults": 500 } }`。
    记录 `meta.target.sha256`、`meta.timestamp`、`data.returned`、`data.truncated`。普通非 secret 字符串原样返回；命中 secret 的字符串只返回共享掩码值（`data.redacted: true` + `data.secretPatternIds`；`value`/title/snippet/source label 均掩码，`offset`/`length` 仍指向原始字节；无返回原文开关）。
-3. **按 pattern 过滤** flag / URL / 路径（一次一个 pattern，先多跑几次再合并）；**凭据线索不要用 `generic_strings_extract` 的正则扫描，改用 §I 的 `generic_secret_scan`**（`generic_strings_extract` 自 Phase 6A F1 起对命中 secret 的字符串默认掩码，只返回共享掩码值与 `data.redacted`/`data.secretPatternIds`，不返回原文）：
+3. **按 pattern 过滤** flag / URL / 路径（一次一个 pattern，先多跑几次再合并）；**凭据线索不要用 `generic_strings_extract` 的正则扫描，改用 §I 的 `generic_secret_scan`**（`generic_strings_extract` 自 Phase 6A F1 起对命中 secret 的字符串默认掩码，只返回共享掩码值与 `data.redacted`/`data.secretPatternIds`，不返回原文；保守 redaction 会掩码 benign 敏感键值，转义/嵌套 JSON 与 offset>0 PEM body 也会掩码）：
    ```sh
    node dist/cli/main.js run generic_strings_extract --target ./sample.bin --args '{"pattern":"flag\\{[^}]+\\}"}' --json
    node dist/cli/main.js run generic_strings_extract --target ./sample.bin --args '{"pattern":"https?://[^\\s]+"}' --json
@@ -51,7 +51,7 @@
 
 **Limitations to state**
 
-- 只扫描 raw bytes，不解析压缩/加密/自定义编码；只识别 ASCII 0x20–0x7E 与 UTF-16LE ASCII；不解析 UTF-8 多字节；无 semantic/cross-reference/disassembly 分析；若 `truncated` 或使用 `pattern` 过滤，明确说明可能有漏项；`generic_strings_extract` 默认做 secret-aware 掩码（原始 secret 绝不进入结果，只有掩码值；从 PEM body 中间开始扫描或跨非可打印分隔符/非 ASCII 编码的 secret 可能漏检；`offset`/`length` 仍指向原始字节）。
+- 只扫描 raw bytes，不解析压缩/加密/自定义编码；只识别 ASCII 0x20–0x7E 与 UTF-16LE ASCII；不解析 UTF-8 多字节；无 semantic/cross-reference/disassembly 分析；若 `truncated` 或使用 `pattern` 过滤，明确说明可能有漏项；`generic_strings_extract` 默认做 secret-aware 掩码（原始 secret 绝不进入结果，只有掩码值；保守 redaction 口径会掩码所有非占位符敏感键值，包括 `auth: "authentication"` 这类检测层 benign 值；转义 key/value JSON 与嵌套 JSON 赋值也会掩码；offset>0 的 PEM body 通过有界 64 KiB 前缀回看识别，BEGIN header 更远或跨非可打印分隔符/非 ASCII 编码的 secret 可能漏检；`offset`/`length` 仍指向原始字节）。
 
 ---
 
@@ -96,7 +96,7 @@
 
 **Limitations to state**
 
-- 未解包/解压/解密，压缩或加密区域中的 strings 不可见；只覆盖 ASCII/UTF-16LE ASCII；无调用图/语义分析；`generic_strings_extract` 与 `generic_secret_scan` 只做确定性静态模式检测（原始 secret 绝不输出，只有掩码值；可能误报/漏报；从 PEM body 中间开始扫描、跨非可打印分隔符或非 ASCII 编码的 secret 可能漏检；`generic_strings_extract` 的 `offset`/`length` 仍指向原始字节）；"发现凭据字符串"不等于"凭据有效"——需用户另行确认/轮换；未对 endpoint 发起任何网络验证。
+- 未解包/解压/解密，压缩或加密区域中的 strings 不可见；只覆盖 ASCII/UTF-16LE ASCII；无调用图/语义分析；`generic_strings_extract` 与 `generic_secret_scan` 只做确定性静态模式检测（原始 secret 绝不输出，只有掩码值；可能误报/漏报；offset>0 的 PEM body 通过有界 64 KiB 回看识别，BEGIN header 更远时可能漏检；跨非可打印分隔符或非 ASCII 编码的 secret 可能漏检；`generic_strings_extract` 采用保守 redaction 口径且 `offset`/`length` 仍指向原始字节）；"发现凭据字符串"不等于"凭据有效"——需用户另行确认/轮换；未对 endpoint 发起任何网络验证。
 
 ---
 
