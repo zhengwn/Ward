@@ -786,6 +786,113 @@ describe('generic-strings adapter', () => {
     expect(serializeResult(generatedResult)).not.toMatch(/Layered(?:Quote)?Depth\d+Secret12345/);
   });
 
+  it('masks single-quoted escaped assignments across depths and nested forms', async () => {
+    const escapedSingleOne = String.raw`{\'password\':\'EscSingleSecret12345\'}`;
+    const escapedSingleTwo = String.raw`{\\'password\\':\\'EscDoubleSingleSecret12345\\'}`;
+    const escapedSingleThree = String.raw`{\\\'password\\\':\\\'EscTripleSingleSecret12345\\\'}`;
+    const nestedSingle = String.raw`data: "{\'password\':\'NestedEscSingleSecret12345\'}"`;
+    const rawStrings = [escapedSingleOne, escapedSingleTwo, escapedSingleThree, nestedSingle];
+    const secrets = [
+      'EscSingleSecret12345',
+      'EscDoubleSingleSecret12345',
+      'EscTripleSingleSecret12345',
+      'NestedEscSingleSecret12345',
+    ];
+    const content = Buffer.from(rawStrings.join('\u0000'), 'latin1');
+    const targetPath = writeTarget('single-quoted-escaped.bin', content);
+    const result = await runExtract(targetPath, { minLength: 1 });
+    expect(result.findings).toHaveLength(rawStrings.length);
+    for (let index = 0; index < rawStrings.length; index += 1) {
+      const raw = rawStrings[index]!;
+      const finding = result.findings[index]!;
+      const data = finding.data as { value: string; offset: number; length: number };
+      expect(data).toMatchObject({
+        offset: content.indexOf(Buffer.from(raw, 'latin1')),
+        length: raw.length,
+        redacted: true,
+        secretPatternIds: ['generic-assignment'],
+      });
+      expect(data.value).not.toContain(secrets[index]!);
+      expect(finding.title).not.toContain(secrets[index]!);
+      expect(finding.evidence[0]?.snippet).not.toContain(secrets[index]!);
+    }
+    const allOutput = serializeResult(result) + JSON.stringify(result);
+    for (const secret of secrets) expect(allOutput).not.toContain(secret);
+  });
+
+  it('masks the quote-type × escape-depth × nesting combination matrix without leaks', async () => {
+    const rawStrings: string[] = [];
+    const secrets: string[] = [];
+    for (const [quoteName, quote] of [
+      ['double', '"'],
+      ['single', "'"],
+    ] as Array<[string, string]>) {
+      for (let depth = 1; depth <= 4; depth += 1) {
+        const slashes = '\\'.repeat(depth);
+        const tokenOpen = `${slashes}${quote}`;
+        const forms: Array<[string, string]> = [
+          [
+            'top',
+            `{${tokenOpen}password${slashes}${quote}:${tokenOpen}COMBO_${quoteName}_${String(depth)}_TOP${slashes}${quote}}`,
+          ],
+          [
+            'nested-double',
+            `data: "{${tokenOpen}password${slashes}${quote}:${tokenOpen}COMBO_${quoteName}_${String(depth)}_ND${slashes}${quote}}"`,
+          ],
+          [
+            'nested-single',
+            `data: '{${tokenOpen}password${slashes}${quote}:${tokenOpen}COMBO_${quoteName}_${String(depth)}_NS${slashes}${quote}}'`,
+          ],
+        ];
+        for (const [, raw] of forms) {
+          rawStrings.push(raw);
+          const match = /COMBO_[a-z]+_\d+_[A-Z]+/.exec(raw);
+          if (match === null) throw new Error(`missing combo secret in ${raw}`);
+          secrets.push(match[0] + '12345');
+        }
+      }
+    }
+    // Use actual secret token names that include the regex-friendly path above.
+    const mappedRaw = rawStrings.map((raw, index) =>
+      raw.replace(/COMBO_[a-z]+_\d+_[A-Z]+/, secrets[index]!),
+    );
+    const content = Buffer.from(mappedRaw.join('\u0000'), 'latin1');
+    const targetPath = writeTarget('escaped-quote-matrix.bin', content);
+    const result = await runExtract(targetPath, { minLength: 1 });
+    expect(result.findings).toHaveLength(mappedRaw.length);
+    for (const finding of result.findings) {
+      expect(finding.data).toMatchObject({
+        redacted: true,
+        secretPatternIds: ['generic-assignment'],
+      });
+      expect(finding.title).not.toMatch(/COMBO_[a-z]+_\d+_[A-Z]+\d+/);
+    }
+    const allOutput = serializeResult(result) + JSON.stringify(result);
+    for (const secret of secrets) {
+      expect(allOutput).not.toContain(secret);
+    }
+  });
+
+  it('masks long single-line multi-assignment input in bounded linear time', async () => {
+    const assignments: string[] = [];
+    for (let index = 0; index < 20000; index += 1) {
+      assignments.push(`{\\"token\\":\\"PerfSecret${String(index)}12345\\"}`);
+    }
+    const raw = assignments.join(' ');
+    const targetPath = writeTarget('many-escaped-assignments.bin', Buffer.from(raw, 'latin1'));
+    const startedAt = performance.now();
+    const result = await runExtract(targetPath, { minLength: 1 });
+    const elapsedMs = performance.now() - startedAt;
+
+    expect(result.findings).toHaveLength(1);
+    const data = result.findings[0]!.data as { value: string; redacted: boolean };
+    expect(data.redacted).toBe(true);
+    expect(data.value).not.toContain('PerfSecret');
+    expect(result.findings[0]!.evidence[0]?.snippet).not.toContain('PerfSecret');
+    expect(serializeResult(result)).not.toContain('PerfSecret');
+    expect(elapsedMs).toBeLessThan(3000);
+  });
+
   it('conservatively masks benign-looking sensitive-key assignments in extract output', async () => {
     const benign = 'auth: "authentication"';
     const targetPath = writeTarget('benign-assignment.bin', Buffer.from(benign));

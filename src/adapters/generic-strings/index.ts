@@ -157,7 +157,7 @@ interface LocalMaskSpan {
 // backslashes (single/double/triple JSON-in-string escaping). The opening and
 // closing quote must carry the same backslash run (backreference).
 const LOCAL_ASSIGNMENT_KEY_REGEX =
-  /(?<![A-Za-z0-9_.\\])(?:(\\*)"([A-Za-z_][A-Za-z0-9_.-]*)\1"|(\\*)'([A-Za-z_][A-Za-z0-9_.-]*)'\3|([A-Za-z_][A-Za-z0-9_.-]*))([ \t]*[:=][ \t]*)/g;
+  /(?<![A-Za-z0-9_.\\])(?:(\\*)"([A-Za-z_][A-Za-z0-9_.-]*)\1"|(\\*)'([A-Za-z_][A-Za-z0-9_.-]*)\3'|([A-Za-z_][A-Za-z0-9_.-]*))([ \t]*[:=][ \t]*)/g;
 const UNQUOTED_VALUE_STOP = /[\s"'`,;&|<>]/;
 
 function isUnquotedValueChar(char: string): boolean {
@@ -265,7 +265,8 @@ function isSensitiveAssignmentKey(key: string, cache: Map<string, boolean>): boo
  */
 function collectLocalMaskSpans(raw: string, keyCache: Map<string, boolean>): LocalMaskSpan[] {
   const spans: LocalMaskSpan[] = [];
-  const activeRanges: Array<{ start: number; end: number }> = [];
+  let maxNonSensitiveValueEnd = -1;
+  let maxSpanEnd = -1;
   const keyRegex = new RegExp(LOCAL_ASSIGNMENT_KEY_REGEX.source, 'g');
   let found: RegExpExecArray | null;
   while ((found = keyRegex.exec(raw)) !== null) {
@@ -274,23 +275,19 @@ function collectLocalMaskSpans(raw: string, keyCache: Map<string, boolean>): Loc
     if (key === undefined) continue;
     const candidateStart = found.index;
     const valueStart = found.index + found[0].length;
-    for (let index = activeRanges.length - 1; index >= 0; index -= 1) {
-      const range = activeRanges[index];
-      if (range !== undefined && range.end <= candidateStart) activeRanges.splice(index, 1);
-    }
     const parsed = parseAssignmentValue(raw, valueStart);
     if (parsed === null) continue;
-    const nested = activeRanges.some(
-      (range) => candidateStart >= range.start && candidateStart < range.end,
-    );
+    // Regex matches advance left-to-right, so every previously added range
+    // starts at or before this candidate; the max end is enough to know nesting.
+    const nested = candidateStart < maxNonSensitiveValueEnd;
     if (!isSensitiveAssignmentKey(key, keyCache)) {
-      activeRanges.push({ start: parsed.valueStart, end: parsed.valueEnd });
+      if (parsed.valueEnd > maxNonSensitiveValueEnd) {
+        maxNonSensitiveValueEnd = parsed.valueEnd;
+      }
       continue;
     }
-    const overlaps = spans.some(
-      (span) => candidateStart < span.end && parsed.valueEnd > span.start,
-    );
-    if (overlaps) continue;
+    // Spans are appended in start order and kept disjoint; O(1) overlap check.
+    if (candidateStart < maxSpanEnd) continue;
     const escapedKey = keyQuotedBackslashes !== undefined && keyQuotedBackslashes.length > 0;
     if (parsed.kind === 'escaped' || escapedKey) {
       // Normalize the assignment probe so the shared redactor evaluates the
@@ -307,6 +304,7 @@ function collectLocalMaskSpans(raw: string, keyCache: Map<string, boolean>): Loc
         replacement,
         escaped: true,
       });
+      if (parsed.valueEnd > maxSpanEnd) maxSpanEnd = parsed.valueEnd;
       continue;
     }
     if (!nested) continue;
@@ -327,14 +325,13 @@ function collectLocalMaskSpans(raw: string, keyCache: Map<string, boolean>): Loc
       replacement,
       escaped: false,
     });
+    if (parsed.valueEnd > maxSpanEnd) maxSpanEnd = parsed.valueEnd;
   }
-  spans.sort((a, b) => a.start - b.start);
   return spans;
 }
 
-interface PlaceholderRestoration {
-  token: string;
-  replacement: string;
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**
@@ -352,7 +349,13 @@ function maskExtractedString(raw: string, privateKeyBlock: boolean): RedactedStr
       ? collectLocalMaskSpans(raw, new Map<string, boolean>())
       : [];
   let searchText = raw;
-  const restorations: PlaceholderRestoration[] = [];
+  const restorations: string[] = [];
+  let restorationPrefix = '<ward-redacted-span-';
+  let prefixSalt = 0;
+  while (raw.includes(restorationPrefix)) {
+    prefixSalt += 1;
+    restorationPrefix = `<ward-redacted-${String(prefixSalt)}-span-`;
+  }
   let localChanged = false;
   if (spans.length > 0) {
     let built = '';
@@ -361,14 +364,8 @@ function maskExtractedString(raw: string, privateKeyBlock: boolean): RedactedStr
       built += raw.slice(cursor, span.start);
       if (span.replacement !== raw.slice(span.start, span.end)) localChanged = true;
       if (span.escaped) {
-        let suffix = 0;
-        let token = `<ward-redacted-span-${restorations.length}>`;
-        while (raw.includes(token) || built.includes(token)) {
-          suffix += 1;
-          token = `<ward-redacted-span-${restorations.length}-${suffix}>`;
-        }
-        restorations.push({ token, replacement: span.replacement });
-        built += token;
+        restorations.push(span.replacement);
+        built += `${restorationPrefix}${String(restorations.length - 1)}>`;
       } else {
         built += span.replacement;
       }
@@ -378,8 +375,12 @@ function maskExtractedString(raw: string, privateKeyBlock: boolean): RedactedStr
     searchText = built;
   }
   let value = redactSecretsInText(searchText, { extendedAssignments: true });
-  for (const restoration of restorations) {
-    value = value.split(restoration.token).join(restoration.replacement);
+  if (restorations.length > 0) {
+    const tokenPattern = new RegExp(`${escapeRegExp(restorationPrefix)}(\\d+)>`, 'g');
+    value = value.replace(tokenPattern, (match, index: string) => {
+      const replacement = restorations[Number(index)];
+      return replacement ?? match;
+    });
   }
   if (value === raw) return { value: raw, redacted: false, patternIds: [] };
   const patternIds: string[] = [];
