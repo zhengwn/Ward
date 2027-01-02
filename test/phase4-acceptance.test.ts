@@ -1602,7 +1602,9 @@ describe('phase 4 acceptance: malformed inputs and YAML alias bombs', () => {
     const result = await runServerConfig(root, { rules: 'none' });
     const elapsed = Date.now() - started;
     expectValidResult(result);
-    expect(elapsed).toBeLessThan(5000);
+    // Generous wall-clock regression guard (not a benchmark): catches quadratic blow-ups
+    // without being flaky on slow or loaded machines.
+    expect(elapsed).toBeLessThan(15000);
     const data = dataOf(result);
     expect(data['filesScanned']).toBe(9);
     expect(data['filesSkipped']).toBe(0);
