@@ -25,6 +25,12 @@ import type {
   TlsProtocolProbeFactData,
 } from '../src/rules/facts.js';
 import { TEST_TLS_CERT_PEM, TEST_TLS_KEY_PEM } from './fixtures/tls.js';
+import {
+  TEST_TLS_CHAIN_CERT_PEM,
+  TEST_TLS_CHAIN_LEAF_KEY_PEM,
+  TEST_TLS_EC_CERT_PEM,
+  TEST_TLS_EC_KEY_PEM,
+} from './fixtures/tls-metadata.js';
 import { startHttpFixture, startHttpsFixture } from './website-fixtures.js';
 import type { FixtureHandler, FixtureServer, TlsFixtureServer } from './website-fixtures.js';
 
@@ -61,11 +67,11 @@ async function httpFixture(handler: FixtureHandler): Promise<FixtureServer> {
   return server;
 }
 
-async function httpsFixture(handler: FixtureHandler): Promise<TlsFixtureServer> {
-  const server = await startHttpsFixture(
-    { cert: TEST_TLS_CERT_PEM, key: TEST_TLS_KEY_PEM },
-    handler,
-  );
+async function httpsFixture(
+  handler: FixtureHandler,
+  credentials: { cert: string; key: string } = { cert: TEST_TLS_CERT_PEM, key: TEST_TLS_KEY_PEM },
+): Promise<TlsFixtureServer> {
+  const server = await startHttpsFixture(credentials, handler);
   closers.push(server);
   return server;
 }
@@ -84,17 +90,21 @@ function richHandler(req: IncomingMessage, res: ServerResponse): void {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     res.setHeader('Content-Security-Policy', "default-src 'self'");
+    res.setHeader('Content-Security-Policy-Report-Only', "default-src 'self'; report-uri /csp");
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Access-Control-Allow-Origin', PROBE_ORIGIN);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Server', 'WardFixture/1.0');
     res.setHeader('X-Powered-By', 'FixtureLang');
     res.setHeader('Set-Cookie', [
-      'sid=SUPER_SECRET_COOKIE_VALUE; Path=/; Secure; HttpOnly; SameSite=Lax',
-      'prefs=ANOTHER_SECRET_VALUE; Path=/; SameSite=None',
-      'plain=THIRD_SECRET; Path=/',
-      'odd=FOURTH_SECRET; Path=/; SameSite=Bogus',
+      'sid=SUPER_SECRET_COOKIE_VALUE; Path=/; Domain=.Example.COM; Expires=Wed, 21 Oct 2037 07:28:00 GMT; Max-Age=3600; Secure; HttpOnly; SameSite=Lax',
+      'prefs=ANOTHER_SECRET_VALUE; Path=/app; Domain=.example.com; SameSite=None',
+      'plain=THIRD_SECRET; Path=/; Max-Age=-1',
+      'odd=FOURTH_SECRET; SameSite=Bogus',
     ]);
     res.end(
       '<html><head><title>Index of /</title></head><body>Index of /  <a href="a">a</a>  </body></html>',
@@ -243,7 +253,11 @@ describe('website_audit HTTP baseline', () => {
       'access-control-allow-credentials',
       'access-control-allow-origin',
       'content-security-policy',
+      'content-security-policy-report-only',
       'content-type',
+      'cross-origin-embedder-policy',
+      'cross-origin-opener-policy',
+      'cross-origin-resource-policy',
       'permissions-policy',
       'referrer-policy',
       'server',
@@ -256,6 +270,12 @@ describe('website_audit HTTP baseline', () => {
       'max-age=31536000; includeSubDomains',
     );
     expect(rootData.headers['content-security-policy']).toBe("default-src 'self'");
+    expect(rootData.headers['content-security-policy-report-only']).toBe(
+      "default-src 'self'; report-uri /csp",
+    );
+    expect(rootData.headers['cross-origin-opener-policy']).toBe('same-origin');
+    expect(rootData.headers['cross-origin-embedder-policy']).toBe('require-corp');
+    expect(rootData.headers['cross-origin-resource-policy']).toBe('same-origin');
     expect(rootData.headers['x-content-type-options']).toBe('nosniff');
     expect(rootData.headers['x-frame-options']).toBe('DENY');
     expect(rootData.headers['referrer-policy']).toBeNull();
@@ -279,6 +299,9 @@ describe('website_audit HTTP baseline', () => {
     expect(rootEvidence.snippet!.length).toBeLessThanOrEqual(1024);
     expect(rootEvidence.snippet!.startsWith('HTTP/1.1 200')).toBe(true);
     expect(rootEvidence.snippet).toContain('strict-transport-security: max-age=31536000');
+    expect(rootEvidence.snippet).toContain('cross-origin-opener-policy: same-origin');
+    expect(rootEvidence.snippet).toContain('cross-origin-embedder-policy: require-corp');
+    expect(rootEvidence.snippet).toContain('cross-origin-resource-policy: same-origin');
     expect(rootEvidence.snippet).toContain('body:');
     expect(rootEvidence.snippet).toContain('Index of /');
     expect(rootEvidence.snippet).not.toContain('SUPER_SECRET');
@@ -302,15 +325,28 @@ describe('website_audit HTTP baseline', () => {
       secure: true,
       httpOnly: true,
       sameSite: 'lax',
+      domain: 'example.com',
+      path: '/',
+      expires: '2037-10-21T07:28:00.000Z',
+      maxAge: 3600,
     });
     expect(cookie1.evidence[0]!.kind).toBe('http');
     expect(cookie1.evidence[0]!.source).toBe(targetUrl);
     expect(cookie1.evidence[0]!.snippet).toBe(
-      'set-cookie: sid=<redacted>; Secure; HttpOnly; SameSite=Lax',
+      'set-cookie: sid=<redacted>; Secure; HttpOnly; SameSite=Lax; Domain=example.com; Path=/; Expires=2037-10-21T07:28:00.000Z; Max-Age=3600',
     );
     expect(cookie1.evidence[0]!.extra).toEqual({
       url: targetUrl,
-      cookie: { name: 'sid', secure: true, httpOnly: true, sameSite: 'lax' },
+      cookie: {
+        name: 'sid',
+        secure: true,
+        httpOnly: true,
+        sameSite: 'lax',
+        domain: 'example.com',
+        path: '/',
+        expires: '2037-10-21T07:28:00.000Z',
+        maxAge: 3600,
+      },
     });
 
     const cookie2Data = findingById(result, 'website_audit:obs:cookie-2')
@@ -321,6 +357,10 @@ describe('website_audit HTTP baseline', () => {
       secure: false,
       httpOnly: false,
       sameSite: 'none',
+      domain: 'example.com',
+      path: '/app',
+      expires: null,
+      maxAge: null,
     });
     const cookie3Data = findingById(result, 'website_audit:obs:cookie-3')
       .data as unknown as HttpCookieFactData;
@@ -330,6 +370,10 @@ describe('website_audit HTTP baseline', () => {
       secure: false,
       httpOnly: false,
       sameSite: null,
+      domain: null,
+      path: '/',
+      expires: null,
+      maxAge: -1,
     });
     const cookie4 = findingById(result, 'website_audit:obs:cookie-4');
     expect((cookie4.data as unknown as HttpCookieFactData).sameSite).toBeNull();
@@ -423,8 +467,7 @@ describe('website_audit HTTP baseline', () => {
     for (const secret of [...SECRET_COOKIES, ...SECRET_BODIES]) {
       expect(serialized).not.toContain(secret);
     }
-    expect(serialized).not.toContain('Path=/');
-    expect(serialized).not.toContain('SameSite=Lax; Path');
+    expect(serialized).not.toContain('sid=SUPER');
 
     expect(result.data).toEqual({
       requestedUrl: targetUrl,
@@ -492,6 +535,57 @@ describe('website_audit HTTP baseline', () => {
     expect(rootData.headers['access-control-allow-origin']).toBe('*');
     expect(rootData.headers['access-control-allow-credentials']).toBeNull();
     expect(rootData.directoryListing).toBe(false);
+  });
+
+  it('parses bounded cookie attribute metadata and ignores invalid Expires and Max-Age values', async () => {
+    const longPath = '/' + 'p'.repeat(260);
+    const longDomain = `${'d'.repeat(260)}.example.com`;
+    const server = await httpFixture((_req, res) => {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/html');
+      res.setHeader('Set-Cookie', [
+        `attrs=COOKIE_SECRET_A; Path=${longPath}; Domain=${longDomain}; Expires=not-a-date; Max-Age=999999999999999999999999`,
+        'empty=COOKIE_SECRET_B; Path=; Domain=',
+        'other=COOKIE_SECRET_C; Expires=Thu, 01 Jan 2032 00:00:00 GMT; Max-Age=0',
+      ]);
+      res.end('<html>ok</html>');
+    });
+    const targetUrl = `${server.origin}/`;
+    const result = await runAudit(targetUrl, {
+      scope: ['127.0.0.1'],
+      rules: 'none',
+      maxRequests: 1,
+      timeoutMs: 5000,
+      rateLimitPerSecond: 10,
+    });
+    expect(validateToolRunResult(result)).toEqual(result);
+    const cookie1 = findingById(result, 'website_audit:obs:cookie-1')
+      .data as unknown as HttpCookieFactData;
+    expect(cookie1.path).toHaveLength(200);
+    expect(cookie1.path!.endsWith('...')).toBe(true);
+    expect(cookie1.path!.startsWith('/' + 'p'.repeat(196))).toBe(true);
+    expect(cookie1.domain).toHaveLength(253);
+    expect(cookie1.domain!.endsWith('...')).toBe(true);
+    expect(cookie1.expires).toBeNull();
+    expect(cookie1.maxAge).toBeNull();
+
+    const cookie2 = findingById(result, 'website_audit:obs:cookie-2')
+      .data as unknown as HttpCookieFactData;
+    expect(cookie2.path).toBeNull();
+    expect(cookie2.domain).toBeNull();
+    expect(cookie2.expires).toBeNull();
+    expect(cookie2.maxAge).toBeNull();
+
+    const cookie3 = findingById(result, 'website_audit:obs:cookie-3')
+      .data as unknown as HttpCookieFactData;
+    expect(cookie3.expires).toBe('2032-01-01T00:00:00.000Z');
+    expect(cookie3.maxAge).toBe(0);
+
+    const serialized = serializeResult(result);
+    for (const secret of ['COOKIE_SECRET_A', 'COOKIE_SECRET_B', 'COOKIE_SECRET_C']) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect(serialized).not.toContain('not-a-date');
   });
 
   it('bounds large response bodies to 16 KiB and reports body truncation', async () => {
@@ -1164,6 +1258,12 @@ describe('website_tls_audit TLS baseline', () => {
     expect(Date.parse(cert!.validFrom)).toBeLessThanOrEqual(Date.parse(FIXED_NOW));
     expect(Date.parse(cert!.validTo)).toBeGreaterThanOrEqual(Date.parse(FIXED_NOW));
     expect(cert!.fingerprintSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(cert!.signatureAlgorithm).toBe('sha256WithRSAEncryption');
+    expect(cert!.publicKeyType).toBe('rsa');
+    expect(cert!.publicKeyBits).toBe(2048);
+    expect(cert!.namedCurve).toBeNull();
+    expect(cert!.selfSigned).toBe(true);
+    expect(cert!.chainLength).toBe(1);
 
     const handshakeEvidence = handshake.evidence[0]!;
     expect(handshakeEvidence.kind).toBe('tls');
@@ -1248,6 +1348,73 @@ describe('website_tls_audit TLS baseline', () => {
     expect(result.summary).toContain('hostnameValid=true');
     expect(result.summary).toContain('3 observation(s) and 0 conclusion(s)');
     expect(server.requests).toHaveLength(0);
+    expect(serialized).not.toContain('BEGIN CERTIFICATE');
+    expect(serialized).not.toContain('BEGIN PRIVATE KEY');
+  });
+
+  it('records certificate chain length and issuer metadata without certificate body content', async () => {
+    const server = await httpsFixture(simpleOkHandler, {
+      cert: TEST_TLS_CHAIN_CERT_PEM,
+      key: TEST_TLS_CHAIN_LEAF_KEY_PEM,
+    });
+    const result = await runAudit(
+      `${server.origin}/`,
+      {
+        scope: ['127.0.0.1'],
+        rules: 'none',
+        timeoutMs: 5000,
+        rateLimitPerSecond: 10,
+      },
+      'website_tls_audit',
+    );
+    expect(validateToolRunResult(result)).toEqual(result);
+    const handshake = findingById(result, 'website_tls_audit:obs:handshake');
+    const handshakeData = handshake.data as unknown as TlsHandshakeFactData;
+    const cert = handshakeData.certificate;
+    expect(cert).not.toBeNull();
+    expect(cert!.subject).toContain('CN=localhost');
+    expect(cert!.issuer).toContain('CN=Ward Test Intermediate CA');
+    expect(cert!.signatureAlgorithm).toBe('sha256WithRSAEncryption');
+    expect(cert!.publicKeyType).toBe('rsa');
+    expect(cert!.publicKeyBits).toBe(2048);
+    expect(cert!.namedCurve).toBeNull();
+    expect(cert!.selfSigned).toBe(false);
+    expect(cert!.chainLength).toBe(3);
+    const serialized = serializeResult(result);
+    expect(serialized).not.toContain('BEGIN CERTIFICATE');
+    expect(serialized).not.toContain('BEGIN PRIVATE KEY');
+    expect(serialized).not.toContain('Ward Test Root CA');
+    expect(
+      result.limitations.some((limitation) => /chain inspection stopped/i.test(limitation)),
+    ).toBe(false);
+  });
+
+  it('records EC public key type, bit size and named curve metadata', async () => {
+    const server = await httpsFixture(simpleOkHandler, {
+      cert: TEST_TLS_EC_CERT_PEM,
+      key: TEST_TLS_EC_KEY_PEM,
+    });
+    const result = await runAudit(
+      `${server.origin}/`,
+      {
+        scope: ['127.0.0.1'],
+        rules: 'none',
+        timeoutMs: 5000,
+        rateLimitPerSecond: 10,
+      },
+      'website_tls_audit',
+    );
+    expect(validateToolRunResult(result)).toEqual(result);
+    const handshakeData = findingById(result, 'website_tls_audit:obs:handshake')
+      .data as unknown as TlsHandshakeFactData;
+    const cert = handshakeData.certificate;
+    expect(cert).not.toBeNull();
+    expect(cert!.signatureAlgorithm).toBe('ecdsa-with-SHA256');
+    expect(cert!.publicKeyType).toBe('ec');
+    expect(cert!.publicKeyBits).toBe(256);
+    expect(cert!.namedCurve).toBe('prime256v1');
+    expect(cert!.selfSigned).toBe(true);
+    expect(cert!.chainLength).toBe(1);
   });
 
   it('rejects http targets with an actionable https hint without connecting', async () => {

@@ -5,6 +5,15 @@ import { FACT_KINDS } from '../../rules/facts.js';
 import type { ServerTlsCheck, ServerTlsFactData } from '../../rules/facts.js';
 import { redactSecretsInText } from '../shared/secrets.js';
 import { boundText, lineColumnAt } from '../shared/text.js';
+import {
+  describePublicKeyStrength,
+  inspectPublicKey,
+  isSupportedPublicKeyType,
+  isWeakPublicKey,
+  isWeakSignatureAlgorithm,
+  readSignatureAlgorithm,
+} from '../shared/x509.js';
+import type { X509PublicKeyInfo } from '../shared/x509.js';
 import { compareStrings, makeLocationEvidence, redactAndBoundText, redactLabel } from './common.js';
 import type {
   FormatAnalysisInput,
@@ -48,63 +57,6 @@ const CHECK_TEXT: Record<ServerTlsCheck, { title: string; note: string }> = {
   },
 };
 
-const WEAK_SIGNATURE_ALGORITHM_HINTS: readonly string[] = ['md5', 'sha1'];
-
-const EC_CURVE_BITS: Readonly<Record<string, number>> = {
-  prime256v1: 256,
-  secp256r1: 256,
-  'P-256': 256,
-  secp384r1: 384,
-  'P-384': 384,
-  secp521r1: 521,
-  'P-521': 521,
-  secp256k1: 256,
-  secp224r1: 224,
-  'P-224': 224,
-  secp192r1: 192,
-  'P-192': 192,
-  prime192v1: 192,
-  'P-192v1': 192,
-};
-
-const EC_CURVE_DISPLAY: Readonly<Record<string, string>> = {
-  prime256v1: 'P-256',
-  secp256r1: 'P-256',
-  'P-256': 'P-256',
-  secp384r1: 'P-384',
-  'P-384': 'P-384',
-  secp521r1: 'P-521',
-  'P-521': 'P-521',
-  secp256k1: 'secp256k1',
-  secp224r1: 'P-224',
-  'P-224': 'P-224',
-  secp192r1: 'P-192',
-  'P-192': 'P-192',
-  prime192v1: 'P-192',
-  'P-192v1': 'P-192',
-};
-
-const SUPPORTED_KEY_TYPES: ReadonlySet<string> = new Set([
-  'rsa',
-  'rsa-pss',
-  'ec',
-  'ed25519',
-  'ed448',
-]);
-
-const WEAK_SIGNATURE_OIDS: ReadonlyArray<{ name: string; der: readonly number[] }> = [
-  {
-    name: 'md5WithRSAEncryption',
-    der: [0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x04],
-  },
-  {
-    name: 'sha1WithRSAEncryption',
-    der: [0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05],
-  },
-  { name: 'ecdsa-with-SHA1', der: [0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x01] },
-  { name: 'dsaWithSHA1', der: [0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x38, 0x04, 0x03] },
-];
-
 interface PemBlock {
   label: string;
   beginOffset: number;
@@ -117,12 +69,6 @@ interface OrderedFinding {
   column: number;
   checkOrder: number;
   sequence: number;
-}
-
-interface KeyInfo {
-  type: string | null;
-  bits: number | null;
-  curve: string | null;
 }
 
 interface CertificateSummary {
@@ -139,7 +85,7 @@ interface CertificateSummary {
   publicKeyType: string | null;
   publicKeyBits: number | null;
   publicKey: KeyObject;
-  keyInfo: KeyInfo;
+  keyInfo: X509PublicKeyInfo;
 }
 
 interface ParsedKey {
@@ -226,73 +172,8 @@ function normalizeSubjectLine(value: string): string | null {
   return bounded.length > 0 ? bounded : null;
 }
 
-function readSignatureAlgorithm(cert: X509Certificate): string | null {
-  const candidate = (cert as unknown as { signatureAlgorithm?: unknown }).signatureAlgorithm;
-  if (typeof candidate === 'string' && candidate.trim().length > 0) return candidate.trim();
-  const raw = cert.raw;
-  for (const entry of WEAK_SIGNATURE_OIDS) {
-    if (raw.indexOf(Buffer.from(entry.der)) !== -1) return entry.name;
-  }
-  return null;
-}
-
-function inspectKey(key: KeyObject): KeyInfo {
-  const rawType = key.asymmetricKeyType;
-  const type = typeof rawType === 'string' && rawType.length > 0 ? rawType : null;
-  const details = key.asymmetricKeyDetails;
-  const modulusLength = details?.modulusLength;
-  const namedCurve = details?.namedCurve;
-  let bits: number | null = null;
-  let curve: string | null = null;
-  if (type === 'rsa' || type === 'rsa-pss') {
-    if (typeof modulusLength === 'number' && Number.isFinite(modulusLength)) {
-      bits = modulusLength;
-    }
-  } else if (type === 'ec') {
-    if (typeof namedCurve === 'string' && namedCurve.length > 0) {
-      curve = namedCurve;
-      const mapped = EC_CURVE_BITS[namedCurve];
-      if (mapped !== undefined) bits = mapped;
-    }
-  } else if (type === 'ed25519') {
-    bits = 256;
-  } else if (type === 'ed448') {
-    bits = 448;
-  } else if (
-    type === 'dsa' &&
-    typeof modulusLength === 'number' &&
-    Number.isFinite(modulusLength)
-  ) {
-    bits = modulusLength;
-  }
-  return { type, bits, curve };
-}
-
-function isWeakKeyInfo(info: KeyInfo): boolean {
-  if (info.type === 'rsa' || info.type === 'rsa-pss') {
-    return info.bits !== null && info.bits < 2048;
-  }
-  if (info.type === 'ec') {
-    return info.bits !== null && info.bits < 256;
-  }
-  return false;
-}
-
-function keyStrengthValue(info: KeyInfo, privateKey: boolean): string {
-  const suffix = privateKey ? ' private key' : ' key';
-  if (info.type === 'rsa' || info.type === 'rsa-pss') {
-    const label = info.type === 'rsa-pss' ? 'RSA-PSS' : 'RSA';
-    const bits = info.bits === null ? 'unknown' : String(info.bits) + '-bit';
-    return label + ' ' + bits + suffix;
-  }
-  const curveKey = info.curve ?? 'unknown';
-  const display = EC_CURVE_DISPLAY[curveKey] ?? curveKey;
-  const bitsText = info.bits === null ? 'unknown bits' : String(info.bits) + ' bits';
-  return 'EC ' + display + ' (' + bitsText + ')' + (privateKey ? ' private key' : '');
-}
-
-function recordKeyLimitations(state: AnalysisState, info: KeyInfo): void {
-  if (info.type !== null && !SUPPORTED_KEY_TYPES.has(info.type)) {
+function recordKeyLimitations(state: AnalysisState, info: X509PublicKeyInfo): void {
+  if (info.type !== null && !isSupportedPublicKeyType(info.type)) {
     state.unsupportedKeyTypes.add(info.type);
   }
   if (info.type === null) state.unsupportedKeyTypes.add('unknown');
@@ -316,7 +197,7 @@ function pushFinding(
   cert: CertificateSummary | null,
   value: string | null,
   snippetLabel: string,
-  keyInfoOverride?: KeyInfo,
+  keyInfoOverride?: X509PublicKeyInfo,
 ): void {
   const text = CHECK_TEXT[check];
   const data: ServerTlsFactData = {
@@ -386,7 +267,7 @@ function parseCertificate(
     const fromDate =
       cert.validFromDate instanceof Date ? cert.validFromDate : new Date(cert.validFrom);
     const toDate = cert.validToDate instanceof Date ? cert.validToDate : new Date(cert.validTo);
-    const keyInfo = inspectKey(cert.publicKey);
+    const keyInfo = inspectPublicKey(cert.publicKey);
     recordKeyLimitations(state, keyInfo);
     const rawSignature = readSignatureAlgorithm(cert);
     return {
@@ -537,24 +418,21 @@ function checkCertificate(
     }
   }
   const signature = cert.signatureAlgorithm;
-  if (signature !== null) {
-    const lower = signature.toLowerCase();
-    if (WEAK_SIGNATURE_ALGORITHM_HINTS.some((hint) => lower.includes(hint))) {
-      pushFinding(
-        state,
-        'weak-signature-algorithm',
-        cert.line,
-        cert.column,
-        cert.blockIndex,
-        cert.line,
-        cert.column,
-        cert,
-        signature,
-        blockLabel,
-      );
-    }
+  if (isWeakSignatureAlgorithm(signature)) {
+    pushFinding(
+      state,
+      'weak-signature-algorithm',
+      cert.line,
+      cert.column,
+      cert.blockIndex,
+      cert.line,
+      cert.column,
+      cert,
+      signature,
+      blockLabel,
+    );
   }
-  if (isWeakKeyInfo(cert.keyInfo)) {
+  if (isWeakPublicKey(cert.keyInfo)) {
     pushFinding(
       state,
       'weak-public-key',
@@ -564,7 +442,7 @@ function checkCertificate(
       cert.line,
       cert.column,
       cert,
-      keyStrengthValue(cert.keyInfo, false),
+      describePublicKeyStrength(cert.keyInfo, { privateKey: false }),
       blockLabel,
     );
   }
@@ -637,9 +515,9 @@ function analyze(input: FormatAnalysisInput): ServerConfigFileAnalysis {
       } catch {
         publicKey = parsed.key;
       }
-      const info = inspectKey(publicKey);
+      const info = inspectPublicKey(publicKey);
       recordKeyLimitations(state, info);
-      if (isWeakKeyInfo(info)) {
+      if (isWeakPublicKey(info)) {
         pushFinding(
           state,
           'weak-public-key',
@@ -649,7 +527,7 @@ function analyze(input: FormatAnalysisInput): ServerConfigFileAnalysis {
           parsed.line,
           parsed.column,
           null,
-          keyStrengthValue(info, true),
+          describePublicKeyStrength(info, { privateKey: true }),
           blocks[parsed.blockIndex]?.label ?? 'PRIVATE KEY',
           info,
         );

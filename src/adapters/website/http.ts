@@ -21,6 +21,7 @@ import type {
 } from '../../rules/facts.js';
 import type { RuleFact } from '../../rules/types.js';
 import { readIntegerArg, readRulesSelectionArg } from '../shared/args.js';
+import { redactSecretsInText } from '../shared/secrets.js';
 import {
   PROBE_ORIGIN,
   RateLimiter,
@@ -41,6 +42,9 @@ const MAX_REDIRECTS = 5;
 const MAX_HEADER_VALUE_LENGTH = 512;
 const MAX_SNIPPET_LENGTH = 1024;
 const MAX_BODY_EXCERPT_LENGTH = 200;
+const MAX_COOKIE_NAME_LENGTH = 256;
+const MAX_COOKIE_DOMAIN_LENGTH = 253;
+const MAX_COOKIE_PATH_LENGTH = 200;
 const ROOT_OBSERVATION_ID = 'website_audit:obs:http-root';
 
 const PROBE_PATHS = [
@@ -54,10 +58,14 @@ const PROBE_PATHS = [
 const SELECTED_HEADER_NAMES = [
   'strict-transport-security',
   'content-security-policy',
+  'content-security-policy-report-only',
   'x-content-type-options',
   'x-frame-options',
   'referrer-policy',
   'permissions-policy',
+  'cross-origin-opener-policy',
+  'cross-origin-embedder-policy',
+  'cross-origin-resource-policy',
   'access-control-allow-origin',
   'access-control-allow-credentials',
   'server',
@@ -326,20 +334,63 @@ function getSetCookieHeaders(headers: IncomingHttpHeaders): string[] {
   return Array.isArray(raw) ? raw : [raw];
 }
 
-function parseSetCookieHeader(raw: string): {
+interface ParsedSetCookie {
   name: string;
   secure: boolean;
   httpOnly: boolean;
   sameSite: 'strict' | 'lax' | 'none' | null;
-} | null {
+  domain: string | null;
+  path: string | null;
+  expires: string | null;
+  maxAge: number | null;
+}
+
+function normalizeCookieDomain(raw: string): string | null {
+  const trimmed = raw.trim().toLowerCase().replace(/^\./, '');
+  if (trimmed.length === 0) return null;
+  const redacted = redactSecretsInText(trimmed);
+  const bounded = boundText(redacted, MAX_COOKIE_DOMAIN_LENGTH);
+  return bounded.length > 0 ? bounded : null;
+}
+
+function normalizeCookiePath(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  const redacted = redactSecretsInText(trimmed);
+  const bounded = boundText(redacted, MAX_COOKIE_PATH_LENGTH);
+  return bounded.length > 0 ? bounded : null;
+}
+
+function parseCookieExpires(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  const parsed = Date.parse(trimmed);
+  if (!Number.isFinite(parsed)) return null;
+  const date = new Date(parsed);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+function parseCookieMaxAge(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^-?\d+$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+function parseSetCookieHeader(raw: string): ParsedSetCookie | null {
   const parts = raw.split(';');
   const first = parts[0] ?? '';
-  const eqIndex = first.indexOf('=');
-  const name = (eqIndex >= 0 ? first.slice(0, eqIndex) : first).trim();
-  if (name.length === 0) return null;
+  const firstEq = first.indexOf('=');
+  const rawName = (firstEq >= 0 ? first.slice(0, firstEq) : first).trim();
+  if (rawName.length === 0) return null;
+  const name = boundText(rawName, MAX_COOKIE_NAME_LENGTH);
   let secure = false;
   let httpOnly = false;
   let sameSite: 'strict' | 'lax' | 'none' | null = null;
+  let domain: string | null = null;
+  let path: string | null = null;
+  let expires: string | null = null;
+  let maxAge: number | null = null;
   for (let i = 1; i < parts.length; i += 1) {
     const attribute = (parts[i] ?? '').trim();
     if (attribute.length === 0) continue;
@@ -352,16 +403,28 @@ function parseSetCookieHeader(raw: string): {
       httpOnly = true;
       continue;
     }
-    if (lower.startsWith('samesite=')) {
-      const value = lower.slice('samesite='.length).trim();
+    const eqIndex = attribute.indexOf('=');
+    if (eqIndex < 0) continue;
+    const attributeName = attribute.slice(0, eqIndex).trim().toLowerCase();
+    const attributeValue = attribute.slice(eqIndex + 1);
+    if (attributeName === 'samesite') {
+      const value = attributeValue.trim().toLowerCase();
       if (value === 'strict' || value === 'lax' || value === 'none') {
         sameSite = value;
       } else {
         sameSite = null;
       }
+    } else if (attributeName === 'domain') {
+      domain = normalizeCookieDomain(attributeValue);
+    } else if (attributeName === 'path') {
+      path = normalizeCookiePath(attributeValue);
+    } else if (attributeName === 'expires') {
+      expires = parseCookieExpires(attributeValue);
+    } else if (attributeName === 'max-age') {
+      maxAge = parseCookieMaxAge(attributeValue);
     }
   }
-  return { name, secure, httpOnly, sameSite };
+  return { name, secure, httpOnly, sameSite, domain, path, expires, maxAge };
 }
 
 function formatSameSite(value: 'strict' | 'lax' | 'none'): string {
@@ -609,6 +672,10 @@ export async function executeWebsiteAudit(context: ToolContext): Promise<ToolOut
       secure: parsedCookie.secure,
       httpOnly: parsedCookie.httpOnly,
       sameSite: parsedCookie.sameSite,
+      domain: parsedCookie.domain,
+      path: parsedCookie.path,
+      expires: parsedCookie.expires,
+      maxAge: parsedCookie.maxAge,
     } satisfies HttpCookieFactData;
     const snippetParts = [`${parsedCookie.name}=<redacted>`];
     if (parsedCookie.secure) snippetParts.push('Secure');
@@ -616,6 +683,10 @@ export async function executeWebsiteAudit(context: ToolContext): Promise<ToolOut
     if (parsedCookie.sameSite !== null) {
       snippetParts.push(`SameSite=${formatSameSite(parsedCookie.sameSite)}`);
     }
+    if (parsedCookie.domain !== null) snippetParts.push(`Domain=${parsedCookie.domain}`);
+    if (parsedCookie.path !== null) snippetParts.push(`Path=${parsedCookie.path}`);
+    if (parsedCookie.expires !== null) snippetParts.push(`Expires=${parsedCookie.expires}`);
+    if (parsedCookie.maxAge !== null) snippetParts.push(`Max-Age=${parsedCookie.maxAge}`);
     const cookieObservation: FindingDraft = {
       id: observationId,
       findingType: 'observation',
@@ -626,7 +697,7 @@ export async function executeWebsiteAudit(context: ToolContext): Promise<ToolOut
         {
           kind: 'http',
           source: finalUrl,
-          snippet: `set-cookie: ${snippetParts.join('; ')}`,
+          snippet: boundText(`set-cookie: ${snippetParts.join('; ')}`, MAX_HEADER_VALUE_LENGTH),
           note: `Set-Cookie attributes for cookie "${parsedCookie.name}"; the cookie value is redacted and never recorded.`,
           extra: {
             url: finalUrl,
@@ -635,6 +706,10 @@ export async function executeWebsiteAudit(context: ToolContext): Promise<ToolOut
               secure: parsedCookie.secure,
               httpOnly: parsedCookie.httpOnly,
               sameSite: parsedCookie.sameSite,
+              domain: parsedCookie.domain,
+              path: parsedCookie.path,
+              expires: parsedCookie.expires,
+              maxAge: parsedCookie.maxAge,
             },
           },
         },

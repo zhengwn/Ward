@@ -1,3 +1,4 @@
+import { X509Certificate } from 'node:crypto';
 import net from 'node:net';
 import tls from 'node:tls';
 import { WardError } from '../../core/errors.js';
@@ -13,6 +14,14 @@ import { FACT_KINDS } from '../../rules/facts.js';
 import type { TlsHandshakeFactData, TlsProtocolProbeFactData } from '../../rules/facts.js';
 import type { RuleFact } from '../../rules/types.js';
 import { readIntegerArg, readRulesSelectionArg } from '../shared/args.js';
+import {
+  MAX_CERTIFICATE_CHAIN_LENGTH,
+  MAX_NAMED_CURVE_LENGTH,
+  MAX_SIGNATURE_ALGORITHM_LENGTH,
+  extractX509CertificateMetadata,
+  measureCertificateChain,
+} from '../shared/x509.js';
+import type { X509CertificateMetadata } from '../shared/x509.js';
 import {
   LEGACY_PROBE_CAVEAT,
   RateLimiter,
@@ -47,6 +56,12 @@ type CertificateSnapshot = {
   validFrom: string;
   validTo: string;
   fingerprintSha256: string;
+  signatureAlgorithm: string | null;
+  publicKeyType: string | null;
+  publicKeyBits: number | null;
+  namedCurve: string | null;
+  selfSigned: boolean;
+  chainLength: number;
 };
 
 type HandshakeSnapshot = {
@@ -58,6 +73,8 @@ type HandshakeSnapshot = {
   hostnameError: string | null;
   certificate: CertificateSnapshot | null;
   certificateTruncated: boolean;
+  chainTruncated: boolean;
+  metadataError: string | null;
 };
 
 /** Build an unbounded DN string from a certificate subject/issuer record. */
@@ -123,8 +140,29 @@ function normalizeFingerprint(value: string | undefined): string {
   return (value ?? '').replace(/:/g, '').toLowerCase();
 }
 
+function readCertificateMetadata(cert: tls.PeerCertificate): {
+  metadata: X509CertificateMetadata | null;
+  error: string | null;
+} {
+  const raw = (cert as unknown as { raw?: unknown }).raw;
+  if (!Buffer.isBuffer(raw) || raw.length === 0) {
+    return { metadata: null, error: 'certificate DER data is not available' };
+  }
+  try {
+    const x509 = new X509Certificate(raw);
+    return { metadata: extractX509CertificateMetadata(x509), error: null };
+  } catch (error) {
+    return {
+      metadata: null,
+      error: boundText(errorMessage(error), MAX_EVIDENCE_ERROR_LENGTH),
+    };
+  }
+}
+
 function extractCertificate(
   cert: tls.PeerCertificate,
+  metadata: X509CertificateMetadata | null,
+  chain: { chainLength: number; truncated: boolean },
 ): { certificate: CertificateSnapshot; truncated: boolean } | null {
   const record = cert as unknown as Record<string, unknown>;
   if (record === null || typeof record !== 'object' || Object.keys(record).length === 0) {
@@ -145,6 +183,8 @@ function extractCertificate(
   const issuer = boundText(rawIssuer, MAX_DN_LENGTH);
   const san = parseSubjectAltNames(cert.subjectaltname);
   const truncated = subject !== rawSubject || issuer !== rawIssuer || san.truncated;
+  const fallbackSelfSigned =
+    rawSubject !== '(unknown)' && rawSubject === rawIssuer && rawIssuer !== '(unknown)';
   return {
     certificate: {
       subject,
@@ -153,6 +193,12 @@ function extractCertificate(
       validFrom: toIsoTimestamp(cert.valid_from),
       validTo: toIsoTimestamp(cert.valid_to),
       fingerprintSha256: fingerprint,
+      signatureAlgorithm: metadata?.signatureAlgorithm ?? null,
+      publicKeyType: metadata?.publicKeyType ?? null,
+      publicKeyBits: metadata?.publicKeyBits ?? null,
+      namedCurve: metadata?.namedCurve ?? null,
+      selfSigned: metadata?.selfSigned ?? fallbackSelfSigned,
+      chainLength: chain.chainLength,
     },
     truncated,
   };
@@ -216,9 +262,16 @@ function performHandshake(
             ? String(rawAuthorizationError)
             : null;
         const cert = socket?.getPeerCertificate(true) as tls.PeerCertificate | undefined;
-        const extracted = cert === undefined ? null : extractCertificate(cert);
+        const metadataResult =
+          cert === undefined ? { metadata: null, error: null } : readCertificateMetadata(cert);
+        const chain =
+          cert === undefined ? { chainLength: 0, truncated: false } : measureCertificateChain(cert);
+        const extracted =
+          cert === undefined ? null : extractCertificate(cert, metadataResult.metadata, chain);
         const certificate = extracted?.certificate ?? null;
         const certificateTruncated = extracted?.truncated ?? false;
+        const chainTruncated = certificate !== null && chain.truncated;
+        const metadataError = certificate !== null ? metadataResult.error : null;
         let hostnameValid = false;
         let hostnameError: string | null = null;
         if (cert !== undefined) {
@@ -245,6 +298,8 @@ function performHandshake(
           hostnameError,
           certificate,
           certificateTruncated,
+          chainTruncated,
+          metadataError,
         };
         if (settled) return;
         settled = true;
@@ -441,6 +496,12 @@ export async function executeWebsiteTlsAudit(context: ToolContext): Promise<Tool
               validFrom: snapshot.certificate.validFrom,
               validTo: snapshot.certificate.validTo,
               fingerprintSha256: snapshot.certificate.fingerprintSha256,
+              signatureAlgorithm: snapshot.certificate.signatureAlgorithm,
+              publicKeyType: snapshot.certificate.publicKeyType,
+              publicKeyBits: snapshot.certificate.publicKeyBits,
+              namedCurve: snapshot.certificate.namedCurve,
+              selfSigned: snapshot.certificate.selfSigned,
+              chainLength: snapshot.certificate.chainLength,
             },
     },
   };
@@ -548,6 +609,16 @@ export async function executeWebsiteTlsAudit(context: ToolContext): Promise<Tool
   if (snapshot.certificateTruncated) {
     runLimitations.push(
       `Certificate details were truncated for output: subject/issuer are limited to ${MAX_DN_LENGTH} characters, each SAN entry to ${MAX_SAN_ENTRY_LENGTH} characters and at most ${MAX_SAN_ENTRIES} SAN entries are retained (truncated values end with "...").`,
+    );
+  }
+  if (snapshot.chainTruncated) {
+    runLimitations.push(
+      `Certificate chain inspection stopped after the first ${MAX_CERTIFICATE_CHAIN_LENGTH} certificate(s); deeper issuers were not inspected.`,
+    );
+  }
+  if (snapshot.metadataError !== null) {
+    runLimitations.push(
+      `Certificate X.509 metadata could not be parsed (${snapshot.metadataError}); signature algorithm, public key and self-signed fields are null or false. Signature algorithms are limited to ${MAX_SIGNATURE_ALGORITHM_LENGTH} characters and EC curve names to ${MAX_NAMED_CURVE_LENGTH} characters.`,
     );
   }
 

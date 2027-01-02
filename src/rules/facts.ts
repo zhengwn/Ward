@@ -75,7 +75,7 @@ export interface HttpResponseFactData {
   isHttps: boolean;
   /** All response header names, lowercased, unique (deterministic order: sorted). */
   headerNames: string[];
-  /** Selected response headers, lowercase keys; null when absent; values bounded/redacted. Keys include: strict-transport-security, content-security-policy, x-content-type-options, x-frame-options, referrer-policy, permissions-policy, access-control-allow-origin, access-control-allow-credentials, server, x-powered-by, content-type. */
+  /** Selected response headers, lowercase keys; null when absent; values bounded/redacted. Keys include: strict-transport-security, content-security-policy, content-security-policy-report-only, x-content-type-options, x-frame-options, referrer-policy, permissions-policy, cross-origin-opener-policy, cross-origin-embedder-policy, cross-origin-resource-policy, access-control-allow-origin, access-control-allow-credentials, server, x-powered-by, content-type. */
   headers: Record<string, string | null>;
   cors: {
     allowOrigin: string | null;
@@ -103,6 +103,14 @@ export interface HttpCookieFactData {
   httpOnly: boolean;
   /** Lowercase SameSite attribute; null when absent. */
   sameSite: 'strict' | 'lax' | 'none' | null;
+  /** Lowercased Domain attribute without a leading dot, bounded to 253 characters; null when absent. */
+  domain?: string | null;
+  /** Bounded Path attribute value; null when absent. */
+  path?: string | null;
+  /** ISO-8601 UTC timestamp parsed from the Expires attribute; null when absent or invalid. */
+  expires?: string | null;
+  /** Integer seconds parsed from the Max-Age attribute; null when absent or invalid. */
+  maxAge?: number | null;
 }
 
 /** Curated exposure probe indicators found in a probed path response. */
@@ -133,6 +141,18 @@ export interface TlsCertificateFactData {
   validTo: string;
   /** Lowercase hex SHA-256 fingerprint. */
   fingerprintSha256: string;
+  /** Bounded, secret-redacted signature algorithm (e.g. sha256WithRSAEncryption); null when unavailable. */
+  signatureAlgorithm?: string | null;
+  /** Public key algorithm type (e.g. rsa, rsa-pss, ec, ed25519); null when unavailable. */
+  publicKeyType?: string | null;
+  /** Public key size in bits; null when unknown. */
+  publicKeyBits?: number | null;
+  /** EC named curve (e.g. prime256v1) when applicable; null otherwise. */
+  namedCurve?: string | null;
+  /** True when the certificate subject equals its issuer (self-signed leaf). */
+  selfSigned?: boolean;
+  /** Number of unique certificates inspected in the presented chain (bounded 1..6). */
+  chainLength?: number;
 }
 
 /** Payload for the "tls.handshake" fact kind. */
