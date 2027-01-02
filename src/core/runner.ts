@@ -185,6 +185,20 @@ function urlTargetUnsupported(rawTarget: string, knownKinds: string[]): WardErro
   });
 }
 
+function missingExplicitKindError(toolName: string, kinds: TargetKind[]): WardError {
+  const allowedKinds = kinds.map((kind) => kind.id);
+  const choices = kinds.map(({ id, source = 'file' }) => {
+    const target = source === 'path' ? 'file or directory' : source;
+    return `"${id}" (${target})`;
+  });
+  return new WardError({
+    code: 'INVALID_ARGUMENT',
+    message: `Missing required "kind" argument for tool "${toolName}"`,
+    hint: `"kind" is required. Set "kind" to ${choices.join(' or ')} (CLI: pass --kind ${allowedKinds.join(' | ')}).`,
+    details: { field: 'kind', tool: toolName, allowedKinds },
+  });
+}
+
 function finalizeResult(params: FinalizeParams): ToolRunResult {
   const { output, tool, adapter, target, timestamp, durationMs, version } = params;
   if (!isPlainObject(output) || !Array.isArray(output.findings)) {
@@ -380,6 +394,20 @@ async function executeTool(
   const probeExternalTool = options.hasExternalTool ?? hasExecutableOnPath;
 
   const requestedKindId = typeof requestedKind === 'string' ? requestedKind : undefined;
+  if (requestedKindId === undefined) {
+    // A tool whose adapter only declares explicit-only kinds (or whose kinds
+    // all require an explicit choice) must fail with the same actionable
+    // INVALID_ARGUMENT the MCP wrapper returns, before target flow selection
+    // can misinterpret a directory target as a non-regular file.
+    const knownTool = registry.findTool(toolName);
+    if (
+      knownTool !== undefined &&
+      knownTool.targetKinds.length > 0 &&
+      knownTool.targetKinds.every((kind) => kind.requiresExplicitKind === true)
+    ) {
+      throw missingExplicitKindError(toolName, knownTool.targetKinds);
+    }
+  }
   const explicitKindRecord =
     requestedKindId !== undefined ? registry.getTargetKind(requestedKindId) : undefined;
   const explicitSource = explicitKindRecord?.kind.source;

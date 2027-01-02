@@ -598,6 +598,60 @@ describe('compose extends resolution', () => {
     expect(dynamicLimitations(result)).toEqual([]);
   });
 
+  it('notes duplicate findings when a directory scan audits a base Compose file standalone and via extends', async () => {
+    const root = makeTempDir();
+    writeFile(
+      root,
+      'base.yml',
+      fixture([
+        'services:',
+        '  base:',
+        '    privileged: true',
+        '    healthcheck:',
+        '      test: ["CMD", "true"]',
+      ]),
+    );
+    writeFile(
+      root,
+      'docker-compose.yml',
+      fixture([
+        'services:',
+        '  web:',
+        '    extends:',
+        '      file: base.yml',
+        '      service: base',
+        '    healthcheck:',
+        '      test: ["CMD", "true"]',
+      ]),
+    );
+    const result = await runAudit(root, { rules: 'none' });
+    expect(validateToolRunResult(result)).toEqual(result);
+    expect(result.data).toMatchObject({
+      filesScanned: 2,
+      filesByFormat: { compose: 2 },
+    });
+    const privileged = observations(result).filter(
+      (finding) => finding.data['check'] === 'privileged',
+    );
+    expect(
+      privileged.map((finding) => [
+        finding.data['service'],
+        finding.data['file'],
+        finding.evidence[0]?.source,
+      ]),
+    ).toEqual([
+      ['base', 'base.yml', 'base.yml'],
+      ['web', 'base.yml', 'base.yml'],
+    ]);
+    expect(privileged[0]?.id).not.toBe(privileged[1]?.id);
+    expect(dynamicLimitations(result)).toContainEqual(
+      expect.stringContaining('Compose extends findings may be duplicated in directory targets'),
+    );
+
+    const single = await runAudit(path.join(root, 'docker-compose.yml'), { rules: 'none' });
+    expect(dynamicLimitations(single)).toEqual([]);
+  });
+
   it('merges env_file across extends for scalar+scalar, object+object, seq+scalar, scalar+seq and seq+seq forms', async () => {
     const root = makeTempDir();
     const baseSecret = 'BaseEnvSecret12345';

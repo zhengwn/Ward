@@ -1511,8 +1511,13 @@ describe('phase 4 acceptance: directory guardrails, caps and target errors', () 
         { now: () => FIXED_NOW, version: WARD_VERSION },
       ),
     );
-    expect(dirWithoutKind.code).toBe('TARGET_NOT_A_FILE');
-    expect(dirWithoutKind.hint).toBe('Pass a path to a regular file.');
+    expect(dirWithoutKind.code).toBe('INVALID_ARGUMENT');
+    expect(dirWithoutKind.hint).toContain('--kind server-config');
+    expect(dirWithoutKind.details).toMatchObject({
+      field: 'kind',
+      tool: SERVER_CONFIG_TOOL,
+      allowedKinds: [SERVER_CONFIG_KIND],
+    });
 
     const wrongKind = await expectWardError(
       runTool(
@@ -2354,9 +2359,16 @@ describe('phase 4 acceptance: CLI end to end', () => {
       {
         label: 'directory without kind',
         args: ['run', SERVER_CONFIG_TOOL, '--target', dir, '--json'],
-        exitCode: ERROR_EXIT_CODES.TARGET_NOT_A_FILE,
-        code: 'TARGET_NOT_A_FILE',
-        hint: 'Pass a path to a regular file.',
+        exitCode: ERROR_EXIT_CODES.INVALID_ARGUMENT,
+        code: 'INVALID_ARGUMENT',
+        hintContains: '--kind server-config',
+      },
+      {
+        label: 'file without kind',
+        args: ['run', SERVER_CONFIG_TOOL, '--target', nginxFile, '--json'],
+        exitCode: ERROR_EXIT_CODES.INVALID_ARGUMENT,
+        code: 'INVALID_ARGUMENT',
+        hintContains: '--kind server-config',
       },
       {
         label: 'wrong target kind',
