@@ -23,8 +23,8 @@
    node dist/cli/main.js run generic_strings_extract --target ./sample.bin --args '{"minLength":4,"maxResults":500}' --json
    ```
    对应 MCP `tools/call`：`{ "name": "generic_strings_extract", "arguments": { "target": "/abs/path/sample.bin", "minLength": 4, "maxResults": 500 } }`。
-   记录 `meta.target.sha256`、`meta.timestamp`、`data.returned`、`data.truncated`。
-3. **按 pattern 过滤** flag / URL / 路径 / 凭据线索（一次一个 pattern，先多跑几次再合并）：
+   记录 `meta.target.sha256`、`meta.timestamp`、`data.returned`、`data.truncated`。普通非 secret 字符串原样返回；命中 secret 的字符串只返回共享掩码值（`data.redacted: true` + `data.secretPatternIds`；`value`/title/snippet/source label 均掩码，`offset`/`length` 仍指向原始字节；无返回原文开关）。
+3. **按 pattern 过滤** flag / URL / 路径（一次一个 pattern，先多跑几次再合并）；**凭据线索不要用 `generic_strings_extract` 的正则扫描，改用 §I 的 `generic_secret_scan`**（`generic_strings_extract` 自 Phase 6A F1 起对命中 secret 的字符串默认掩码，只返回共享掩码值与 `data.redacted`/`data.secretPatternIds`，不返回原文；保守 redaction 会掩码 benign 敏感键值，转义/嵌套 JSON 与 offset>0 PEM body 也会掩码）：
    ```sh
    node dist/cli/main.js run generic_strings_extract --target ./sample.bin --args '{"pattern":"flag\\{[^}]+\\}"}' --json
    node dist/cli/main.js run generic_strings_extract --target ./sample.bin --args '{"pattern":"https?://[^\\s]+"}' --json
@@ -42,8 +42,8 @@
    ```sh
    xxd -s 832 -l 28 ./sample.bin
    ```
-   确认内容与 `finding.data.value` / `evidence[0].snippet` 一致。
-6. **报告**：observations 原样列出（id、value、offset、length、encoding、evidence）；若判断某字符串是 flag 候选，写为 conclusion（`findingType: "conclusion"`、`confidence`、`references: ["generic_strings_extract:2"]`、`evidence`、`limitations`、`verification`）；未确认提交前不要断言"这就是 flag"。
+   普通（未 `redacted`）字符串确认内容与 `finding.data.value` / `evidence[0].snippet` 一致；`data.redacted === true` 时 `value`/`snippet` 是共享掩码不是原文，只确认偏移处确为凭据形态，绝不把回读到的原始 secret 写入报告/日志/对话，只引用掩码值。
+6. **报告**：observations 原样列出（id、value、offset、length、encoding、evidence；`redacted` 项引用掩码 `value` 与 `secretPatternIds`，不输出原文）；若判断某字符串是 flag 候选，写为 conclusion（`findingType: "conclusion"`、`confidence`、`references: ["generic_strings_extract:2"]`、`evidence`、`limitations`、`verification`）；未确认提交前不要断言"这就是 flag"。
 
 **Evidence expectations**
 
@@ -51,7 +51,7 @@
 
 **Limitations to state**
 
-- 只扫描 raw bytes，不解析压缩/加密/自定义编码；只识别 ASCII 0x20–0x7E 与 UTF-16LE ASCII；不解析 UTF-8 多字节；无 semantic/cross-reference/disassembly 分析；若 `truncated` 或使用 `pattern` 过滤，明确说明可能有漏项。
+- 只扫描 raw bytes，不解析压缩/加密/自定义编码；只识别 ASCII 0x20–0x7E 与 UTF-16LE ASCII；不解析 UTF-8 多字节；无 semantic/cross-reference/disassembly 分析；若 `truncated` 或使用 `pattern` 过滤，明确说明可能有漏项；`generic_strings_extract` 默认做 secret-aware 掩码（原始 secret 绝不进入结果，只有掩码值；保守 redaction 口径会掩码所有非占位符敏感键值，包括 `auth: "authentication"` 这类检测层 benign 值；转义 key/value JSON 与嵌套 JSON 赋值也会掩码；offset>0 的 PEM body 通过有界 64 KiB 前缀回看识别，BEGIN header 更远或跨非可打印分隔符/非 ASCII 编码的 secret 可能漏检；`offset`/`length` 仍指向原始字节）。
 
 ---
 
@@ -67,32 +67,36 @@
 **Steps**
 
 1. 记录范围：目标路径、镜像来源、授权依据、是否允许访问其 endpoint（默认**不**发起网络请求；本地文件工具 `generic_strings_extract` 始终不联网，只有显式授权 `scope` 的 Phase 2 website 工具才会发起只读网络请求，本 workflow 不对 endpoint 发起任何网络验证）。
-2. 列出工具并读取 `limitations`（确认只做 raw strings、不做解包/解密）：
+2. 列出工具并读取 `limitations`（确认 `generic_strings_extract` 只做 raw strings + 默认 secret-aware 掩码，`generic_secret_scan` 做分类 secret 扫描，均不做解包/解密）：
    ```sh
    node dist/cli/main.js tools generic-file
    ```
-3. 广谱扫描：
+3. 广谱扫描（注意：自 Phase 6A F1 起 `generic_strings_extract` 对命中 secret 的字符串默认掩码，`data.value`/title/snippet/source label 仅返回共享掩码值并带 `data.redacted: true`/`secretPatternIds`，`offset`/`length` 仍指向原始字节；普通非 secret 字符串不变）：
    ```sh
    node dist/cli/main.js run generic_strings_extract --target ./firmware.bin --args '{"minLength":5,"maxResults":2000}' --json
    ```
    MCP：`{ "name": "generic_strings_extract", "arguments": { "target": "/abs/path/firmware.bin", "minLength": 5, "maxResults": 2000 } }`。
 4. 分类扫描（分别运行并保留 JSON）：
-   - 凭据线索：`--args '{"pattern":"([Aa][Pp][Ii][_-]?[Kk][Ee][Yy]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Tt][Oo][Kk][Ee][Nn]|[Bb][Ee][Aa][Rr][Ee][Rr])[^\\s]{0,80}"}'`
-   - endpoint：`--args '{"pattern":"https?://[^\\s]+"}'`（注意：这只是静态字符串，不要主动访问）
-   - 错误信息/内部路径：`--args '{"pattern":"(error|exception|failed|panic).{0,120}"}'`
-   - 私钥/证书标记：`--args '{"pattern":"-----BEGIN [A-Z ]+-----"}'`
+   - **凭据线索（必须使用 `generic_secret_scan`，不要用 `generic_strings_extract` 的凭据正则）**：
+     ```sh
+     node dist/cli/main.js run generic_secret_scan --target ./firmware.bin --args '{"maxBytes":1048576,"maxResults":200}' --json
+     ```
+     它返回带分类 `patternId`/`category`、掩码 `maskedValue`、绝对字节 `offset`/`length`、可选 1-based `line`/`column`、脱敏有界 snippet 的 `secret.match` observation 与可选 `generic-secrets` 规则结论；需要更多覆盖时按 §I 的 continuation `offset` 分段续扫。不要试图从 `generic_strings_extract` 取回原始 secret：其输出默认 secret-aware 掩码且不存在原文开关。
+   - endpoint：`generic_strings_extract --args '{"pattern":"https?://[^\\s]+"}'`（注意：这只是静态字符串，不要主动访问；URL userinfo/敏感 query 值会被脱敏）
+   - 错误信息/内部路径：`generic_strings_extract --args '{"pattern":"(error|exception|failed|panic).{0,120}"}'`
+   - 私钥/证书标记：`generic_strings_extract --args '{"pattern":"-----BEGIN [A-Z ]+-----"}'`（私钥块 header 输出为 `-----BEGIN ... PRIVATE KEY----- <redacted>`，其 body/END 行折叠为 `<redacted>`）
    - 注意：`generic_strings_extract` 的 `pattern` 是 JavaScript 正则且不带 flags；如需大小写不敏感，使用等价字符类（如 `[Aa][Pp][Ii]`）而不是 `(?i)`。
 5. 处理截断（`truncated: true`）：`limitations` 的字节提示是绝对文件偏移，把它 + 1 作为 `offset` 并用 `limit` 分段重扫，避免遗漏高 offset 区域；必要时用 `encoding: "utf16le"` 再扫一次。
-6. 交叉验证：对每个凭据/endpoint 候选，按 `offset`/`length` 用 `xxd` 回读上下文（例如前后 256 字节）确认它确实是赋值/配置，而不是误报的随机字符串；记录 `verification.method`。
-7. 生成 conclusion（每个风险点一条），引用对应 observation id，给出 `cwe`（如硬编码凭据 `CWE-798`）、`tags`、`confidence`（静态支持但未运行时确认通常 0.6–0.9）与 `verification: { status: "unverified", method: "..." }`；按模板报告（Summary / Scope & authorization / Target metadata / Observations / Conclusions / Verification / Limitations / Next steps）。
+6. 交叉验证：对 credential（来自 `generic_secret_scan`）只引用 `maskedValue`/`label`/`keyName?`，按 `offset`/`length`（及文本 line/column）用 `xxd` 只读回看形态但绝不记录/回显原始 secret；对 endpoint 候选按 `offset`/`length` 用 `xxd` 回读上下文（例如前后 256 字节）确认它确实是配置/字符串而不是随机字节；记录 `verification.method`。
+7. 生成 conclusion（每个风险点一条），引用对应 observation id（凭据引用 `generic_secret_scan:<n>` 或相关 rule conclusion，endpoint/路径引用 `generic_strings_extract:<n>`），给出 `cwe`（如硬编码凭据 `CWE-798`）、`tags`、`confidence`（静态支持但未运行时确认通常 0.6–0.9）与 `verification: { status: "unverified", method: "..." }`；按模板报告（Summary / Scope & authorization / Target metadata / Observations / Conclusions / Verification / Limitations / Next steps）。原始 secret 绝不进入报告、日志或对话。
 
 **Evidence expectations**
 
-- 每条 finding 有字节级 `evidence`（source/offset/length/snippet/note）；结论必须 `references` 到 observation id 并附 `evidence`；记录 run 的 `meta.target.sha256` 以便复现同一镜像。
+- 每条 finding 有字节级 `evidence`（source/offset/length/snippet/note）；`generic_strings_extract` 命中 secret 时 `data.redacted: true`、`data.secretPatternIds` 与掩码 `value`/snippet 一并保留；`generic_secret_scan` 的 `maskedValue`/`label`/`keyName?` 与 `location`/`string` evidence 一并保留。结论必须 `references` 到 observation id 并附 `evidence`；记录 run 的 `meta.target.sha256` 以便复现同一镜像。
 
 **Limitations to state**
 
-- 未解包/解压/解密，压缩或加密区域中的 strings 不可见；只覆盖 ASCII/UTF-16LE ASCII；无调用图/语义分析；"发现凭据字符串"不等于"凭据有效"——需用户另行确认/轮换；未对 endpoint 发起任何网络验证。
+- 未解包/解压/解密，压缩或加密区域中的 strings 不可见；只覆盖 ASCII/UTF-16LE ASCII；无调用图/语义分析；`generic_strings_extract` 与 `generic_secret_scan` 只做确定性静态模式检测（原始 secret 绝不输出，只有掩码值；可能误报/漏报；offset>0 的 PEM body 通过有界 64 KiB 回看识别，BEGIN header 更远时可能漏检；跨非可打印分隔符或非 ASCII 编码的 secret 可能漏检；`generic_strings_extract` 采用保守 redaction 口径且 `offset`/`length` 仍指向原始字节）；"发现凭据字符串"不等于"凭据有效"——需用户另行确认/轮换；未对 endpoint 发起任何网络验证。
 
 ---
 
@@ -910,7 +914,7 @@ CLI 出错时：stdout 为空、stderr 输出错误（`--json` 时为 canonical 
    node dist/cli/main.js tools generic-file
    node dist/cli/main.js tools generic-strings --json
    ```
-2. 选择工具：需要原始 printable strings 时用 `generic_strings_extract`（§A/§B）；需要分类的 secret 匹配、掩码值与 offset/line 证据时用 `generic_secret_scan`（不改变 `generic_strings_extract` 的行为/输出）。
+2. 选择工具：需要普通 printable strings（非 secret 原样、命中 secret 自动掩码）与字节 offset 证据时用 `generic_strings_extract`（§A/§B；自 Phase 6A F1 起 `data.value`/title/snippet/source label 对命中 secret 的字符串只输出共享掩码并带 `data.redacted`/`secretPatternIds`，`offset`/`length` 仍指向原始字节，无返回原文开关）；需要分类的 secret 匹配、`maskedValue`、offset/line 证据与可选 `generic-secrets` 规则结论时用 `generic_secret_scan`（不改变 `generic_strings_extract` 的扫描/offset/range 语义）。凭据线索扫描统一用本工具。
 3. 广谱 secret 扫描（默认参数；保留完整 JSON）：
    ```sh
    node dist/cli/main.js run generic_secret_scan --target ./config.json --json
